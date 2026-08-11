@@ -65,16 +65,32 @@ if command -v uv >/dev/null 2>&1; then
   fi
   step "Installing sidecar Python requirements (uv)"
   uv pip install --python "$SIDECAR/.venv/bin/python" -r "$SIDECAR/requirements.txt"
+  if [[ "${YAWP_INSTALL_PARAKEET:-0}" == "1" ]]; then
+    step "Installing optional Parakeet runtime"
+    uv pip install --python "$SIDECAR/.venv/bin/python" -r "$SIDECAR/requirements-parakeet.txt"
+  fi
+  if [[ "${YAWP_INSTALL_MOONSHINE:-0}" == "1" ]]; then
+    step "Installing optional Moonshine runtime"
+    uv pip install --python "$SIDECAR/.venv/bin/python" -r "$SIDECAR/requirements-moonshine.txt"
+  fi
 else
   if [[ ! -x "$SIDECAR/.venv/bin/python" ]]; then
     step "Creating sidecar Python venv"
     python3 -m venv "$SIDECAR/.venv"
-    "$SIDECAR/.venv/bin/pip" install --upgrade pip
+    "$SIDECAR/.venv/bin/python" -m pip install --upgrade pip
   else
     step "Sidecar venv already present"
   fi
   step "Installing sidecar Python requirements"
-  "$SIDECAR/.venv/bin/pip" install -r "$SIDECAR/requirements.txt"
+  "$SIDECAR/.venv/bin/python" -m pip install -r "$SIDECAR/requirements.txt"
+  if [[ "${YAWP_INSTALL_PARAKEET:-0}" == "1" ]]; then
+    step "Installing optional Parakeet runtime"
+    "$SIDECAR/.venv/bin/python" -m pip install -r "$SIDECAR/requirements-parakeet.txt"
+  fi
+  if [[ "${YAWP_INSTALL_MOONSHINE:-0}" == "1" ]]; then
+    step "Installing optional Moonshine runtime"
+    "$SIDECAR/.venv/bin/python" -m pip install -r "$SIDECAR/requirements-moonshine.txt"
+  fi
 fi
 
 # --- 3. Frontend deps -----------------------------------------------------
@@ -156,6 +172,9 @@ WorkingDirectory=$SIDECAR
 ExecStart="$SIDECAR_PY" "$SIDECAR/run.py"
 Restart=on-failure
 RestartSec=3
+# Native model runtimes can hold worker threads during interpreter teardown.
+# Give graceful shutdown a bounded window so upgrades never stall for 90s.
+TimeoutStopSec=20
 # Keep the model loaded across restarts — only one writer per SQLite db.
 StandardOutput=journal
 StandardError=journal

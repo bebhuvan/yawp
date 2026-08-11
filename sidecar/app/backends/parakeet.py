@@ -9,7 +9,7 @@ from typing import Optional
 
 import soundfile as sf
 
-from ..asr import Segment, TranscriptResult
+from ..asr import BackendCapabilities, Segment, TranscriptResult
 
 
 log = logging.getLogger("voice.asr")
@@ -37,6 +37,8 @@ def _onnx_asr_compatible(path: Path) -> bool:
 
 class ParakeetOnnxBackend:
     """NVIDIA Parakeet TDT v3 via local ONNX Runtime/onnx-asr files."""
+
+    capabilities = BackendCapabilities(multilingual=True)
 
     def __init__(self, model_dir: Optional[str] = None) -> None:
         self.model_name = MODEL_ID
@@ -91,8 +93,10 @@ class ParakeetOnnxBackend:
         audio_path: str,
         language: Optional[str] = None,
         initial_prompt: Optional[str] = None,
+        profile: str = "balanced",
+        hotwords: list[str] | None = None,
     ) -> TranscriptResult:
-        del initial_prompt
+        del initial_prompt, profile, hotwords
         model = self._ensure_loaded()
         t0 = time.perf_counter()
         text = model.recognize(audio_path, language=language).strip()

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -9,6 +9,9 @@ class SegmentResponse(BaseModel):
     start: float
     end: float
     text: str
+    avg_logprob: Optional[float] = None
+    no_speech_prob: Optional[float] = None
+    compression_ratio: Optional[float] = None
 
 
 class TodoItem(BaseModel):
@@ -47,6 +50,9 @@ class HealthResponse(BaseModel):
     db_path: str
     notes_count: int
     openrouter_configured: bool
+    api_version: int
+    settings_revision: int
+    backend_capabilities: list[dict]
 
 
 class TranscribeResponse(BaseModel):
@@ -73,12 +79,14 @@ class CaptureStopAndSaveRequest(BaseModel):
     mode: str = Field(pattern="^(notes|paste)$")
     language: Optional[str] = None
     keep_audio: bool = True
-    enrich: bool = True
+    enrich: bool = False
 
 
 class CreateNoteRequest(BaseModel):
     title: str
     transcript: str
+    transcript_raw: Optional[str] = None
+    transcription_meta: Optional[dict] = None
     language: Optional[str] = None
     model: str
     mode: str = Field(pattern="^(notes|paste)$")
@@ -146,9 +154,15 @@ class SettingsUpdate(BaseModel):
         default=None,
         pattern=(
             r"^(base\.en|small\.en|medium\.en|large-v3-turbo|"
-            r"distil-large-v3|parakeet-tdt-0\.6b-v3-int8)$"
+            r"distil-large-v3|parakeet-tdt-0\.6b-v3-int8|moonshine-v2-en)$"
         ),
     )
+    transcription_profile: Optional[str] = Field(
+        default=None, pattern="^(fast|balanced|accurate)$"
+    )
+    hotwords: Optional[
+        list[Annotated[str, Field(min_length=1, max_length=80)]]
+    ] = Field(default=None, max_length=200)
     input_device: Optional[int] = Field(default=None, ge=0)
     cleanup_enabled: Optional[bool] = None
     voice_commands_enabled: Optional[bool] = None

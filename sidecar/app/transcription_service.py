@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import uuid
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Optional, Protocol
@@ -11,11 +12,16 @@ import numpy as np
 import soundfile as sf
 
 from . import cleanup, config, settings, smart_metadata, tagging, todos as todos_mod, voice_commands
-from .asr import Segment
+from .asr import Segment, TranscriptResult
 
 
 class AudioInputError(ValueError):
-    pass
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+log = logging.getLogger("voice.audio")
 
 
 class TranscriptionBackend(Protocol):
@@ -50,6 +56,7 @@ def transcribe_file(
     language: Optional[str] = None,
     keep_audio: bool = True,
     enrich: bool = True,
+    precomputed_result: TranscriptResult | None = None,
 ) -> TranscriptionOutput:
     """Transcribe + clean. Tag/todo extraction is only run when enrich=True.
 
@@ -58,24 +65,32 @@ def transcribe_file(
     afterwards in a background task if needed.
     """
     s = settings.get()
-    audio_path = _persist_audio(source, filename, keep_audio=keep_audio)
-    asr_path = audio_path
+    staged_path = _stage_audio(source, filename)
+    audio_path = ""
+    asr_path = staged_path
     prepared_path: str | None = None
 
     try:
-        prepared_path = _prepare_audio_for_asr(audio_path)
+        prepared_path = _prepare_audio_for_asr(staged_path)
         if prepared_path:
             asr_path = prepared_path
-        result = backend.transcribe(
-            asr_path,
-            language=language,
-            initial_prompt=cleanup.WHISPER_INITIAL_PROMPT if s.cleanup_enabled else None,
-        )
+        result = precomputed_result
+        if result is None:
+            result = backend.transcribe(
+                asr_path,
+                language=language,
+                initial_prompt=(
+                    cleanup.WHISPER_INITIAL_PROMPT if s.cleanup_enabled else None
+                ),
+                profile=s.transcription_profile,
+                hotwords=s.hotwords,
+            )
+        if keep_audio:
+            audio_path = _finalize_audio(staged_path, filename)
     finally:
         if prepared_path:
             Path(prepared_path).unlink(missing_ok=True)
-        if not keep_audio:
-            Path(audio_path).unlink(missing_ok=True)
+        Path(staged_path).unlink(missing_ok=True)
 
     text_raw = result.text
     text_intermediate = (
@@ -164,14 +179,8 @@ def make_title(text: str) -> str:
     return first_sentence.rstrip(".,;: ")
 
 
-def _persist_audio(source: BinaryIO, filename: str, *, keep_audio: bool) -> str:
+def _stage_audio(source: BinaryIO, filename: str) -> str:
     suffix = Path(filename or "audio.wav").suffix or ".wav"
-    if keep_audio:
-        target_path = config.AUDIO_DIR / f"{uuid.uuid4().hex}{suffix}"
-        with target_path.open("wb") as out:
-            shutil.copyfileobj(source, out)
-        return str(target_path)
-
     tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
     try:
         shutil.copyfileobj(source, tmp)
@@ -181,6 +190,13 @@ def _persist_audio(source: BinaryIO, filename: str, *, keep_audio: bool) -> str:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
+
+
+def _finalize_audio(staged_path: str, filename: str) -> str:
+    suffix = Path(filename or "audio.wav").suffix or ".wav"
+    target_path = config.AUDIO_DIR / f"{uuid.uuid4().hex}{suffix}"
+    shutil.copy2(staged_path, target_path)
+    return str(target_path)
 
 
 def _prepare_audio_for_asr(audio_path: str) -> str | None:
@@ -196,23 +212,44 @@ def _prepare_audio_for_asr(audio_path: str) -> str | None:
     except Exception:
         return None
     if audio.size == 0:
-        raise AudioInputError("empty audio")
-    mono = audio.mean(axis=1)
+        raise AudioInputError("AUDIO_EMPTY", "The recording contained no audio samples.")
+    # Averaging stereo channels can cancel speech when their polarity differs.
+    # Select the channel carrying the most energy instead.
+    channel_rms = np.sqrt(np.mean(np.square(audio), axis=0))
+    mono = audio[:, int(np.argmax(channel_rms))]
     if mono.size == 0:
-        raise AudioInputError("empty audio")
+        raise AudioInputError("AUDIO_EMPTY", "The recording contained no audio samples.")
     peak = float(np.max(np.abs(mono)))
+    rms = float(np.sqrt(np.mean(np.square(mono))))
+    clipped_ratio = float(np.mean(np.abs(mono) >= 0.995))
     if peak < 0.003:
-        raise AudioInputError("audio is too quiet")
+        raise AudioInputError(
+            "AUDIO_STREAM_SILENT",
+            "The microphone returned silence. Check the selected input and try again.",
+        )
 
     trimmed = _trim_silence(mono, sample_rate)
-    if trimmed.size < int(sample_rate * 0.25):
-        raise AudioInputError("recording is too short after trimming silence")
+    trimmed_duration = trimmed.size / sample_rate
+    log.info(
+        "audio prepared duration=%.3fs speech=%.3fs peak=%.5f rms=%.5f clipped=%.4f",
+        mono.size / sample_rate,
+        trimmed_duration,
+        peak,
+        rms,
+        clipped_ratio,
+    )
+    if trimmed.size < int(sample_rate * 0.18):
+        raise AudioInputError(
+            "NO_SPEECH_DETECTED",
+            "No complete spoken phrase was detected.",
+        )
 
-    # Normalize only when it helps. Target roughly -3 dBFS and never amplify
-    # more than 12x, which avoids turning room noise into a loud signal.
+    # Normalize only when it helps. Near-silent streams were rejected above,
+    # so a bounded gain helps genuinely quiet microphones without promoting
+    # digital zero into fake speech.
     trimmed_peak = float(np.max(np.abs(trimmed)))
-    if 0 < trimmed_peak < 0.70:
-        gain = min(12.0, 0.70 / trimmed_peak)
+    if 0 < trimmed_peak < 0.50:
+        gain = min(10.0, 0.50 / trimmed_peak)
         trimmed = np.clip(trimmed * gain, -1.0, 1.0)
 
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
@@ -226,7 +263,7 @@ def _trim_silence(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     active = np.flatnonzero(np.abs(audio) >= threshold)
     if active.size == 0:
         return audio[:0]
-    pad = int(sample_rate * 0.12)
+    pad = int(sample_rate * 0.20)
     start = max(0, int(active[0]) - pad)
     end = min(audio.size, int(active[-1]) + pad + 1)
     return audio[start:end]

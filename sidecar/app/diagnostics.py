@@ -14,8 +14,6 @@ RUNTIME_IMPORTS = (
     "fastapi",
     "faster_whisper",
     "numpy",
-    "onnx_asr",
-    "onnxruntime",
     "pydantic",
     "pynput",
     "requests",
@@ -25,10 +23,19 @@ RUNTIME_IMPORTS = (
     "webrtcvad",
 )
 
+OPTIONAL_RUNTIME_IMPORTS = (
+    "language_tool_python",
+    "moonshine_voice",
+    "onnx_asr",
+    "onnxruntime",
+)
+
 
 def runtime_report() -> dict:
     s = settings.get()
     tools = _tools()
+    daemon = _daemon_report()
+    daemon_revision = (daemon.get("detail") or {}).get("settings_revision")
     return {
         "host": config.HOST,
         "port": config.PORT,
@@ -36,13 +43,19 @@ def runtime_report() -> dict:
         "audio_dir": str(config.AUDIO_DIR),
         "db_path": str(config.DB_PATH),
         "imports": {name: importlib.util.find_spec(name) is not None for name in RUNTIME_IMPORTS},
+        "optional_imports": {
+            name: importlib.util.find_spec(name) is not None
+            for name in OPTIONAL_RUNTIME_IMPORTS
+        },
         "tools": tools,
         "paste": _paste_report(tools),
-        "daemon": _daemon_report(),
+        "daemon": daemon,
         "database": _database_report(),
         "model": _model_report(s),
         "settings": {
             "asr_model": s.asr_model,
+            "transcription_profile": s.transcription_profile,
+            "settings_revision": s.settings_revision,
             "input_device": s.input_device,
             "hotkey_mode": s.hotkey_mode,
             "hotkey_notes": s.hotkey_notes,
@@ -55,6 +68,9 @@ def runtime_report() -> dict:
             "auto_organize_min_confidence": s.auto_organize_min_confidence,
             "openrouter_configured": bool(s.openrouter_api_key),
         },
+        "configuration_in_sync": (
+            daemon_revision == s.settings_revision if daemon.get("running") else None
+        ),
         "microphone": _microphone_report(),
         "port_available": _port_available(config.HOST, config.PORT),
     }

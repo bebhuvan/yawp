@@ -2,6 +2,34 @@
 
 All notable changes to Yawp are documented here. Dates are absolute.
 
+## [Unreleased] — V2 hardening
+
+### Added
+- Stable structured API errors and request IDs across sidecar, daemon, and UI.
+- Fast, adaptive, and accurate transcription profiles.
+- Personal vocabulary bias for Faster Whisper.
+- Segment confidence metadata and immutable raw transcript persistence.
+- Optional Moonshine v2 English backend and optional Parakeet installation.
+- Bounded live transcription with daemon WebSocket transport, cancellation,
+  batch fallback, one-use final tokens, and recorder partial text.
+- Corpus-based ASR WER and latency evaluation tool.
+- Settings revision consistency diagnostics and valid-settings recovery backup.
+- Automatic SQLite backup before schema migrations.
+
+### Changed
+- Unified uploaded and native-capture transcription orchestration.
+- Optional enrichment now runs after paste/save is on the durable path.
+- Audio is validated before permanent storage and reports peak/RMS/clipping.
+- Transcript cleanup preserves paragraph breaks and deliberate repeated words.
+- Removed unused frontend dependencies and updated the audited dependency tree.
+
+### Fixed
+- Tests can no longer bind to or overwrite the user's real `~/.voice` data.
+- Silent/too-short recordings now explain the actual failure instead of a
+  generic HTTP 400.
+- Stereo channels with opposing polarity no longer cancel during downmix.
+- Relocated virtual environments work in the non-`uv` installer path.
+
 ## [0.2.4] — 2026-05-31
 
 ### Fixed

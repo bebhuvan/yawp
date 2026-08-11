@@ -3,6 +3,27 @@
 from app.db import _build_fts_query
 
 
+def test_raw_transcript_survives_user_corrections(fresh_db):
+    note = fresh_db.create_note(
+        title="Correction",
+        transcript="Yawp is grate.",
+        transcript_raw="Yap is grate",
+        transcription_meta={"profile": "balanced"},
+        language="en",
+        model="test",
+        mode="notes",
+        duration_sec=1,
+        audio_path=None,
+    )
+
+    updated = fresh_db.update_note(note.id, transcript="Yawp is great.")
+
+    assert updated is not None
+    assert updated.transcript == "Yawp is great."
+    assert updated.transcript_raw == "Yap is grate"
+    assert updated.transcription_meta == {"profile": "balanced"}
+
+
 def test_fts_query_empty():
     assert _build_fts_query("") == ""
     assert _build_fts_query("   ") == ""

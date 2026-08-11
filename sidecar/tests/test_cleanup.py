@@ -44,3 +44,9 @@ def test_whitespace_around_punctuation():
     out = clean("Hello , world .")
     assert ", world" in out
     assert "world." in out
+
+
+def test_preserves_paragraphs_and_deliberate_emphasis():
+    assert clean("this is very very important\n\nplease remember") == (
+        "This is very very important\n\nPlease remember."
+    )

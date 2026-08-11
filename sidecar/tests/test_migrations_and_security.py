@@ -62,11 +62,14 @@ def test_migrates_v1_database_without_losing_notes(_isolated_voice_dir):
     assert migrated.smart_metadata == {}
     assert migrated.folder_id is None
     assert migrated.folder_manually_set is False
+    assert migrated.transcript_raw == "Ship a reliable dictation release"
+    assert migrated.transcription_meta == {}
     assert [n.id for n in db.search_notes("reliable")] == ["legacy-note"]
 
     with db.cursor() as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     assert version == db._MIGRATIONS[-1][0]
+    assert db_path.with_name(f"{db_path.name}.pre-v{version}.bak").exists()
 
 
 def test_audio_route_rejects_path_traversal(fresh_db):
@@ -92,6 +95,19 @@ def test_corrupt_settings_file_falls_back_to_defaults(_isolated_voice_dir):
 
     assert loaded.asr_model == config.DEFAULT_MODEL
     assert loaded.openrouter_api_key == ""
+
+
+def test_corrupt_settings_recovers_last_valid_backup(_isolated_voice_dir):
+    from app import settings
+
+    settings.update({"asr_model": "small.en"})
+    settings.update({"asr_model": "medium.en"})
+    settings.SETTINGS_PATH.write_text("{not-json", encoding="utf-8")
+    settings.invalidate_cache()
+
+    loaded = settings.get()
+
+    assert loaded.asr_model == "small.en"
 
 
 def test_openapi_documents_transcription_enrichment_contract(fresh_db):

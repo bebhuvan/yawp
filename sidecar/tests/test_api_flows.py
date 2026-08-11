@@ -1,8 +1,30 @@
 import pytest
+import io
+import numpy as np
+import soundfile as sf
 from types import SimpleNamespace
 
 
 TestClient = pytest.importorskip("fastapi.testclient").TestClient
+
+
+def test_silent_transcription_has_structured_error_and_no_orphan(fresh_db):
+    from app import config
+    from app.main import app
+
+    wav = io.BytesIO()
+    sf.write(wav, np.zeros(16_000, dtype=np.float32), 16_000, format="WAV")
+    before = set(config.AUDIO_DIR.iterdir())
+
+    response = TestClient(app).post(
+        "/transcribe",
+        files={"audio": ("silence.wav", wav.getvalue(), "audio/wav")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "AUDIO_STREAM_SILENT"
+    assert response.json()["error"]["request_id"] == response.headers["X-Request-ID"]
+    assert set(config.AUDIO_DIR.iterdir()) == before
 
 
 def test_note_crud_search_and_restore_flow(fresh_db):
@@ -49,6 +71,31 @@ def test_note_crud_search_and_restore_flow(fresh_db):
     restored = client.post(f"/notes/{note['id']}/restore")
     assert restored.status_code == 200
     assert restored.json()["id"] == note["id"]
+
+
+def test_note_save_schedules_optional_enrichment_after_creation(fresh_db, monkeypatch):
+    from app.main import app
+    from app.routes import notes as notes_route
+
+    enriched = []
+    monkeypatch.setattr(
+        notes_route, "enrich_saved_note", lambda note_id: enriched.append(note_id)
+    )
+    response = TestClient(app).post(
+        "/notes",
+        json={
+            "title": "Fast save",
+            "transcript": "save before optional work",
+            "transcript_raw": "save before optional work",
+            "language": "en",
+            "model": "test",
+            "mode": "notes",
+            "duration_sec": 1,
+        },
+    )
+
+    assert response.status_code == 201
+    assert enriched == [response.json()["id"]]
 
 
 def test_folder_crud_and_note_assignment_flow(fresh_db):
@@ -200,6 +247,7 @@ def test_openrouter_test_endpoint_uses_saved_or_supplied_key(fresh_db, monkeypat
 
 def test_capture_stop_and_save_creates_note_atomically(fresh_db, monkeypatch):
     from app.main import app
+    from app import transcription_pipeline
     from app.routes import capture as capture_route
 
     async def fake_run_in_asr(fn, **kwargs):  # noqa: ARG001
@@ -215,7 +263,7 @@ def test_capture_stop_and_save_creates_note_atomically(fresh_db, monkeypatch):
         )
 
     monkeypatch.setattr(capture_route.native_capture, "stop_wav", lambda: (b"wav", 1.5))
-    monkeypatch.setattr(capture_route, "run_in_asr", fake_run_in_asr)
+    monkeypatch.setattr(transcription_pipeline, "run_in_asr", fake_run_in_asr)
     monkeypatch.setattr(
         capture_route.transcription_service,
         "enrich_text",
@@ -236,7 +284,9 @@ def test_capture_stop_and_save_creates_note_atomically(fresh_db, monkeypatch):
     )
 
     client = TestClient(app)
-    saved = client.post("/capture/stop-and-save", json={"mode": "notes"})
+    saved = client.post(
+        "/capture/stop-and-save", json={"mode": "notes", "enrich": True}
+    )
 
     assert saved.status_code == 200
     note = saved.json()
@@ -252,6 +302,7 @@ def test_capture_stop_and_save_creates_note_atomically(fresh_db, monkeypatch):
 
 def test_transcribe_reports_enrichment_failure_without_failing_asr(fresh_db, monkeypatch):
     from app.main import app
+    from app import transcription_pipeline
     from app.routes import transcription as transcription_route
 
     async def fake_run_in_asr(fn, **kwargs):  # noqa: ARG001
@@ -269,7 +320,7 @@ def test_transcribe_reports_enrichment_failure_without_failing_asr(fresh_db, mon
     def fail_enrichment(text, **kwargs):  # noqa: ARG001
         raise RuntimeError("provider timed out")
 
-    monkeypatch.setattr(transcription_route, "run_in_asr", fake_run_in_asr)
+    monkeypatch.setattr(transcription_pipeline, "run_in_asr", fake_run_in_asr)
     monkeypatch.setattr(
         transcription_route.transcription_service,
         "enrich_text",

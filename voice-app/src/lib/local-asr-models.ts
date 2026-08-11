@@ -4,14 +4,15 @@ export type LocalAsrModelId =
   | "medium.en"
   | "large-v3-turbo"
   | "distil-large-v3"
-  | "parakeet-tdt-0.6b-v3-int8";
+  | "parakeet-tdt-0.6b-v3-int8"
+  | "moonshine-v2-en";
 
 export interface LocalAsrModel {
   id: LocalAsrModelId;
   label: string;
   shortLabel: string;
   badge: string;
-  backend: "Faster Whisper" | "Parakeet ONNX";
+  backend: "Faster Whisper" | "Parakeet ONNX" | "Moonshine v2";
   languages: string;
   download: string;
   disk: string;
@@ -125,7 +126,24 @@ export const LOCAL_ASR_MODELS: LocalAsrModel[] = [
     source: "ONNX Parakeet v3 files",
     sourceUrl: "https://huggingface.co/models?other=base_model%3Aquantized%3Anvidia%2Fparakeet-tdt-0.6b-v3",
     recommendedFor: "Advanced users who install the ONNX files into the expected local model directory.",
-    notes: "Requires encoder-model.int8.onnx, decoder_joint-model.int8.onnx, and vocab.txt.",
+    notes: "Install with YAWP_INSTALL_PARAKEET=1 ./install.sh, then provide encoder-model.int8.onnx, decoder_joint-model.int8.onnx, and vocab.txt.",
+  },
+  {
+    id: "moonshine-v2-en",
+    label: "Moonshine v2 English",
+    shortLabel: "Moonshine v2",
+    badge: "Low latency",
+    backend: "Moonshine v2",
+    languages: "English",
+    download: "Optional manual install",
+    disk: "Model-dependent",
+    speed: "Streaming optimized",
+    quality: "High",
+    memory: "Low–moderate",
+    source: "Moonshine AI",
+    sourceUrl: "https://github.com/moonshine-ai/moonshine-v2",
+    recommendedFor: "Near-instant English dictation on CPU-oriented machines.",
+    notes: "Install with YAWP_INSTALL_MOONSHINE=1 ./install.sh, download an English model, and set the model directory and architecture environment variables.",
   },
 ];
 

@@ -42,6 +42,8 @@ and it works inside any input on the system, including SSH terminals and code ed
   Designed to be a tool you want to sit with.
 - **Polish pipeline.** Three opt-in tiers: regex cleanup (default on),
   LanguageTool grammar pass, OpenRouter copy-edit. Each replaceable in isolation.
+- **Adaptive transcription.** Fast, adaptive, and accurate decoding profiles,
+  personal vocabulary bias, confidence-aware retry, and preserved raw ASR text.
 - **Smart metadata.** Notes can be organized into summaries, note type,
   collection, people/projects, and stronger tags using OpenRouter or a local
   fallback.
@@ -178,6 +180,10 @@ Settings page. Highlights:
   `Parakeet v3` uses the locally installed ONNX Parakeet TDT 0.6B v3 model.
   Settings includes a curated local model list with download source, rough
   disk size, speed, quality, and memory guidance.
+- **Decoding profile** — Fast uses greedy decoding; Adaptive retries only
+  uncertain results with a larger beam; Accurate always uses beam-five decoding.
+- **Personal vocabulary** — biases supported models toward names, acronyms, and
+  recurring project terminology without retraining.
 - **Auto-clean transcripts** — strips fillers (`uh`/`um`/`you know`), fixes
   capitalization, dedupes stutters. Default on. Idempotent.
 - **Voice commands** — `"period"`, `"new paragraph"`, `"scratch that"`,
@@ -220,6 +226,16 @@ benchmark on your hardware:
 ```bash
 sidecar/.venv/bin/python tools/benchmark_asr.py --record-seconds 8
 sidecar/.venv/bin/python tools/benchmark_asr.py --audio ~/sample.wav --models base.en,small.en
+```
+
+For accuracy comparisons, build a private corrected-audio corpus and run
+`tools/evaluate_asr.py`; see [`docs/ASR_EVALUATION.md`](docs/ASR_EVALUATION.md).
+
+Specialized runtimes stay out of the lean default install:
+
+```bash
+YAWP_INSTALL_PARAKEET=1 ./install.sh
+YAWP_INSTALL_MOONSHINE=1 ./install.sh
 ```
 
 ## Troubleshooting

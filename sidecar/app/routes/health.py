@@ -21,4 +21,7 @@ def health() -> HealthResponse:
         db_path=str(config.DB_PATH),
         notes_count=db.count_notes(),
         openrouter_configured=bool(s.openrouter_api_key),
+        api_version=2,
+        settings_revision=s.settings_revision,
+        backend_capabilities=asr.describe(),
     )

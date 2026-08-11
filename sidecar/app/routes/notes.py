@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from .. import db, settings, smart_metadata, todos as todos_mod
 from ..events import broadcast_event
+from ..enrichment_service import enrich_saved_note
 from ..schemas import (
     AssignFolderRequest,
     BulkNoteIdsRequest,
@@ -77,12 +78,14 @@ def get_note_endpoint(note_id: str) -> dict:
 
 
 @router.post("/notes", status_code=201)
-def create_note_endpoint(req: CreateNoteRequest) -> dict:
+def create_note_endpoint(req: CreateNoteRequest, background_tasks: BackgroundTasks) -> dict:
     s = settings.get()
     try:
         note = db.create_note(
             title=req.title,
             transcript=req.transcript,
+            transcript_raw=req.transcript_raw,
+            transcription_meta=req.transcription_meta,
             language=req.language,
             model=req.model,
             mode=req.mode,
@@ -104,6 +107,8 @@ def create_note_endpoint(req: CreateNoteRequest) -> dict:
         if folder:
             broadcast_event("folder.updated", folder.to_dict())
     broadcast_event("note.created", payload)
+    if not req.tags and not req.todos and not req.smart_metadata:
+        background_tasks.add_task(enrich_saved_note, note.id)
     return payload
 
 

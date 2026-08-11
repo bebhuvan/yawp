@@ -1,0 +1,3 @@
+# Optional low-latency English backend. Kept out of the core environment so
+# default Whisper installs remain lean.
+moonshine-voice>=0.1

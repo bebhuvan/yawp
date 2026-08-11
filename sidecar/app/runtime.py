@@ -8,17 +8,20 @@ from concurrent.futures import ThreadPoolExecutor
 from . import asr, grammar, settings
 from .backends.parakeet import ParakeetOnnxBackend, MODEL_ID as PARAKEET_MODEL_ID
 from .backends.whisper import FasterWhisperBackend
+from .backends.moonshine import MoonshineBackend, MODEL_ID as MOONSHINE_MODEL_ID
 
 
 log = logging.getLogger("voice.sidecar")
 
-def _make_backend(model_name: str):
+def make_backend(model_name: str):
     if model_name in {PARAKEET_MODEL_ID, f"parakeet:{PARAKEET_MODEL_ID}"}:
         return ParakeetOnnxBackend()
+    if model_name == MOONSHINE_MODEL_ID:
+        return MoonshineBackend()
     return FasterWhisperBackend(model_name=model_name)
 
 
-default_backend = _make_backend(settings.get().asr_model)
+default_backend = make_backend(settings.get().asr_model)
 asr.register(default_backend)
 
 grammar_checker = grammar.Grammar()

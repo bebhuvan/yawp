@@ -21,6 +21,7 @@ import io
 import json
 import logging
 import os
+import queue
 import shutil
 import socket
 import subprocess
@@ -36,6 +37,7 @@ import sounddevice as sd
 import soundfile as sf
 import webrtcvad
 from pynput import keyboard
+from websockets.sync.client import connect as websocket_connect
 
 from app import config, logging_config
 
@@ -144,9 +146,95 @@ class State:
     frames: list[np.ndarray] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
     auto_stop: Optional[VadAutoStop] = None
+    live_stream: Optional[LiveStreamTransport] = None
 
 
 state = State()
+
+
+_STREAM_STOP = object()
+_STREAM_CANCEL = object()
+
+
+class LiveStreamTransport:
+    """Best-effort daemon-to-sidecar stream; batch upload is always retained."""
+
+    def __init__(self) -> None:
+        self._queue: queue.Queue = queue.Queue(maxsize=64)
+        self._ready = threading.Event()
+        self._done = threading.Event()
+        self._available = False
+        self._dropped = 0
+        self._token: str | None = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    @classmethod
+    def start(cls) -> Optional[LiveStreamTransport]:
+        transport = cls()
+        transport._ready.wait(1.5)
+        if transport._available:
+            return transport
+        transport.cancel()
+        return None
+
+    def push(self, audio: np.ndarray) -> None:
+        if self._done.is_set():
+            return
+        try:
+            self._queue.put_nowait(
+                np.asarray(audio, dtype="<f4").reshape(-1).tobytes()
+            )
+        except queue.Full:
+            self._dropped += 1
+
+    def finish(self, timeout: float = 35.0) -> str | None:
+        try:
+            self._queue.put(_STREAM_STOP, timeout=1.0)
+        except queue.Full:
+            self._dropped += 1
+            return None
+        self._done.wait(timeout)
+        return self._token if self._dropped == 0 else None
+
+    def cancel(self) -> None:
+        try:
+            self._queue.put_nowait(_STREAM_CANCEL)
+        except queue.Full:
+            pass
+        self._done.wait(2.0)
+
+    def _run(self) -> None:
+        ws_url = SIDECAR.replace("http://", "ws://").replace("https://", "wss://")
+        try:
+            with websocket_connect(
+                f"{ws_url}/capture/stream?sample_rate={SAMPLE_RATE}",
+                open_timeout=1.0,
+                close_timeout=1.0,
+                max_size=1024 * 1024,
+            ) as websocket:
+                hello = json.loads(websocket.recv(timeout=2.0))
+                self._available = hello.get("type") == "ready"
+                self._ready.set()
+                if not self._available:
+                    return
+                while True:
+                    item = self._queue.get()
+                    if item is _STREAM_CANCEL:
+                        websocket.send(json.dumps({"type": "cancel"}))
+                        return
+                    if item is _STREAM_STOP:
+                        websocket.send(json.dumps({"type": "stop"}))
+                        final = json.loads(websocket.recv(timeout=35.0))
+                        if final.get("type") == "final":
+                            self._token = final.get("stream_token")
+                        return
+                    websocket.send(item)
+        except Exception as error:
+            log.info("live stream unavailable; retaining batch fallback: %s", error)
+        finally:
+            self._ready.set()
+            self._done.set()
 
 
 def notify(msg: str, title: str = "Yawp") -> None:
@@ -184,10 +272,13 @@ def play_cue(kind: str) -> None:
 
 def audio_callback(indata, frames, time_info, status):  # noqa: ARG001
     if status:
-        print(f"[audio status] {status}", flush=True)
+        log.warning("capture stream status=%s", status)
     if not state.recording:
         return
     state.frames.append(indata.copy())
+    live_stream = state.live_stream
+    if live_stream is not None:
+        live_stream.push(indata[:, 0])
     # Bind to a local: _finish_recording can null state.auto_stop on another
     # thread between the None-check and feed(), which would raise here.
     vad = state.auto_stop
@@ -208,6 +299,7 @@ def start_stream(use_vad: bool) -> None:
     if not isinstance(input_device, int):
         input_device = None
     state.frames = []
+    state.live_stream = LiveStreamTransport.start()
     state.auto_stop = (
         VadAutoStop(AUTO_STOP_MS, VAD_AGGRESSIVENESS)
         if use_vad and AUTO_STOP_MS > 0
@@ -244,16 +336,41 @@ def encode_wav(audio: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def post_transcribe(wav_bytes: bytes, *, enrich: bool = True) -> dict:
+def post_transcribe(
+    wav_bytes: bytes,
+    *,
+    enrich: bool = True,
+    stream_token: str | None = None,
+) -> dict:
     files = {"audio": ("audio.wav", wav_bytes, "audio/wav")}
     # enrich=False skips tag/todo extraction inside the request so paste-mode
     # users see typed text immediately, without waiting for OpenRouter.
     data = {"enrich": "true" if enrich else "false"}
+    if stream_token:
+        data["stream_token"] = stream_token
     r = requests.post(
         f"{SIDECAR}/transcribe", files=files, data=data, timeout=600
     )
-    r.raise_for_status()
+    _raise_sidecar_error(r)
     return r.json()
+
+
+def _raise_sidecar_error(response: requests.Response) -> None:
+    if response.ok:
+        return
+    code = f"HTTP_{response.status_code}"
+    message = response.reason or "Sidecar request failed"
+    request_id = response.headers.get("X-Request-ID")
+    try:
+        body = response.json()
+        error = body.get("error") or {}
+        code = error.get("code") or code
+        message = error.get("message") or body.get("detail") or message
+        request_id = error.get("request_id") or request_id
+    except (ValueError, AttributeError):
+        pass
+    suffix = f" [{code}]" + (f" request {request_id}" if request_id else "")
+    raise requests.HTTPError(f"{message}{suffix}", response=response)
 
 
 def delete_orphan_audio(audio_path: str | None) -> None:
@@ -273,6 +390,11 @@ def post_note(data: dict, mode: str) -> None:
     payload = {
         "title": data["title"],
         "transcript": data["text"],
+        "transcript_raw": data.get("text_raw") or data["text"],
+        "transcription_meta": {
+            "request_id": data.get("request_id"),
+            "segments": data.get("segments") or [],
+        },
         "language": data.get("language"),
         "model": data["model"],
         "mode": mode,
@@ -283,7 +405,7 @@ def post_note(data: dict, mode: str) -> None:
         "smart_metadata": data.get("smart_metadata") or {},
     }
     r = requests.post(f"{SIDECAR}/notes", json=payload, timeout=30)
-    r.raise_for_status()
+    _raise_sidecar_error(r)
 
 
 def type_text(text: str) -> bool:
@@ -449,6 +571,10 @@ def _start_recording(mode: str, use_vad: bool) -> None:
         state.recording = True
         play_cue("start")
     except Exception as e:
+        live_stream = state.live_stream
+        state.live_stream = None
+        if live_stream is not None:
+            live_stream.cancel()
         state.recording = False
         state.mode = None
         play_cue("error")
@@ -464,25 +590,58 @@ def _finish_recording() -> None:
     mode = state.mode or "notes"
     state.mode = None
     audio = close_stream()
+    live_stream = state.live_stream
+    state.live_stream = None
     state.auto_stop = None
     play_cue("stop")
-    threading.Thread(target=_process, args=(audio, mode), daemon=True).start()
+    threading.Thread(
+        target=_process,
+        args=(audio, mode, live_stream),
+        daemon=True,
+    ).start()
 
 
-def _process(audio: np.ndarray, mode: str) -> None:
+def _process(
+    audio: np.ndarray,
+    mode: str,
+    live_stream: LiveStreamTransport | None = None,
+) -> None:
+    stream_settled = False
     try:
         duration = len(audio) / SAMPLE_RATE if len(audio) else 0
+        peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+        rms = float(np.sqrt(np.mean(np.square(audio)))) if len(audio) else 0.0
+        log.info(
+            "capture complete mode=%s duration=%.2fs peak=%.5f rms=%.5f samples=%d",
+            mode,
+            duration,
+            peak,
+            rms,
+            len(audio),
+        )
         if duration < MIN_DURATION_S:
             play_cue("error")
             notify("Too short — discarded.")
+            return
+        if peak < 0.003:
+            play_cue("error")
+            notify("Microphone returned silence — check the selected input.")
             return
         notify("Transcribing…")
         wav = encode_wav(audio)
         # Paste mode skips enrichment so the typed text appears the moment
         # ASR finishes — no waiting on OpenRouter for tags/todos.
-        enrich = mode != "paste"
+        # Saving/pasting is the critical path. The sidecar enriches the durable
+        # note in a background task after POST /notes returns.
+        enrich = False
         try:
-            data = post_transcribe(wav, enrich=enrich)
+            stream_token = live_stream.finish() if live_stream is not None else None
+            stream_settled = True
+            data = post_transcribe(
+                wav,
+                enrich=enrich,
+                stream_token=stream_token,
+            )
         except requests.RequestException as e:
             play_cue("error")
             notify(f"Transcription failed: {e}")
@@ -524,6 +683,8 @@ def _process(audio: np.ndarray, mode: str) -> None:
             preview = data.get("title") or text[:48]
             notify(f"Saved: {preview}")
     finally:
+        if live_stream is not None and not stream_settled:
+            live_stream.cancel()
         state.busy = False
 
 
@@ -561,6 +722,10 @@ def cancel_recording() -> None:
             state.mode = None
             state.auto_stop = None
             close_stream()
+            live_stream = state.live_stream
+            state.live_stream = None
+            if live_stream is not None:
+                live_stream.cancel()
             play_cue("error")
             notify("Recording cancelled.")
 
@@ -657,6 +822,10 @@ class HoldController:
                 state.mode = None
                 state.auto_stop = None
                 close_stream()
+                live_stream = state.live_stream
+                state.live_stream = None
+                if live_stream is not None:
+                    live_stream.cancel()
 
     def on_release(self, key) -> None:
         finish = False
@@ -693,6 +862,7 @@ def fetch_settings() -> dict:
 _active_listener: Optional[object] = None
 _active_mode: Optional[str] = None
 _active_bindings: Optional[tuple[str, str, str, str]] = None
+_active_settings_revision: int | None = None
 
 
 def _bindings_from_settings(s: dict) -> tuple[str, str, str, str]:
@@ -757,8 +927,12 @@ def reload_settings() -> str:
     """Re-read settings from the sidecar and swap the listener if the
     activation mode changed. Also refreshes AUTO_STOP_MS so silence-stop
     changes take effect on the next recording."""
-    global AUTO_STOP_MS, AUDIO_FEEDBACK_ENABLED
+    global AUTO_STOP_MS, AUDIO_FEEDBACK_ENABLED, _active_settings_revision
     s = fetch_settings()
+    try:
+        _active_settings_revision = int(s.get("settings_revision", 0))
+    except (TypeError, ValueError):
+        _active_settings_revision = None
     mode_env = os.environ.get("VOICE_HOTKEY_MODE")
     desired = mode_env or s.get("hotkey_mode") or "toggle"
     bindings = _bindings_from_settings(s)
@@ -822,6 +996,7 @@ def command_status_json() -> str:
                 "hold_key_paste": hold_key_paste,
             },
             "paste_tool": paste_tool(),
+            "settings_revision": _active_settings_revision,
         },
         sort_keys=True,
     )
@@ -953,7 +1128,11 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # Honour the user's silence threshold from the sidecar settings unless
     # the env var overrides it.
-    global AUTO_STOP_MS, AUDIO_FEEDBACK_ENABLED
+    global AUTO_STOP_MS, AUDIO_FEEDBACK_ENABLED, _active_settings_revision
+    try:
+        _active_settings_revision = int(settings.get("settings_revision", 0))
+    except (TypeError, ValueError):
+        _active_settings_revision = None
     if _AUTO_STOP_MS_ENV is None and "auto_stop_ms" in settings:
         try:
             AUTO_STOP_MS = max(0, min(10_000, int(settings["auto_stop_ms"])))
@@ -1021,6 +1200,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         with state.lock:
             if state.recording:
                 close_stream()
+                live_stream = state.live_stream
+                state.live_stream = None
+                if live_stream is not None:
+                    live_stream.cancel()
         if _active_listener is not None:
             try:
                 _active_listener.stop()  # type: ignore[attr-defined]

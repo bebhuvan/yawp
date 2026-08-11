@@ -39,6 +39,7 @@ function App() {
   const [editRequest, setEditRequest] = useState(0);
   const [mode, setMode] = useState<RecordingMode>("notes");
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [livePartial, setLivePartial] = useState("");
 
   // Convenience helpers — most callers want to set a string with no action.
   const showToast = useCallback(
@@ -209,6 +210,21 @@ function App() {
         log.warn("event note.restored parse failed", err);
       }
     });
+    es.addEventListener("capture.partial", (e) => {
+      try {
+        const payload = JSON.parse((e as MessageEvent).data);
+        setLivePartial(typeof payload.text === "string" ? payload.text : "");
+      } catch (err) {
+        log.warn("event capture.partial parse failed", err);
+      }
+    });
+    for (const eventName of [
+      "capture.streaming.started",
+      "capture.streaming.finished",
+      "capture.streaming.cancelled",
+    ]) {
+      es.addEventListener(eventName, () => setLivePartial(""));
+    }
 
     return () => es.close();
   }, []);
@@ -477,7 +493,7 @@ function App() {
         onModeChange={setMode}
         onStop={onStop}
         onCancel={onCancel}
-        partial=""
+        partial={livePartial}
         level={0}
         autoStopEnabled={false}
       />

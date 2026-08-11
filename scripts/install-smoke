@@ -35,6 +35,8 @@ done
 require_file "sidecar/run.py"
 require_file "sidecar/daemon.py"
 require_file "sidecar/requirements.txt"
+require_file "sidecar/requirements-parakeet.txt"
+require_file "sidecar/requirements-moonshine.txt"
 require_file "voice-app/package.json"
 require_file "voice-app/src-tauri/Cargo.toml"
 require_file "voice-app/src-tauri/tauri.conf.json"

@@ -23,19 +23,29 @@ export class ApiError extends Error {
   readonly userMessage: string;
   readonly status?: number;
   readonly detail?: string;
-  constructor(userMessage: string, status?: number, detail?: string) {
+  readonly code?: string;
+  readonly requestId?: string;
+  constructor(userMessage: string, status?: number, detail?: string, code?: string, requestId?: string) {
     super(userMessage + (detail ? ` (${detail})` : ""));
     this.name = "ApiError";
     this.userMessage = userMessage;
     this.status = status;
     this.detail = detail;
+    this.code = code;
+    this.requestId = requestId;
   }
 }
 
-function friendly(action: string, status: number, body: string): string {
+function friendly(action: string, status: number, body: string, code?: string): string {
   // Map common server signals to Yawp-flavored copy. Anything not covered
   // falls through to a calm generic line — never the raw 502/500 text.
   if (status === 0) return `Couldn't reach the transcription service.`;
+  if (code === "AUDIO_STREAM_SILENT") {
+    return "The microphone returned silence. Check the selected input and try again.";
+  }
+  if (code === "AUDIO_EMPTY") return "The microphone did not return any audio.";
+  if (code === "NO_SPEECH_DETECTED") return "Couldn't hear a complete spoken phrase.";
+  if (code === "REQUEST_INVALID") return `${capitalize(action)} — some fields were invalid.`;
   if (status === 404) return `${capitalize(action)} — that note no longer exists.`;
   if (status === 502 && body.includes("openrouter")) {
     return "OpenRouter didn't respond. Try again or pick a different model.";
@@ -57,7 +67,24 @@ function capitalize(s: string): string {
 
 async function failed(action: string, r: Response): Promise<never> {
   const detail = await r.text().catch(() => "");
-  throw new ApiError(friendly(action, r.status, detail.toLowerCase()), r.status, detail);
+  let code: string | undefined;
+  let requestId = r.headers.get("X-Request-ID") ?? undefined;
+  try {
+    const parsed = JSON.parse(detail) as {
+      error?: { code?: string; request_id?: string };
+    };
+    code = parsed.error?.code;
+    requestId = parsed.error?.request_id ?? requestId;
+  } catch {
+    // Older sidecars return plain text/FastAPI detail; preserve compatibility.
+  }
+  throw new ApiError(
+    friendly(action, r.status, detail.toLowerCase(), code),
+    r.status,
+    detail,
+    code,
+    requestId,
+  );
 }
 
 async function call<T>(action: string, init: () => Promise<Response>): Promise<T> {
@@ -87,6 +114,8 @@ export interface ServerNote {
   id: string;
   title: string;
   transcript: string;
+  transcriptRaw?: string | null;
+  transcriptionMeta?: Record<string, unknown>;
   language: string | null;
   model: string;
   mode: RecordingMode;
@@ -115,7 +144,14 @@ export interface TranscribeResult {
   language: string;
   duration: number;
   model: string;
-  segments: { start: number; end: number; text: string }[];
+  segments: {
+    start: number;
+    end: number;
+    text: string;
+    avg_logprob?: number | null;
+    no_speech_prob?: number | null;
+    compression_ratio?: number | null;
+  }[];
   audio_path: string;
   tags: string[];
   todos: Todo[];
@@ -146,6 +182,16 @@ export interface Health {
   db_path: string;
   notes_count: number;
   openrouter_configured: boolean;
+  api_version?: number;
+  settings_revision?: number;
+  backend_capabilities?: Array<{
+    name: string;
+    streaming: boolean;
+    timestamps: boolean;
+    confidence: boolean;
+    hotwords: boolean;
+    multilingual: boolean;
+  }>;
 }
 
 export interface Diagnostics {
@@ -179,6 +225,7 @@ export interface Diagnostics {
       };
       paste_tool: string | null;
       audio_feedback_enabled?: boolean;
+      settings_revision?: number | null;
     } | null;
   };
   database: {
@@ -189,6 +236,8 @@ export interface Diagnostics {
   };
   settings: {
     asr_model: string;
+    transcription_profile: "fast" | "balanced" | "accurate";
+    settings_revision: number;
     input_device: number | null;
     hotkey_mode: "toggle" | "hold";
     hotkey_notes: string;
@@ -222,6 +271,7 @@ export interface Diagnostics {
     error?: string;
   };
   port_available: boolean;
+  configuration_in_sync?: boolean | null;
 }
 
 export interface AudioInputDevice {
@@ -259,6 +309,8 @@ export function fromServerNote(n: ServerNote): Note {
     id: n.id,
     title: n.title,
     transcript: n.transcript,
+    transcriptRaw: n.transcriptRaw ?? undefined,
+    transcriptionMeta: n.transcriptionMeta ?? {},
     createdAt: new Date(n.createdAt),
     durationSec: n.durationSec,
     model: n.model,
@@ -423,6 +475,8 @@ export const api = {
   async createNote(input: {
     title: string;
     transcript: string;
+    transcript_raw?: string | null;
+    transcription_meta?: Record<string, unknown>;
     language?: string | null;
     model: string;
     mode: RecordingMode;
@@ -633,6 +687,8 @@ export const api = {
   updateSettings: (
     patch: Partial<{
       asr_model: string;
+      transcription_profile: "fast" | "balanced" | "accurate";
+      hotwords: string[];
       input_device: number | null;
       cleanup_enabled: boolean;
       voice_commands_enabled: boolean;

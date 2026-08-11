@@ -176,6 +176,12 @@ should never echo a masked key back as if it were the real value.
 
 ## API Contracts
 
+V2 requests carry a correlation ID, audio is validated before permanent
+storage, and optional enrichment runs after the durable paste/save path.
+Streaming-capable backends receive bounded audio chunks over local capture or
+`/capture/stream`; failures discard the partial result and reuse the complete
+WAV with the normal batch path.
+
 The frontend and daemon should use public sidecar endpoints only.
 
 Core endpoints:

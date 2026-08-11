@@ -18,15 +18,22 @@ _FILLER_PATTERN = re.compile(
 )
 
 # Stutter dedup: "I I I think" → "I think", "the the" → "the"
-_STUTTER_PATTERN = re.compile(r"\b(\w+)(\s+\1\b)+", re.IGNORECASE)
+# Collapse paired repetitions only for common function words, where dictation
+# stutters are overwhelmingly more likely than deliberate emphasis. For other
+# words require 3+ copies so "very very" remains intact.
+_FUNCTION_WORD_STUTTER_PATTERN = re.compile(
+    r"\b(i|a|an|the|and|or|to|of|is|it|we|you|he|she|they)(\s+\1\b)+",
+    re.IGNORECASE,
+)
+_STUTTER_PATTERN = re.compile(r"\b(\w+)(\s+\1\b){2,}", re.IGNORECASE)
 
 # Multiple spaces / lonely punctuation cleanup
-_MULTI_SPACE = re.compile(r"\s+")
+_MULTI_SPACE = re.compile(r"[ \t]+")
 _SPACE_BEFORE_PUNCT = re.compile(r"\s+([.,;:!?])")
 _DOUBLE_PUNCT = re.compile(r"([.,;:!?])\1+")
 
 # Sentence start: ^ or after .!? + space → uppercase next letter
-_SENTENCE_START = re.compile(r"(^|[.!?]\s+)([a-z])")
+_SENTENCE_START = re.compile(r"(^|[.!?][ \t]+|\n+)([a-z])")
 
 # Standalone "i" → "I" (plus i'm, i've, i'll, i'd)
 _LOWER_I = re.compile(r"\bi\b")
@@ -44,6 +51,7 @@ def clean(text: str) -> str:
 
     # 2) Collapse stutter repetitions ("I I" → "I"). Case-insensitive but
     #    preserve the case of the first occurrence.
+    t = _FUNCTION_WORD_STUTTER_PATTERN.sub(r"\1", t)
     t = _STUTTER_PATTERN.sub(r"\1", t)
 
     # 3) Whitespace + punctuation normalisation

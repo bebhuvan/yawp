@@ -159,6 +159,14 @@ _MIGRATIONS: list[tuple[int, str]] = [
         ALTER TABLE notes ADD COLUMN folder_manually_set INTEGER NOT NULL DEFAULT 0;
         """,
     ),
+    (
+        7,
+        """
+        ALTER TABLE notes ADD COLUMN transcript_raw TEXT;
+        ALTER TABLE notes ADD COLUMN transcription_meta TEXT NOT NULL DEFAULT '{}';
+        UPDATE notes SET transcript_raw = transcript WHERE transcript_raw IS NULL;
+        """,
+    ),
 ]
 
 
@@ -207,6 +215,14 @@ def init_db() -> None:
         conn = _connect()
         try:
             current = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            latest = _MIGRATIONS[-1][0]
+            if 0 < current < latest:
+                backup_path = config.DB_PATH.with_name(
+                    f"{config.DB_PATH.name}.pre-v{latest}.bak"
+                )
+                if not backup_path.exists():
+                    with sqlite3.connect(backup_path) as backup:
+                        conn.backup(backup)
             for version, script in _MIGRATIONS:
                 if current < version:
                     conn.executescript(script)
@@ -224,6 +240,7 @@ class NoteRow:
     id: str
     title: str
     transcript: str
+    transcript_raw: Optional[str]
     language: Optional[str]
     model: str
     mode: str
@@ -233,6 +250,7 @@ class NoteRow:
     tags: list[str]
     todos: list[dict]
     smart_metadata: dict
+    transcription_meta: dict
     folder_id: Optional[str] = None
     folder_manually_set: bool = False
     deleted_at: Optional[str] = None
@@ -242,6 +260,7 @@ class NoteRow:
             "id": self.id,
             "title": self.title,
             "transcript": self.transcript,
+            "transcriptRaw": self.transcript_raw,
             "language": self.language,
             "model": self.model,
             "mode": self.mode,
@@ -251,6 +270,7 @@ class NoteRow:
             "tags": self.tags,
             "todos": self.todos,
             "smartMetadata": self.smart_metadata,
+            "transcriptionMeta": self.transcription_meta,
             "folderId": self.folder_id,
             "folderManuallySet": self.folder_manually_set,
             "deletedAt": self.deleted_at,
@@ -278,6 +298,7 @@ def _row_to_note(row: sqlite3.Row) -> NoteRow:
     raw_tags = d.pop("tags", "[]") or "[]"
     raw_todos = d.pop("todos", "[]") or "[]"
     raw_metadata = d.pop("smart_metadata", "{}") or "{}"
+    raw_transcription_meta = d.pop("transcription_meta", "{}") or "{}"
     try:
         tags = json.loads(raw_tags)
         if not isinstance(tags, list):
@@ -296,14 +317,26 @@ def _row_to_note(row: sqlite3.Row) -> NoteRow:
             smart_metadata = {}
     except json.JSONDecodeError:
         smart_metadata = {}
+    try:
+        transcription_meta = json.loads(raw_transcription_meta)
+        if not isinstance(transcription_meta, dict):
+            transcription_meta = {}
+    except json.JSONDecodeError:
+        transcription_meta = {}
     d["folder_manually_set"] = bool(d.get("folder_manually_set"))
-    return NoteRow(tags=tags, todos=todos, smart_metadata=smart_metadata, **d)
+    return NoteRow(
+        tags=tags,
+        todos=todos,
+        smart_metadata=smart_metadata,
+        transcription_meta=transcription_meta,
+        **d,
+    )
 
 
 _SELECT_COLS = (
-    "id, title, transcript, language, model, mode, "
+    "id, title, transcript, transcript_raw, language, model, mode, "
     "duration_sec, audio_path, created_at, tags, todos, smart_metadata, "
-    "folder_id, folder_manually_set, deleted_at"
+    "folder_id, folder_manually_set, deleted_at, transcription_meta"
 )
 
 
@@ -419,6 +452,8 @@ def create_note(
     *,
     title: str,
     transcript: str,
+    transcript_raw: Optional[str] = None,
+    transcription_meta: Optional[dict] = None,
     language: Optional[str],
     model: str,
     mode: str,
@@ -445,6 +480,7 @@ def create_note(
         id=uuid.uuid4().hex,
         title=title or "Untitled",
         transcript=transcript,
+        transcript_raw=transcript_raw if transcript_raw is not None else transcript,
         language=language,
         model=model,
         mode=mode,
@@ -454,20 +490,22 @@ def create_note(
         tags=list(tags or []),
         todos=list(todos or []),
         smart_metadata=metadata,
+        transcription_meta=dict(transcription_meta or {}),
         folder_id=resolved_folder_id,
         folder_manually_set=folder_manually_set,
     )
     with cursor() as conn:
         conn.execute(
             "INSERT INTO notes "
-            "(id, title, transcript, language, model, mode, "
+            "(id, title, transcript, transcript_raw, language, model, mode, "
             "duration_sec, audio_path, created_at, tags, todos, smart_metadata, "
-            "folder_id, folder_manually_set) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "folder_id, folder_manually_set, transcription_meta) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 note.id,
                 note.title,
                 note.transcript,
+                note.transcript_raw,
                 note.language,
                 note.model,
                 note.mode,
@@ -479,6 +517,7 @@ def create_note(
                 json.dumps(note.smart_metadata),
                 note.folder_id,
                 1 if note.folder_manually_set else 0,
+                json.dumps(note.transcription_meta),
             ),
         )
     return note

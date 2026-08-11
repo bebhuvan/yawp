@@ -21,6 +21,8 @@ export interface Note {
   id: string;
   title: string;
   transcript: string;
+  transcriptRaw?: string;
+  transcriptionMeta?: Record<string, unknown>;
   createdAt: Date;
   durationSec: number;
   model: string;
@@ -42,6 +44,9 @@ export interface Folder {
 
 export interface AppSettings {
   asr_model: string;
+  transcription_profile: "fast" | "balanced" | "accurate";
+  hotwords: string[];
+  settings_revision: number;
   input_device: number | null;
   cleanup_enabled: boolean;
   voice_commands_enabled: boolean;

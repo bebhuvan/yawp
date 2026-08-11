@@ -3,18 +3,17 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Form, HTTPException, Request
 
-from .. import db, native_capture, settings, transcription_service
+from .. import db, native_capture, settings, transcription_pipeline, transcription_service
 from ..events import broadcast_event
-from ..runtime import default_backend, run_in_asr
+from ..errors import ApiProblem
+from ..enrichment_service import enrich_saved_note
 from ..schemas import (
     CaptureStatusResponse,
     CaptureStopAndSaveRequest,
-    EnrichmentStatus,
     TranscribeResponse,
 )
 from ..services import auto_export_if_enabled
@@ -24,97 +23,43 @@ router = APIRouter()
 log = logging.getLogger("voice.sidecar")
 
 
-def _transcribe_response(
-    result,
-    tags: list[str],
-    todos_list: list[dict],
-    metadata: dict,
-    *,
-    request_id: str,
-    enrichment_status: EnrichmentStatus,
-) -> TranscribeResponse:
-    return TranscribeResponse(
-        request_id=request_id,
-        text=result.text,
-        text_raw=result.text_raw,
-        title=result.title,
-        language=result.language,
-        duration=result.duration,
-        model=result.model,
-        segments=[
-            {"start": segment.start, "end": segment.end, "text": segment.text}
-            for segment in result.segments
-        ],
-        audio_path=result.audio_path,
-        tags=tags,
-        todos=todos_list,
-        smart_metadata=metadata,
-        enrichment_status=enrichment_status,
-    )
-
-
 async def _stop_and_transcribe(
     *,
     language: Optional[str],
     keep_audio: bool,
     enrich: bool,
+    request_id: str,
 ):
-    request_id = uuid.uuid4().hex
     try:
-        wav, _duration = native_capture.stop_wav()
+        wav, _duration = await asyncio.to_thread(native_capture.stop_wav)
     except native_capture.CaptureError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
     if not wav:
-        raise HTTPException(status_code=400, detail="empty recording")
+        raise ApiProblem(
+            code="AUDIO_EMPTY",
+            message="The recording contained no audio samples.",
+            status_code=400,
+        )
 
-    loop = asyncio.get_running_loop()
     try:
-        result = await run_in_asr(
-            transcription_service.transcribe_file,
-            backend=default_backend,
+        result = await transcription_pipeline.run(
             source=io.BytesIO(wav),
             filename="audio.wav",
             language=language,
             keep_audio=keep_audio,
-            enrich=False,
+            enrich=enrich,
+            request_id=request_id,
+            precomputed_result=native_capture.consume_live_result(),
         )
     except transcription_service.AudioInputError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise ApiProblem(code=e.code, message=str(e), status_code=400) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-    tags: list[str] = []
-    todos_list: list[dict] = []
-    metadata: dict = {}
-    enrichment_status = EnrichmentStatus(requested=enrich, ok=not enrich)
-    if enrich:
-        try:
-            tags, todos_list, metadata = await loop.run_in_executor(
-                None,
-                lambda: transcription_service.enrich_text(
-                    result.text,
-                    title=result.title,
-                ),
-            )
-            enrichment_status = EnrichmentStatus(requested=True, ok=True)
-        except Exception as e:
-            log.warning(
-                "capture enrichment failed request_id=%s error=%s",
-                request_id,
-                type(e).__name__,
-                exc_info=True,
-            )
-            enrichment_status = EnrichmentStatus(
-                requested=True,
-                ok=False,
-                code=type(e).__name__,
-                message=str(e)[:200] or "enrichment failed",
-            )
-
-    return result, tags, todos_list, metadata, request_id, enrichment_status
+    return result
 
 
 @router.get("/capture/status", response_model=CaptureStatusResponse)
@@ -141,37 +86,38 @@ def capture_cancel() -> CaptureStatusResponse:
 
 @router.post("/capture/stop", response_model=TranscribeResponse)
 async def capture_stop(
+    request: Request,
     language: Optional[str] = Form(default=None),
     keep_audio: bool = Form(default=True),
     enrich: bool = Form(default=True),
 ) -> TranscribeResponse:
-    result, tags, todos_list, metadata, request_id, enrichment_status = await _stop_and_transcribe(
+    result = await _stop_and_transcribe(
         language=language,
         keep_audio=keep_audio,
         enrich=enrich,
+        request_id=request.state.request_id,
     )
-    return _transcribe_response(
-        result,
-        tags,
-        todos_list,
-        metadata,
-        request_id=request_id,
-        enrichment_status=enrichment_status,
-    )
+    return transcription_pipeline.response(result, request_id=request.state.request_id)
 
 
 @router.post("/capture/stop-and-save")
-async def capture_stop_and_save(req: CaptureStopAndSaveRequest) -> dict:
-    result, tags, todos_list, metadata, request_id, enrichment_status = await _stop_and_transcribe(
+async def capture_stop_and_save(
+    req: CaptureStopAndSaveRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    pipeline_result = await _stop_and_transcribe(
         language=req.language,
         keep_audio=req.keep_audio,
         enrich=req.enrich,
+        request_id=request.state.request_id,
     )
-    if not enrichment_status.ok:
+    result = pipeline_result.transcript
+    if not pipeline_result.enrichment_status.ok and pipeline_result.enrichment_status.requested:
         log.info(
             "saving note without enrichment request_id=%s reason=%s",
-            request_id,
-            enrichment_status.code,
+            request.state.request_id,
+            pipeline_result.enrichment_status.code,
         )
     if not result.text.strip():
         raise HTTPException(status_code=400, detail="empty transcript")
@@ -180,14 +126,29 @@ async def capture_stop_and_save(req: CaptureStopAndSaveRequest) -> dict:
     note = db.create_note(
         title=result.title,
         transcript=result.text,
+        transcript_raw=result.text_raw,
+        transcription_meta={
+            "request_id": request.state.request_id,
+            "profile": s.transcription_profile,
+            "segments": [
+                {
+                    "start": segment.start,
+                    "end": segment.end,
+                    "avg_logprob": segment.avg_logprob,
+                    "no_speech_prob": segment.no_speech_prob,
+                    "compression_ratio": segment.compression_ratio,
+                }
+                for segment in result.segments
+            ],
+        },
         language=result.language,
         model=result.model,
         mode=req.mode,
         duration_sec=result.duration,
         audio_path=result.audio_path or None,
-        tags=tags,
-        todos=todos_list,
-        smart_metadata=metadata,
+        tags=pipeline_result.tags,
+        todos=pipeline_result.todos,
+        smart_metadata=pipeline_result.metadata,
         auto_folder_from_metadata=s.auto_organize_enabled,
         auto_folder_min_confidence=s.auto_organize_min_confidence,
     )
@@ -198,4 +159,6 @@ async def capture_stop_and_save(req: CaptureStopAndSaveRequest) -> dict:
         if folder:
             broadcast_event("folder.updated", folder.to_dict())
     broadcast_event("note.created", payload)
+    if not req.enrich:
+        background_tasks.add_task(enrich_saved_note, note.id)
     return payload

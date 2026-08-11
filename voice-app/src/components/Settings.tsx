@@ -63,6 +63,15 @@ const DEFAULT_HOTKEYS = {
   auto_stop_ms: 1200,
 };
 
+function withV2SettingsDefaults(settings: AppSettings): AppSettings {
+  return {
+    ...settings,
+    transcription_profile: settings.transcription_profile ?? "balanced",
+    hotwords: settings.hotwords ?? [],
+    settings_revision: settings.settings_revision ?? 0,
+  };
+}
+
 export function Settings({
   onToast,
   onAutoStopMsChange,
@@ -109,7 +118,7 @@ export function Settings({
     ])
       .then(([settings, diag, devices]) => {
         if (!cancelled) {
-          setS(settings);
+          setS(withV2SettingsDefaults(settings));
           setDiagnostics(diag);
           setInputDevices(devices?.devices ?? []);
         }
@@ -130,7 +139,7 @@ export function Settings({
     setSaving(true);
     try {
       const next = await api.updateSettings(patch);
-      setS(next);
+      setS(withV2SettingsDefaults(next));
       if (typeof patch.auto_stop_ms === "number") {
         onAutoStopMsChange?.(patch.auto_stop_ms);
       }
@@ -219,6 +228,26 @@ export function Settings({
               "Transcription model saved. Restart the sidecar to use it.",
             )
           }
+        />
+        <ModeRow
+          label="Decoding"
+          options={[
+            { value: "fast", label: "Fast" },
+            { value: "balanced", label: "Adaptive" },
+            { value: "accurate", label: "Accurate" },
+          ]}
+          value={s.transcription_profile}
+          onChange={(value) =>
+            update({
+              transcription_profile: value as AppSettings["transcription_profile"],
+            })
+          }
+          disabled={saving}
+        />
+        <HotwordEditor
+          value={s.hotwords}
+          disabled={saving}
+          onSave={(hotwords) => update({ hotwords }, "Vocabulary saved.")}
         />
         <MicrophoneRow
           value={s.input_device}
@@ -934,6 +963,19 @@ function RuntimeDiagnostics({
                 : missingImports.join(", ")
           }
         />
+        <DiagnosticLine
+          label="Configuration"
+          ok={diagnostics?.configuration_in_sync === true}
+          value={
+            !diagnostics
+              ? "unknown"
+              : diagnostics.configuration_in_sync === true
+                ? `revision ${diagnostics.settings.settings_revision} · in sync`
+                : diagnostics.configuration_in_sync === false
+                  ? "daemon reload required"
+                  : "daemon unavailable"
+          }
+        />
       </div>
       <div className="mt-5 flex items-center justify-between gap-4 border-t border-rule-soft pt-4">
         <code
@@ -1185,6 +1227,45 @@ function CategorizationPrompt({
           {reorganizing ? "Reorganizing…" : "Reorganize existing notes"}
         </button>
       </div>
+    </div>
+  );
+}
+
+function HotwordEditor({
+  value,
+  onSave,
+  disabled,
+}: {
+  value: string[];
+  onSave: (words: string[]) => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState(value.join(", "));
+
+  useEffect(() => setDraft(value.join(", ")), [value]);
+
+  return (
+    <div className="py-4 border-b border-rule-soft last:border-b-0">
+      <p className="display-tight text-[16px] text-ink">Personal vocabulary</p>
+      <p className="mt-1 font-serif text-[14px] text-ink-soft italic">
+        Names, acronyms and project terms that the transcription model should prefer.
+      </p>
+      <textarea
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const words = draft
+            .split(/[,\n]/)
+            .map((word) => word.trim())
+            .filter(Boolean)
+            .slice(0, 200);
+          if (words.join("\n") !== value.join("\n")) onSave(words);
+        }}
+        placeholder="Yawp, Bhuvanesh, FastAPI, PipeWire"
+        rows={2}
+        disabled={disabled}
+        className="selectable mt-3 w-full resize-none rounded border border-rule-soft bg-paper-deep px-3 py-2 font-serif text-[14px] text-ink outline-none focus:border-rule disabled:opacity-60"
+      />
     </div>
   );
 }
