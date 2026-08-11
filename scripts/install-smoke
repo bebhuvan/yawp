@@ -67,4 +67,11 @@ if grep -q 'WEBKIT_DISABLE_COMPOSITING_MODE' "$ROOT/scripts/package-appimage"; t
   exit 1
 fi
 
+for installed_path in 'LOCAL_BINARY="$HOME/.local/bin/Yawp"' 'CLI="$HOME/.local/bin/yawp"'; do
+  if ! grep -Fq "$installed_path" "$ROOT/scripts/uninstall"; then
+    printf 'uninstaller does not remove current install path: %s\n' "$installed_path" >&2
+    exit 1
+  fi
+done
+
 printf 'Installer smoke checks passed.\n'

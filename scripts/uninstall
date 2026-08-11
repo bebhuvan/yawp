@@ -2,6 +2,8 @@
 set -euo pipefail
 
 APPIMAGE="$HOME/.local/bin/Yawp.AppImage"
+LOCAL_BINARY="$HOME/.local/bin/Yawp"
+CLI="$HOME/.local/bin/yawp"
 DESKTOP="$HOME/.local/share/applications/yawp.desktop"
 ICON="$HOME/.local/share/icons/hicolor/256x256/apps/yawp.png"
 UNIT_DIR="$HOME/.config/systemd/user"
@@ -28,7 +30,7 @@ if command -v dpkg >/dev/null 2>&1 && dpkg -s yawp >/dev/null 2>&1; then
   sudo apt-get remove -y yawp || sudo dpkg -r yawp || true
 fi
 
-rm -f "$APPIMAGE" "$DESKTOP" "$ICON"
+rm -f "$APPIMAGE" "$LOCAL_BINARY" "$CLI" "$DESKTOP" "$ICON"
 update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
 
