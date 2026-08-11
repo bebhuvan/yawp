@@ -62,4 +62,9 @@ if ! grep -q "ExecStart=.*daemon.py" "$ROOT/install.sh"; then
   exit 1
 fi
 
+if grep -q 'WEBKIT_DISABLE_COMPOSITING_MODE' "$ROOT/scripts/package-appimage"; then
+  printf 'AppImage launcher enables the retired WebKit compositing workaround\n' >&2
+  exit 1
+fi
+
 printf 'Installer smoke checks passed.\n'

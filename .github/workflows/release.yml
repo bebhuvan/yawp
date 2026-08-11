@@ -77,6 +77,8 @@ jobs:
           find voice-app/src-tauri/target/release/bundle/appimage -maxdepth 1 -type f \
             -name "*.AppImage" \
             -exec cp {} release-artifacts/ \;
+          find release-artifacts -maxdepth 1 -type f -name "*.deb" \
+            -exec dpkg-deb --info {} \; >/dev/null
           (cd release-artifacts && sha256sum * > SHA256SUMS)
 
       - uses: actions/upload-artifact@v7

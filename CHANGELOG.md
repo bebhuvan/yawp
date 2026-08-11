@@ -2,7 +2,7 @@
 
 All notable changes to Yawp are documented here. Dates are absolute.
 
-## [Unreleased] — V2 hardening
+## [0.3.0] — 2026-08-11
 
 ### Added
 - Stable structured API errors and request IDs across sidecar, daemon, and UI.

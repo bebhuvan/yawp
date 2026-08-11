@@ -52,7 +52,6 @@ set -euo pipefail
 this_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export GDK_BACKEND="${GDK_BACKEND:-x11}"
-export WEBKIT_DISABLE_COMPOSITING_MODE="${WEBKIT_DISABLE_COMPOSITING_MODE:-1}"
 
 exec "$this_dir/usr/bin/yawp" "$@"
 EOF
