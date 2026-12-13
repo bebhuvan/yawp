@@ -192,3 +192,21 @@ Adopted or noted:
   audio for partial text.
 - A pure-Rust engine (parakeet-rs on burn) would remove ONNX Runtime's C++ from yawp. It needs fp32
   models (about 4x the memory of int8); to be benchmarked against the current engine before choosing.
+
+## D18. Keep ONNX Runtime; a pure-Rust engine is not yet fast enough
+
+Measured 2026-12-13 on the first 30 utterances of the D15 sample (810 words), Parakeet TDT 0.6B v3,
+whole-utterance decoding, same machine and scoring:
+
+| Engine | Model files | Word error rate | Decode median / p95 | Speed | Peak memory |
+| --- | --- | --- | --- | --- | --- |
+| sherpa-onnx + ONNX Runtime (C++), 4 threads | int8, 0.6 GB | 3.09 % | 672 / 1906 ms | 11x | 1.6 GB |
+| parakeet-rs 0.4.4 on burn 0.22 (pure Rust), 4 threads | fp32, 2.5 GB | 1.98 % | 1845 / 4393 ms | 4.5x | 2.7 GB |
+| same, 8 threads | | 1.98 % | 1727 / 3851 ms | 5.0x | |
+
+The pure-Rust engine would make yawp memory-safe throughout, but on this CPU it is 2.5x slower,
+uses 1.7x the memory, and does not run the 110M default model. Speed is the product's promise, so
+ONNX Runtime stays. Revisit when burn's CPU kernels improve or a GPU backend is measured. The
+accuracy gap is the int8 quantisation, not the engine: worth measuring fp32 or int8 variants on
+ONNX Runtime separately. 30 utterances is a small sample; the direction, not the decimals, is the
+finding.
