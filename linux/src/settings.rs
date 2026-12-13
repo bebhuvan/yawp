@@ -21,6 +21,41 @@ pub struct Settings {
     pub pause_seconds: f32,
     /// Decoder threads (DECISIONS.md D16).
     pub threads: u16,
+    /// Light, dark, or whatever the desktop uses.
+    pub appearance: Appearance,
+    /// Words the model gets wrong, and what to write instead.
+    pub replacements: Vec<Replacement>,
+    /// The microphone's name; `None` follows the system default.
+    pub microphone: Option<String>,
+    /// A soft sound when recording starts and stops.
+    pub sounds: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "Match the desktop",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+/// Whole words or phrases matching `from`, in any case, become `to`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replacement {
+    pub from: String,
+    pub to: String,
 }
 
 impl Default for Settings {
@@ -31,6 +66,10 @@ impl Default for Settings {
             indicator: true,
             pause_seconds: 0.4,
             threads: 4,
+            appearance: Appearance::System,
+            replacements: Vec::new(),
+            microphone: None,
+            sounds: true,
         }
     }
 }
@@ -126,6 +165,9 @@ impl Settings {
         if !(low..=high).contains(&self.threads) {
             return Err(format!("threads must be {low} to {high}"));
         }
+        if self.replacements.iter().any(|r| r.from.trim().is_empty()) {
+            return Err("a replacement has nothing to replace".into());
+        }
         Ok(())
     }
 }
@@ -168,6 +210,13 @@ mod tests {
             indicator: false,
             pause_seconds: 0.8,
             threads: 6,
+            appearance: Appearance::Dark,
+            replacements: vec![Replacement {
+                from: "handy hex".into(),
+                to: "Handy, Hex".into(),
+            }],
+            microphone: Some("USB Microphone".into()),
+            sounds: false,
         };
         settings.save(&path)?;
         assert_eq!(Settings::load(&path)?, settings);

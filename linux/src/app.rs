@@ -23,7 +23,7 @@ use crate::{
     history::History,
     models, paths, save,
     service::{Config, Event, Outcome, Service},
-    settings::Settings,
+    settings::{Appearance, Settings},
     ui,
 };
 
@@ -157,6 +157,7 @@ pub fn run(show: bool) -> io::Result<()> {
             return;
         };
         ui::load_style();
+        show_appearance(settings.appearance);
         let app = App::new(gtk, settings, history, service, notices);
         app.install_actions();
         app.prune_history();
@@ -185,6 +186,14 @@ pub fn run(show: bool) -> io::Result<()> {
     });
     gtk.run_with_args::<&str>(&[]);
     Ok(())
+}
+
+fn show_appearance(appearance: Appearance) {
+    adw::StyleManager::default().set_color_scheme(match appearance {
+        Appearance::System => adw::ColorScheme::Default,
+        Appearance::Light => adw::ColorScheme::ForceLight,
+        Appearance::Dark => adw::ColorScheme::ForceDark,
+    });
 }
 
 fn config(settings: &Settings) -> Config {
@@ -361,6 +370,9 @@ impl App {
         }
         if after.keep != before.keep {
             self.prune_history();
+        }
+        if after.appearance != before.appearance {
+            show_appearance(after.appearance);
         }
         // A pill on screen when it is switched off would otherwise stay there.
         if before.indicator

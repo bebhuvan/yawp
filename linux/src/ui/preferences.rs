@@ -12,7 +12,7 @@ use gtk::glib;
 use crate::{
     app::App,
     login, models,
-    settings::{Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
+    settings::{Appearance, Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
 };
 
 pub struct Preferences {
@@ -158,29 +158,14 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
         .title("History")
         .description("Kept only on this computer, readable only by you")
         .build();
-    let labels: Vec<&str> = Keep::ALL.iter().map(|keep| keep.label()).collect();
-    let keep = adw::ComboRow::builder()
-        .title("Keep dictations")
-        .subtitle("Starred dictations are always kept")
-        .model(&gtk::StringList::new(&labels))
-        .selected(
-            Keep::ALL
-                .iter()
-                .position(|keep| *keep == settings.keep)
-                .and_then(|i| u32::try_from(i).ok())
-                .unwrap_or(0),
-        )
-        .build();
-    let weak = Rc::downgrade(app);
-    keep.connect_selected_notify(move |row| {
-        let chosen = usize::try_from(row.selected())
-            .ok()
-            .and_then(|i| Keep::ALL.get(i).copied());
-        if let (Some(app), Some(chosen)) = (weak.upgrade(), chosen) {
-            app.update_settings(|s| s.keep = chosen);
-        }
-    });
-    history.add(&keep);
+    history.add(&choice_row(
+        app,
+        "Keep dictations",
+        "Starred dictations are always kept",
+        &Keep::ALL.map(|keep| (keep, keep.label())),
+        settings.keep,
+        |s, keep| s.keep = keep,
+    ));
     let clear_button = gtk::Button::builder()
         .label("Delete all…")
         .valign(gtk::Align::Center)
@@ -217,8 +202,51 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     history
 }
 
+/// A drop-down of fixed choices, saved to settings as soon as one is picked.
+fn choice_row<T: Copy + PartialEq + 'static>(
+    app: &Rc<App>,
+    title: &str,
+    subtitle: &str,
+    choices: &[(T, &str)],
+    current: T,
+    set: fn(&mut Settings, T),
+) -> adw::ComboRow {
+    let labels: Vec<&str> = choices.iter().map(|(_, label)| *label).collect();
+    let row = adw::ComboRow::builder()
+        .title(title)
+        .subtitle(subtitle)
+        .model(&gtk::StringList::new(&labels))
+        .selected(
+            choices
+                .iter()
+                .position(|(value, _)| *value == current)
+                .and_then(|i| u32::try_from(i).ok())
+                .unwrap_or(0),
+        )
+        .build();
+    let values: Vec<T> = choices.iter().map(|(value, _)| *value).collect();
+    let weak = Rc::downgrade(app);
+    row.connect_selected_notify(move |row| {
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| values.get(i).copied());
+        if let (Some(app), Some(chosen)) = (weak.upgrade(), chosen) {
+            app.update_settings(|s| set(s, chosen));
+        }
+    });
+    row
+}
+
 fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     let system = adw::PreferencesGroup::builder().title("System").build();
+    system.add(&choice_row(
+        app,
+        "Appearance",
+        "Light, dark, or the same as the desktop",
+        &Appearance::ALL.map(|appearance| (appearance, appearance.label())),
+        settings.appearance,
+        |s, appearance| s.appearance = appearance,
+    ));
     let at_login = adw::SwitchRow::builder()
         .title("Start at login")
         .subtitle("Ready for your shortcut as soon as you log in")
