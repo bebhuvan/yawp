@@ -9,14 +9,28 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    # Debian 13 packages every library the app links (GTK 4.18, libadwaita 1.7,
+    # gtk4-layer-shell, PipeWire); Ubuntu 24.04 lacks gtk4-layer-shell.
+    # The image is pinned to a digest, like the actions below.
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 # 2026-11-24
     steps:
+      - name: Build tools and system libraries
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            ca-certificates curl git bzip2 build-essential pkg-config clang libclang-dev \
+            rustup libpipewire-0.3-dev libasound2-dev \
+            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
       # Third-party actions are pinned to a full commit, not a movable tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # gitleaks scans the whole history
           persist-credentials: false
+      - name: Rust, at the version rust-toolchain.toml pins
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          rustup show active-toolchain || rustup toolchain install
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - name: System libraries for audio capture
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libpipewire-0.3-dev libasound2-dev libclang-dev
       - run: gitleaks git --redact --no-banner
       - run: scripts/verify
