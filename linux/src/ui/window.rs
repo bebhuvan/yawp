@@ -674,9 +674,13 @@ fn header(search_bar: &gtk::SearchBar) -> Header {
     third.append(Some("About yawp"), Some("app.about"));
     third.append(Some("Quit and stop dictation"), Some("app.quit"));
     menu.append_section(None, &third);
+    // Its right edge lines up with the button's, so the menu opens inward and
+    // never hangs past the window's edge when the window sits at the screen's.
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.set_halign(gtk::Align::End);
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
-        .menu_model(&menu)
+        .popover(&popover)
         .primary(true)
         .tooltip_text("Menu")
         .build();
