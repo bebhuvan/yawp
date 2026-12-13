@@ -1,0 +1,16 @@
+[package]
+name = "yawp"
+description = "Fast local voice typing for Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+yawp-core = { path = "../core" }
+cpal.workspace = true
+
+[lints]
+workspace = true

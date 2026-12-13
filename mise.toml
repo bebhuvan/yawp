@@ -1,0 +1,5 @@
+# Pinned developer tools; `mise install` fetches them with checksums from the aqua registry.
+[tools]
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+"aqua:koalaman/shellcheck" = "0.12.0"
+"aqua:gitleaks/gitleaks" = "8.30.1"

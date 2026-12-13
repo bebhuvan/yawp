@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+exec mise exec -- gitleaks git --pre-commit --staged --redact --no-banner

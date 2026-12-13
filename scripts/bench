@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Reproducible accuracy and speed numbers.
+#   scripts/bench DATASET MODEL...          e.g. scripts/bench librispeech-test-clean parakeet-v2
+#   THREADS=8 scripts/bench ...             decoder threads (default: yawp's default)
+# Fetches and verifies whatever is missing, converts the dataset once to the
+# 16 kHz WAV + TXT pairs `yawp bench` reads, builds yawp, and runs each model.
+set -euo pipefail
+
+[[ $# -ge 2 ]] || { sed -n '2,3s/^# //p' "$0" >&2; exit 2; }
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+# The XDG spec says to ignore an empty or relative XDG_DATA_HOME; yawp itself does the same.
+data_home="${XDG_DATA_HOME:-}"
+[[ $data_home == /* ]] || data_home="$HOME/.local/share"
+data="$data_home/yawp"
+dataset="$1"
+shift
+
+"$repo/scripts/fetch" sherpa-onnx-lib "$dataset" "$@"
+
+pairs="$data/bench/$dataset"
+if [[ ! -f $pairs/.complete ]]; then
+	echo "$dataset: converting to 16 kHz WAV (once)" >&2
+	rm -rf "$pairs"
+	mkdir -p "$pairs"
+	# LibriSpeech layout: SPEAKER/CHAPTER/SPEAKER-CHAPTER.trans.txt, one "ID TEXT" line per FLAC.
+	find "$data/datasets/$dataset" -name '*.trans.txt' -print0 |
+		while IFS= read -r -d '' transcript; do
+			chapter="$(dirname "$transcript")"
+			# "|| [[ -n $id ]]" keeps a last line that has no trailing newline.
+			while read -r id text || [[ -n $id ]]; do
+				printf '%s\n' "$text" >"$pairs/$id.txt"
+				printf '%s\0%s\0' "$chapter/$id.flac" "$pairs/$id.wav"
+			done <"$transcript"
+		done |
+		xargs -0 -n 2 -P "$(nproc)" sh -c 'ffmpeg -nostdin -loglevel error -i "$0" -ar 16000 -ac 1 -c:a pcm_s16le "$1"'
+	transcripts="$(find "$pairs" -name '*.txt' | wc -l)"
+	audio="$(find "$pairs" -name '*.wav' | wc -l)"
+	if [[ $transcripts -eq 0 || $transcripts -ne $audio ]]; then
+		echo "$dataset: conversion incomplete ($audio audio files, $transcripts transcripts)" >&2
+		exit 1
+	fi
+	touch "$pairs/.complete"
+fi
+
+# An explicit target dir, so a CARGO_TARGET_DIR elsewhere cannot leave a stale binary here.
+cargo build --release --quiet --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
+echo "machine: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs), $(nproc) threads"
+echo "yawp:    $(git -C "$repo" describe --always --dirty 2>/dev/null || echo unversioned)"
+for model in "$@"; do
+	echo
+	echo "== $model on $dataset"
+	"$repo/target/release/yawp" bench --model "$model" ${THREADS:+--threads "$THREADS"} "$pairs"
+done

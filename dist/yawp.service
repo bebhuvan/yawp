@@ -1,0 +1,12 @@
+# systemd user service. Install: cp dist/yawp.service ~/.config/systemd/user/
+# then: systemctl --user enable --now yawp
+[Unit]
+Description=yawp voice typing daemon
+After=pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/yawp daemon
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The one quality gate. Run it before every commit; CI runs it on every push.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+scripts/fetch sherpa-onnx-lib
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- --deny warnings
+cargo test --workspace --locked --quiet
+cargo deny --locked check
+shellcheck scripts/* .githooks/*
+echo "verify: all checks passed"

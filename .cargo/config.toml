@@ -1,0 +1,4 @@
+# The speech engine's build script would otherwise download its native library
+# without checking it. Point it at the copy scripts/fetch verified (DECISIONS.md D5).
+[env]
+SHERPA_ONNX_ARCHIVE_DIR = { value = ".assets", relative = true }

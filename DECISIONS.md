@@ -1,0 +1,117 @@
+# Decisions
+
+Numbered and append-only. A decision is changed by adding a new one that supersedes it, never by
+editing history. Read this before proposing a change; do not relitigate a settled decision without
+saying what new fact justifies it.
+
+## D1. One Rust core, thin native shells per platform
+
+`core/` holds everything platforms share: model loading, transcription, text tidying, scoring.
+Each platform (`linux/` now, `android/` next) only captures audio, takes commands and inserts
+text. Android will call the same core through JNI, so accuracy and speed are identical everywhere.
+
+Rejected: Python (slow start, heavy runtime, hard to ship), Electron or Tauri (a browser engine for
+a microphone button is the bloat this project exists to avoid), C++ (no memory safety for code
+that runs all day with access to the keyboard).
+
+## D2. Speech engine: sherpa-onnx
+
+sherpa-onnx (Apache-2.0, k2-fsa) runs every model family we care about (Parakeet, Moonshine,
+Whisper, Cohere Transcribe, Qwen3-ASR) on ONNX Runtime through one C API, ships Silero VAD,
+and officially supports Android. One engine means one integration to get right, and switching
+models is a data change, not a code change.
+
+Rejected: whisper.cpp (Whisper only, and Whisper is slower and hallucinates on silence),
+`parakeet-rs` / `transcribe-rs` (smaller, younger single-maintainer crates), raw ONNX Runtime
+(we would re-implement feature extraction and decoding that sherpa-onnx already tests).
+
+## D3. The default model is chosen by measurement, not reputation
+
+`scripts/bench` reports word error rate, decode latency, speed and memory on public test sets.
+Candidates and results are recorded in D13 onwards. A model becomes the default only by winning
+there, on the hardware this project targets (ordinary laptop CPUs, no GPU).
+
+## D4. Linux shape: a daemon that keeps the model loaded, controlled through a socket
+
+`yawp daemon` loads the model once and waits. Hotkeys bound in the compositor run
+`yawp start` / `stop` / `toggle` / `cancel`, which send one line over a Unix socket in
+`$XDG_RUNTIME_DIR` (private to the user) and exit. No dictation ever waits for a model to load.
+Commands are handled one at a time, in order, on one thread, so there are no races.
+
+Rejected: reading `/dev/input` for global hotkeys (needs the `input` group, which can read every
+keystroke: a keylogger's permission), the GlobalShortcuts portal (not every compositor supports it;
+a compositor key binding works everywhere), loading the model per dictation (seconds of delay).
+
+## D5. Every downloaded file is pinned by SHA-256, including the engine's native library
+
+`assets.tsv` lists every third-party file with its checksum; `scripts/fetch` refuses anything
+else. The `sherpa-onnx-sys` build script would otherwise download its native library at build time
+without any check, so `.cargo/config.toml` points it at the copy `scripts/fetch` verified
+(`SHERPA_ONNX_ARCHIVE_DIR`). If that copy is missing the build fails loudly instead of downloading.
+
+## D6. Dependencies: few, exact, aged, audited
+
+Two direct dependencies: `sherpa-onnx` (engine) and `cpal` (microphone). Versions are exact
+(`=x.y.z`) and were at least seven days old when chosen; `Cargo.lock` is committed and every check
+runs `--locked`. `cargo deny` fails the build on known vulnerabilities, unmaintained or yanked
+crates, unknown sources, or licences outside the allow-list. Most crates in the lockfile are
+build-time only (the engine's download machinery) and never ship in the binary; the binary links
+33 crates. Developer tools (cargo-deny, shellcheck, gitleaks) are pinned in `mise.toml`.
+
+## D7. Audio is captured at 16 kHz mono straight from PipeWire
+
+The models expect 16 kHz mono. `cpal` (with its native PipeWire backend) asks the sound server for
+exactly that, and PipeWire resamples with its own high-quality filters. yawp contains no
+resampler, and `read_wav` refuses other rates rather than converting, so benchmarks never measure a
+path the live app does not take.
+
+## D8. Text is typed with `wtype` through the Wayland virtual-keyboard protocol
+
+No clipboard is overwritten, no root access is needed, and it works in terminals, which a
+paste-based approach does not (they use Ctrl+Shift+V). The daemon logs how long typing takes;
+if `wtype` ever shows up as a meaningful share of latency, it is replaced by a native
+implementation of the same protocol.
+
+## D9. No configuration file
+
+The only settings are the model and thread count, passed as flags to `yawp daemon` (in the
+systemd unit). A config file would need a parser and a format to keep stable for two values.
+Revisit when a third setting genuinely appears.
+
+## D10. Privacy: no network at runtime, transcripts never stored or logged
+
+yawp only touches the network in `scripts/fetch`. The daemon logs durations and character counts,
+never text. Nothing is saved after it is typed.
+
+## D11. One trailing space after each dictation
+
+So back-to-back dictations read as separate words without the user typing a space. Silence types
+nothing at all.
+
+## D12. Cohere Transcribe 2 Nano waits for an engine release
+
+The most accurate small model at time of writing (Open ASR English average 5.22% WER, Apache-2.0)
+needs sherpa-onnx runtime support merged on 2026-12-12 and not yet released. Version 2.0.3
+loads its files but returns empty text. Re-evaluate once a release containing that change is at
+least seven days old.
+
+## D13. First independent review (2026-12-13), and what was not changed
+
+A read-only review by a different model (Meta Muse Ember 1.1, via OpenCode) raised 18 findings.
+Fifteen were fixed: capped and timed-out socket reads, a 10-minute recording limit, every daemon
+failure logged, an empty reply treated as failure, a lock so only one daemon runs (claimed before
+the model loads), microphone failures ending the dictation, XDG paths that ignore empty or
+relative values, text sent to `wtype` through stdin instead of the command line (other users can
+read arguments in `/proc`), a `wtype` timeout, non-UTF-8 arguments refused instead of panicking,
+atomic and locked installs in `scripts/fetch` with download timeouts, and three benchmark edge
+cases. Three were answered instead:
+
+- *Re-verify installed models on every fetch.* An install is now atomic, so a present `kind`
+  file means the whole verified directory arrived; later tampering with one's own files is out of
+  scope, and the engine fails loudly on a missing file.
+- *Use a bounded lock-free queue for audio.* The unbounded channel never drops audio, which is the
+  point: a dictation slower to decode than to speak still comes out whole. Memory is bounded by the
+  recording limit, and a lock-free queue would need unsafe code or another dependency.
+- *Type on a separate worker so the next recording can start during typing.* One thread handling
+  commands in order is what makes the daemon free of races (D4); typing takes milliseconds and
+  now has a timeout.
