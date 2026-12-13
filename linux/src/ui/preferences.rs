@@ -152,6 +152,18 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     });
     dictation.add(&pause);
     dictation.add(&microphone_row(app, settings));
+    let sounds = adw::SwitchRow::builder()
+        .title("Sounds")
+        .subtitle("A soft chime when recording starts and stops")
+        .active(settings.sounds)
+        .build();
+    let weak = Rc::downgrade(app);
+    sounds.connect_active_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            app.update_settings(|s| s.sounds = row.is_active());
+        }
+    });
+    dictation.add(&sounds);
     dictation
 }
 

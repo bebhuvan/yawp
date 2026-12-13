@@ -24,6 +24,7 @@ use crate::{
     models, paths, save,
     service::{Config, Event, Outcome, Service},
     settings::{Appearance, Settings},
+    sounds::{self, Cue},
     ui,
 };
 
@@ -465,6 +466,7 @@ impl App {
             }
             Event::Recording => {
                 self.set_status(Status::Recording);
+                self.cue(Cue::Start);
                 if let Some(indicator) = indicator {
                     indicator.listening();
                 }
@@ -476,6 +478,7 @@ impl App {
             }
             Event::Transcribing => {
                 self.set_status(Status::Transcribing);
+                self.cue(Cue::Stop);
                 if let Some(indicator) = indicator {
                     indicator.transcribing();
                 }
@@ -488,6 +491,7 @@ impl App {
             } => self.finished(&text, seconds, &model, outcome, indicator),
             Event::Cancelled => {
                 self.set_status(self.engine.borrow().clone());
+                self.cue(Cue::Stop);
                 if let Some(indicator) = indicator {
                     indicator.hide();
                 }
@@ -500,6 +504,12 @@ impl App {
                 self.toast(&message);
             }
             Event::Show => self.show_window(),
+        }
+    }
+
+    fn cue(&self, cue: Cue) {
+        if self.settings.borrow().sounds {
+            sounds::play(cue);
         }
     }
 
