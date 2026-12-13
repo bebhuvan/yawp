@@ -2,7 +2,7 @@
 //! from, and how to bind the shortcut.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -11,14 +11,17 @@ use gtk::glib;
 
 use crate::{
     app::App,
-    login, models,
-    settings::{Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
+    login, models, paths,
+    settings::{Appearance, Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
 };
 
 pub struct Preferences {
     app: Weak<App>,
     dialog: adw::PreferencesDialog,
     models: Vec<ModelRow>,
+    /// Failed dictations kept as audio; hidden when there are none.
+    unfinished: adw::PreferencesGroup,
+    unfinished_rows: RefCell<Vec<adw::ActionRow>>,
 }
 
 struct ModelRow {
@@ -37,14 +40,26 @@ impl Preferences {
         let dialog = adw::PreferencesDialog::builder()
             .search_enabled(false)
             .build();
-        dialog.add(&general(app));
+        let general = general(app);
+        let unfinished = adw::PreferencesGroup::builder()
+            .title("Unfinished recordings")
+            .description(
+                "Dictations that failed, kept so they are not lost. Trying again uses the \
+                 model chosen now; the text goes to history.",
+            )
+            .build();
+        general.add(&unfinished);
+        dialog.add(&general);
         let (page, models) = models_page(app);
         dialog.add(&page);
+        dialog.add(&super::words::page(app));
         dialog.add(&shortcut_page());
         let preferences = Self {
             app: Rc::downgrade(app),
             dialog,
             models,
+            unfinished,
+            unfinished_rows: RefCell::default(),
         };
         preferences.refresh();
         preferences
@@ -54,11 +69,13 @@ impl Preferences {
         self.dialog.clone()
     }
 
-    /// Brings model rows up to date with what is installed, downloading and chosen.
+    /// Brings model rows up to date with what is installed, downloading and
+    /// chosen, and lists the unfinished recordings.
     pub fn refresh(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        self.refresh_unfinished(&app);
         let chosen = app.settings().model;
         let downloads = app.downloads();
         for row in &self.models {
@@ -92,6 +109,64 @@ impl Preferences {
             }
             row.remove.set_visible(installed);
             row.remove.set_sensitive(chosen != row.name);
+        }
+    }
+}
+
+impl Preferences {
+    fn refresh_unfinished(&self, app: &Rc<App>) {
+        for row in self.unfinished_rows.borrow_mut().drain(..) {
+            self.unfinished.remove(&row);
+        }
+        let found = paths::unfinished().and_then(|dir| crate::unfinished::list(&dir));
+        let found = match found {
+            Ok(found) => found,
+            Err(e) => {
+                eprintln!("yawp: cannot list unfinished recordings: {e}");
+                Vec::new()
+            }
+        };
+        self.unfinished.set_visible(!found.is_empty());
+        for recording in found {
+            let when = glib::DateTime::from_unix_local(recording.at)
+                .and_then(|time| time.format("%e %B, %H:%M"))
+                .map_or_else(|_| String::new(), |text| text.trim().to_owned());
+            let row = adw::ActionRow::builder()
+                .title(when)
+                .subtitle(format!("{:.0} s", recording.seconds.max(1.0)))
+                .build();
+            let again = gtk::Button::builder()
+                .label("Try again")
+                .valign(gtk::Align::Center)
+                .build();
+            let weak = Rc::downgrade(app);
+            let path = recording.path.clone();
+            again.connect_clicked(move |button| {
+                if let Some(app) = weak.upgrade() {
+                    button.set_sensitive(false);
+                    app.retry(&path);
+                }
+            });
+            let delete = gtk::Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text("Delete the recording")
+                .valign(gtk::Align::Center)
+                .build();
+            delete.add_css_class("flat");
+            delete.update_property(&[gtk::accessible::Property::Label("Delete the recording")]);
+            let weak = Rc::downgrade(app);
+            let path = recording.path;
+            delete.connect_clicked(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                if let Err(e) = crate::unfinished::remove(&path) {
+                    app.toast(&format!("The recording could not be deleted. {e}"));
+                }
+                app.refresh_preferences();
+            });
+            row.add_suffix(&again);
+            row.add_suffix(&delete);
+            self.unfinished.add(&row);
+            self.unfinished_rows.borrow_mut().push(row);
         }
     }
 }
@@ -150,7 +225,62 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         }
     });
     dictation.add(&pause);
+    dictation.add(&microphone_row(app, settings));
+    let sounds = adw::SwitchRow::builder()
+        .title("Sounds")
+        .subtitle("A soft chime when recording starts and stops")
+        .active(settings.sounds)
+        .build();
+    let weak = Rc::downgrade(app);
+    sounds.connect_active_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            app.update_settings(|s| s.sounds = row.is_active());
+        }
+    });
+    dictation.add(&sounds);
     dictation
+}
+
+/// The microphone to record from. One that was chosen but is not connected now
+/// stays listed, so opening Preferences never changes the choice by itself.
+fn microphone_row(app: &Rc<App>, settings: &Settings) -> adw::ComboRow {
+    let connected = crate::capture::microphones();
+    let mut names = connected.clone();
+    if let Some(chosen) = &settings.microphone
+        && !names.contains(chosen)
+    {
+        names.push(chosen.clone());
+    }
+    let mut labels = vec!["System default".to_owned()];
+    labels.extend(names.iter().map(|name| {
+        if connected.contains(name) {
+            name.clone()
+        } else {
+            format!("{name} (not connected)")
+        }
+    }));
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let selected = settings
+        .microphone
+        .as_ref()
+        .and_then(|chosen| names.iter().position(|name| name == chosen))
+        .map_or(0, |i| i + 1);
+    let row = adw::ComboRow::builder()
+        .title("Microphone")
+        .subtitle("When it is not connected, yawp uses the system default")
+        .model(&gtk::StringList::new(&labels))
+        .selected(u32::try_from(selected).unwrap_or(0))
+        .build();
+    let weak = Rc::downgrade(app);
+    row.connect_selected_notify(move |row| {
+        let Some(app) = weak.upgrade() else { return };
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| names.get(i).cloned());
+        app.update_settings(|s| s.microphone = chosen);
+    });
+    row
 }
 
 fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
@@ -158,29 +288,14 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
         .title("History")
         .description("Kept only on this computer, readable only by you")
         .build();
-    let labels: Vec<&str> = Keep::ALL.iter().map(|keep| keep.label()).collect();
-    let keep = adw::ComboRow::builder()
-        .title("Keep dictations")
-        .subtitle("Starred dictations are always kept")
-        .model(&gtk::StringList::new(&labels))
-        .selected(
-            Keep::ALL
-                .iter()
-                .position(|keep| *keep == settings.keep)
-                .and_then(|i| u32::try_from(i).ok())
-                .unwrap_or(0),
-        )
-        .build();
-    let weak = Rc::downgrade(app);
-    keep.connect_selected_notify(move |row| {
-        let chosen = usize::try_from(row.selected())
-            .ok()
-            .and_then(|i| Keep::ALL.get(i).copied());
-        if let (Some(app), Some(chosen)) = (weak.upgrade(), chosen) {
-            app.update_settings(|s| s.keep = chosen);
-        }
-    });
-    history.add(&keep);
+    history.add(&choice_row(
+        app,
+        "Keep dictations",
+        "Starred dictations are always kept",
+        &Keep::ALL.map(|keep| (keep, keep.label())),
+        settings.keep,
+        |s, keep| s.keep = keep,
+    ));
     let clear_button = gtk::Button::builder()
         .label("Delete all…")
         .valign(gtk::Align::Center)
@@ -217,8 +332,51 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     history
 }
 
+/// A drop-down of fixed choices, saved to settings as soon as one is picked.
+fn choice_row<T: Copy + PartialEq + 'static>(
+    app: &Rc<App>,
+    title: &str,
+    subtitle: &str,
+    choices: &[(T, &str)],
+    current: T,
+    set: fn(&mut Settings, T),
+) -> adw::ComboRow {
+    let labels: Vec<&str> = choices.iter().map(|(_, label)| *label).collect();
+    let row = adw::ComboRow::builder()
+        .title(title)
+        .subtitle(subtitle)
+        .model(&gtk::StringList::new(&labels))
+        .selected(
+            choices
+                .iter()
+                .position(|(value, _)| *value == current)
+                .and_then(|i| u32::try_from(i).ok())
+                .unwrap_or(0),
+        )
+        .build();
+    let values: Vec<T> = choices.iter().map(|(value, _)| *value).collect();
+    let weak = Rc::downgrade(app);
+    row.connect_selected_notify(move |row| {
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| values.get(i).copied());
+        if let (Some(app), Some(chosen)) = (weak.upgrade(), chosen) {
+            app.update_settings(|s| set(s, chosen));
+        }
+    });
+    row
+}
+
 fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     let system = adw::PreferencesGroup::builder().title("System").build();
+    system.add(&choice_row(
+        app,
+        "Appearance",
+        "Light, dark, or the same as the desktop",
+        &Appearance::ALL.map(|appearance| (appearance, appearance.label())),
+        settings.appearance,
+        |s, appearance| s.appearance = appearance,
+    ));
     let at_login = adw::SwitchRow::builder()
         .title("Start at login")
         .subtitle("Ready for your shortcut as soon as you log in")
@@ -423,6 +581,7 @@ fn shortcut_page() -> adw::PreferencesPage {
         ("Stop and type", "yawp stop"),
         ("Start or stop with one key", "yawp toggle"),
         ("Throw the recording away", "yawp cancel"),
+        ("Record a note into history, or stop it", "yawp note"),
         ("Open this window", "yawp"),
     ] {
         commands.add(&command_row(title, command));

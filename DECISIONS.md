@@ -373,7 +373,51 @@ while a hotkey dictation is running, the button stops it and keeps it as a note,
 reason. The pill says "Saved". Rejected: a button that types after a delay (guesswork about
 focus), and notes outside history (a second store to search and export).
 
-## D30. The desk, a steadier pill, and an icon that says what yawp does (amends D27)
+## D30. Text is pasted, not typed (amends D8 and D24)
+
+On the owner's Hyprland desktop, typing a dictation key by key with `wtype` lost letters: every
+"g" and "f" of one 209-character dictation went missing, while history held the right text. It
+also took 1.2 s, the largest part of the wait after speaking, which D8 named as the reason to
+replace it. Now yawp saves what the clipboard and primary selection hold, puts the text on
+both, presses Shift+Insert once with `wtype`, waits 250 ms, and puts the old contents back.
+Shift+Insert pastes in GTK, Qt, browsers and Electron apps, and in terminals (from the primary
+selection), which answers D8's objection that terminals paste with Ctrl+Shift+V. Checked in a
+sandbox with Chromium and foot, including the restore.
+
+Costs: `wl-clipboard` becomes a runtime dependency (packaged everywhere; without it yawp falls
+back to typing); a clipboard manager may record dictations (they are already in yawp's history on
+the same machine); a selection over 32 MiB is not restored. Rejected: finding which keys
+Hyprland swallows (it varies with each dictation's letters, so a fix would be fragile), a
+native virtual-keyboard client (same protocol, same risk), and `ydotool` (needs a root daemon).
+Handy pastes the same way by default.
+
+## D31. Five features from comparable apps, and what was left out
+
+The owner asked what to borrow from Muesli, Handy and Hex without bloat. Taken:
+
+- **Failed dictations keep their audio** (Muesli). When the microphone drops out or decoding
+  fails, the audio is written to `unfinished/` (16-bit WAV, readable only by the user) and the
+  error offers "Try again"; Preferences lists them too. A retry decodes with the model chosen now,
+  phrase by phrase as live, and the text goes to history starred, like a note; the audio is then
+  deleted. Under half a second is not kept. Audio of a dictation that worked is never kept: that
+  would be a store of the user's voice for no reason.
+- **Word replacements** (all three). Whole words or phrases, any case, punctuation around them
+  kept, longest first; an empty replacement drops the word. A pure function in `core`, applied by
+  the transcriber as each dictation finishes, so a change needs no model reload.
+- **Microphone choice with fallback** (Handy, Hex). Stored by name; a chosen microphone that is
+  not connected is replaced by the default for that dictation and stays chosen. Only input-only
+  devices with a driver are listed: the sound server also offers speaker monitors and stand-ins.
+- **Start and stop sounds** (Handy, Hex). Two 70 ms sine notes each, made in code (no sound files
+  to ship or license), faded so they never click, quiet. On by default, since they matter most
+  when the screen is out of sight.
+- **Appearance** (Handy): match the desktop, light or dark, through libadwaita's colour scheme.
+
+Left out: built-in LLM clean-up and cloud services (yawp is local and private; a text hook may
+come later instead), meeting recording with system audio and speaker labels (a different, heavier
+product), per-app profiles, pausing media while recording, statistics, and keeping audio of
+every dictation.
+
+## D32. The desk, a steadier pill, and an icon that says what yawp does (amends D27)
 
 The owner found the D27 window still wrong: the name and status in the title bar looked weak and
 the list of serif paragraphs looked plain. From three drawn options they chose a "desk". The top of
@@ -387,7 +431,7 @@ mark and "yawp" in the sans. `app.rs` passes microphone levels to the window as 
 pill (three lines).
 
 The recording pill keeps one width in every state, fades in and out, crossfades its words, and
-lets the line's colour drift between states; Typed (and Saved, D29) lays the line flat and draws a
+lets the line's colour drift between states; Typed (and Saved, D29 and D31) lays the line flat and draws a
 small tick. The voice line is one module shared by the pill and the desk. Its height was tuned by
 playing a real speech recording (the test file that ships with the model) through the app's own
 events, never the live microphone.

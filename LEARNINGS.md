@@ -59,3 +59,8 @@ Things that were not obvious and cost time. Add to it when something surprises y
   being the newest release over 7 days old, the day after the fix shipped. The audit is in the gate
   for exactly this; record why an advisory does not apply and when the fix becomes eligible.
 
+- **Typing key by key can lose letters on a real desktop that passed every sandbox test.** On
+  Hyprland, a 209-character dictation typed with `wtype` into Claude's window lost every "g" and
+  "f"; history held the right text, so recognition was fine. The same `wtype` run into Chromium
+  in headless sway typed every letter. Keep history as the record of what was heard, compare it
+  with what arrived, and test typing on the owner's real compositor, not only in the sandbox.

@@ -12,8 +12,10 @@ mod paths;
 mod save;
 mod service;
 mod settings;
+mod sounds;
 mod typing;
 mod ui;
+mod unfinished;
 
 use std::{
     env,

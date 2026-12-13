@@ -39,15 +39,15 @@ How these were chosen, and what was measured and rejected, is in
 
 ## Install (Linux)
 
-Needs a Wayland desktop, PipeWire, `wtype` and Pango 1.56 or newer (Debian 13, Arch). To build:
+Needs a Wayland desktop, PipeWire, `wtype`, `wl-clipboard` and Pango 1.56 or newer (Debian 13, Arch). To build:
 Rust, `clang`, and the PipeWire, GTK 4, libadwaita and gtk4-layer-shell development files.
 
 ```bash
 # Arch
-sudo pacman -S --needed rust clang pipewire wtype gtk4 libadwaita gtk4-layer-shell
+sudo pacman -S --needed rust clang pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
 # Debian 13 / Ubuntu 25.10+
 sudo apt install rustup clang libclang-dev pkg-config libpipewire-0.3-dev libasound2-dev \
-  libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype
+  libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype wl-clipboard
 ```
 
 ```bash
@@ -99,14 +99,33 @@ Prefer a key without modifiers: text typed while a modifier is still held could 
 | `yawp bench [--live [--pause S]] DIR` | Accuracy and speed over `DIR/*.wav` with `.txt` references |
 
 In the window, the record button (top right) records a **note**: nothing is typed, the text goes
-straight into history, starred so the history setting never removes it. Type to search (every word must match), click a
-dictation to copy it, star the ones to keep, and export what is shown as Markdown, plain text, JSON or CSV from the menu.
+straight into history, starred so the history setting never removes it. Type to search (every word
+must match), click a dictation to copy it, star the ones to keep, and export what is shown as
+Markdown, plain text, JSON or CSV from the menu.
+
+Text reaches the focused window by pasting: yawp puts it on the clipboard, presses Shift+Insert,
+and puts back what you had copied a quarter-second later.
+
+Preferences:
+
+- **General**: the recording pill; the pause that ends a phrase; the **microphone** (one that is
+  not connected, such as switched-off earbuds, falls back to the system default); soft **sounds**
+  when recording starts and stops; how long history is kept; **appearance** (light, dark or the
+  desktop's); start at login; decoder threads.
+- **Unfinished recordings** (under General, when there are any): a dictation that fails, because
+  the microphone dropped out or decoding failed, keeps its audio. Try it again from the error
+  message or here, with whichever model is chosen now; the text goes to history and the audio is
+  deleted. Audio is never kept for a dictation that worked.
+- **Words**: names and terms the model gets wrong, and what to write instead, such as
+  `bhuvan` → `Bhuvanesh`. Matched as whole words in any case; leave the right side empty to drop
+  a word, such as `um`.
 
 | File | Holds |
 | --- | --- |
 | `~/.config/yawp/settings.json` | Your choices: model, history length, pause, threads, pill |
 | `~/.local/share/yawp/history.jsonl` | Dictations, one per line, readable only by you |
 | `~/.local/share/yawp/models/` | Downloaded models |
+| `~/.local/share/yawp/unfinished/` | Audio of failed dictations, until tried again or deleted |
 
 Models: `parakeet-110m` (Parakeet Fast, the default), `parakeet-v2` (Parakeet Accurate, English),
 `parakeet-v3` (Parakeet Multilingual, 25 European languages).

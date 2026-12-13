@@ -6,6 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     io,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -23,7 +24,8 @@ use crate::{
     history::History,
     models, paths, save,
     service::{Config, Event, Outcome, Service},
-    settings::Settings,
+    settings::{Appearance, Settings},
+    sounds::{self, Cue},
     ui,
 };
 
@@ -84,6 +86,8 @@ pub struct App {
     notices: RefCell<Vec<String>>,
     /// Counts setting changes, so only the last of a quick run reloads the model.
     reconfigure: Cell<u64>,
+    /// A failed dictation's kept audio, offered for a retry with its failure.
+    kept: RefCell<Option<PathBuf>>,
     _hold: gio::ApplicationHoldGuard,
 }
 
@@ -145,6 +149,8 @@ pub fn run(show: bool) -> io::Result<()> {
     };
     let (events, inbox) = async_channel::unbounded();
     let service = Service::start(config(&settings), events)?;
+    service.set_words(words(&settings));
+    service.set_microphone(settings.microphone.clone());
 
     let gtk = adw::Application::builder()
         .application_id(APP_ID)
@@ -157,6 +163,7 @@ pub fn run(show: bool) -> io::Result<()> {
             return;
         };
         ui::load_style();
+        show_appearance(settings.appearance);
         let app = App::new(gtk, settings, history, service, notices);
         app.install_actions();
         app.prune_history();
@@ -185,6 +192,22 @@ pub fn run(show: bool) -> io::Result<()> {
     });
     gtk.run_with_args::<&str>(&[]);
     Ok(())
+}
+
+fn show_appearance(appearance: Appearance) {
+    adw::StyleManager::default().set_color_scheme(match appearance {
+        Appearance::System => adw::ColorScheme::Default,
+        Appearance::Light => adw::ColorScheme::ForceLight,
+        Appearance::Dark => adw::ColorScheme::ForceDark,
+    });
+}
+
+fn words(settings: &Settings) -> Vec<(String, String)> {
+    settings
+        .replacements
+        .iter()
+        .map(|r| (r.from.clone(), r.to.clone()))
+        .collect()
 }
 
 fn config(settings: &Settings) -> Config {
@@ -228,6 +251,7 @@ impl App {
             indicator: ui::indicator::Indicator::new(gtk),
             notices: RefCell::new(notices),
             reconfigure: Cell::new(0),
+            kept: RefCell::new(None),
             _hold: gtk.hold(),
         });
         let weak = Rc::downgrade(&app);
@@ -256,6 +280,15 @@ impl App {
         action("shortcut", |app| app.show_preferences(Some("shortcut")));
         action("about", ui::about::show);
         action("note", |_| record_note());
+        let retry = gio::SimpleAction::new("retry", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        retry.connect_activate(move |_, target| {
+            if let (Some(app), Some(path)) = (weak.upgrade(), target.and_then(String::from_variant))
+            {
+                app.retry(Path::new(&path));
+            }
+        });
+        self.gtk.add_action(&retry);
         action("quit", |app| app.gtk.quit());
         self.gtk
             .set_accels_for_action("app.preferences", &["<Control>comma"]);
@@ -362,6 +395,15 @@ impl App {
         if after.keep != before.keep {
             self.prune_history();
         }
+        if after.replacements != before.replacements {
+            self.service.set_words(words(&after));
+        }
+        if after.microphone != before.microphone {
+            self.service.set_microphone(after.microphone.clone());
+        }
+        if after.appearance != before.appearance {
+            show_appearance(after.appearance);
+        }
         // A pill on screen when it is switched off would otherwise stay there.
         if before.indicator
             && !after.indicator
@@ -437,6 +479,7 @@ impl App {
             }
             Event::Recording => {
                 self.set_status(Status::Recording);
+                self.cue(Cue::Start);
                 if let Some(indicator) = indicator {
                     indicator.listening();
                 }
@@ -451,6 +494,7 @@ impl App {
             }
             Event::Transcribing => {
                 self.set_status(Status::Transcribing);
+                self.cue(Cue::Stop);
                 if let Some(indicator) = indicator {
                     indicator.transcribing();
                 }
@@ -463,18 +507,60 @@ impl App {
             } => self.finished(&text, seconds, &model, outcome, indicator),
             Event::Cancelled => {
                 self.set_status(self.engine.borrow().clone());
+                self.cue(Cue::Stop);
                 if let Some(indicator) = indicator {
                     indicator.hide();
                 }
+            }
+            Event::Kept(path) => {
+                self.kept.replace(Some(path));
+                self.refresh_preferences();
             }
             Event::Failed(message) => {
                 self.set_status(self.engine.borrow().clone());
                 if let Some(indicator) = indicator {
                     indicator.failed();
                 }
-                self.toast(&message);
+                match self.kept.take() {
+                    Some(path) => self.offer_retry(&message, &path),
+                    None => self.toast(&message),
+                }
             }
             Event::Show => self.show_window(),
+        }
+    }
+
+    /// Shows a failure with a button that tries its kept recording again. With
+    /// the window closed it waits as a notice; Preferences lists the recording.
+    fn offer_retry(&self, message: &str, path: &Path) {
+        let window = self.window.borrow();
+        let Some(window) = window.as_ref() else {
+            drop(window);
+            self.toast(&format!("{message}. Try it again in Preferences."));
+            return;
+        };
+        let toast = plain_toast(message);
+        toast.set_button_label(Some("Try again"));
+        toast.set_action_name(Some("app.retry"));
+        toast.set_action_target_value(Some(&path.to_string_lossy().to_variant()));
+        toast.set_timeout(0);
+        window.toast(toast);
+    }
+
+    /// Tries a kept recording again. Only files in yawp's own folder are taken,
+    /// whatever the action was given.
+    pub fn retry(&self, path: &Path) {
+        let ours = paths::unfinished().is_ok_and(|dir| path.parent() == Some(dir.as_path()));
+        if ours {
+            self.service.retry(path.to_owned());
+        } else {
+            eprintln!("yawp: refused to retry {}", path.display());
+        }
+    }
+
+    fn cue(&self, cue: Cue) {
+        if self.settings.borrow().sounds {
+            sounds::play(cue);
         }
     }
 
@@ -488,7 +574,7 @@ impl App {
         indicator: Option<&ui::indicator::Indicator>,
     ) {
         self.set_status(self.engine.borrow().clone());
-        let note = outcome == Outcome::Note;
+        let note = matches!(outcome, Outcome::Note | Outcome::Recovered);
         // A note exists only in history, so it is starred: starred dictations
         // are kept whatever the history setting is.
         let kept = !text.is_empty()
@@ -506,6 +592,14 @@ impl App {
             self.refresh_window();
         }
         match outcome {
+            Outcome::Recovered => {
+                self.refresh_preferences();
+                self.toast(if kept {
+                    "The recording is transcribed and saved in history, starred."
+                } else {
+                    "The recording held no words."
+                });
+            }
             Outcome::Typed => {
                 if let Some(indicator) = indicator {
                     indicator.done(!text.is_empty());
@@ -635,7 +729,7 @@ impl App {
         }
     }
 
-    fn refresh_preferences(&self) {
+    pub fn refresh_preferences(&self) {
         if let Some(preferences) = self.preferences.borrow().as_ref() {
             preferences.refresh();
         }

@@ -14,7 +14,7 @@ use std::{
     fs::File,
     io::{self, Write},
     os::unix::net::{UnixListener, UnixStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
         mpsc::{self, Receiver, Sender},
@@ -24,12 +24,15 @@ use std::{
 };
 
 use cpal::Stream;
-use yawp_core::{Engine, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, for_typing};
+use yawp_core::{
+    Engine, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, for_typing, read_wav, replace_words,
+};
 
 use crate::{
+    app::now,
     capture,
     control::{self, Command},
-    models, paths, typing,
+    models, paths, typing, unfinished,
 };
 
 /// A recording this long is stopped and typed automatically: the key release
@@ -61,6 +64,8 @@ pub enum Event {
         outcome: Outcome,
     },
     Cancelled,
+    /// A failed dictation's audio was kept here; the failure follows.
+    Kept(PathBuf),
     Failed(String),
     /// A client asked to open the window.
     Show,
@@ -74,6 +79,8 @@ pub enum Outcome {
     NotTyped(String),
     /// A note: kept in history, never typed.
     Note,
+    /// A kept recording, decoded again: kept in history, never typed.
+    Recovered,
 }
 
 /// The open microphone, and whether what it records is a note.
@@ -100,6 +107,10 @@ enum Job {
     /// Finish the dictation and send back its text, length in samples and model.
     End(Sender<Result<(String, usize, String), String>>),
     Abort,
+    /// Words to replace in every finished dictation from now on.
+    Words(Vec<(String, String)>),
+    /// Decode a kept recording again.
+    Retry(PathBuf),
 }
 
 /// Whether dictation can start: `Err` holds why not (no model, or still loading).
@@ -114,6 +125,8 @@ fn set(availability: &Availability, value: Result<(), String>) {
 /// ending does.
 pub struct Service {
     jobs: Sender<Job>,
+    /// The microphone to record from; `None` is the system default.
+    microphone: Arc<Mutex<Option<String>>>,
     /// Held for the process's lifetime, so only one yawp owns the socket.
     _lock: File,
 }
@@ -139,26 +152,53 @@ impl Service {
         thread::Builder::new()
             .name("transcriber".into())
             .spawn(move || transcribe(&inbox, &transcriber_events, &transcriber_availability))?;
-        let control_jobs = jobs.clone();
+        let microphone = Arc::new(Mutex::new(None));
+        let control = Control {
+            jobs: jobs.clone(),
+            events,
+            availability,
+            microphone: Arc::clone(&microphone),
+        };
         thread::Builder::new()
             .name("control".into())
             .spawn(move || {
-                let mut microphone = None;
+                let mut open = None;
                 for connection in listener.incoming() {
                     match connection {
-                        Ok(connection) => serve(
-                            &connection,
-                            &mut microphone,
-                            &control_jobs,
-                            &events,
-                            &availability,
-                        ),
+                        Ok(connection) => serve(&connection, &mut open, &control),
                         Err(e) => eprintln!("yawp: control socket: {e}"),
                     }
                 }
             })?;
         eprintln!("yawp: listening on {}", path.display());
-        Ok(Self { jobs, _lock: lock })
+        Ok(Self {
+            jobs,
+            microphone,
+            _lock: lock,
+        })
+    }
+
+    /// Records from the microphone with this name from the next dictation on;
+    /// `None` follows the system default.
+    pub fn set_microphone(&self, name: Option<String>) {
+        *self
+            .microphone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = name;
+    }
+
+    /// Replaces these words in every dictation that finishes from now on.
+    pub fn set_words(&self, words: Vec<(String, String)>) {
+        if self.jobs.send(Job::Words(words)).is_err() {
+            eprintln!("yawp: {TRANSCRIBER_GONE}");
+        }
+    }
+
+    /// Decodes a kept recording again with the model loaded now.
+    pub fn retry(&self, path: PathBuf) {
+        if self.jobs.send(Job::Retry(path)).is_err() {
+            eprintln!("yawp: {TRANSCRIBER_GONE}");
+        }
     }
 
     /// Loads a different model or settings once the current dictation, if any, ends.
@@ -203,13 +243,21 @@ impl Failure {
     }
 }
 
-fn serve(
-    connection: &UnixStream,
-    microphone: &mut Option<OpenMic>,
-    jobs: &Sender<Job>,
-    events: &async_channel::Sender<Event>,
-    availability: &Availability,
-) {
+/// What the control thread works with, besides the open microphone.
+struct Control {
+    jobs: Sender<Job>,
+    events: async_channel::Sender<Event>,
+    availability: Availability,
+    /// Shared with [`Service::set_microphone`].
+    microphone: Arc<Mutex<Option<String>>>,
+}
+
+fn serve(connection: &UnixStream, microphone: &mut Option<OpenMic>, control: &Control) {
+    let Control {
+        events,
+        availability,
+        ..
+    } = control;
     let word = connection
         .set_read_timeout(Some(CLIENT_TIMEOUT))
         .and_then(|()| connection.set_write_timeout(Some(CLIENT_TIMEOUT)))
@@ -227,7 +275,7 @@ fn serve(
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();
                 let outcome = decide(command, microphone.is_some(), ready)
-                    .and_then(|step| carry_out(step, microphone, jobs, events));
+                    .and_then(|step| carry_out(step, microphone, control));
                 (command.name(), outcome)
             }
         },
@@ -293,9 +341,9 @@ fn decide(command: Command, recording: bool, ready: Result<(), String>) -> Resul
 fn carry_out(
     step: Step,
     microphone: &mut Option<OpenMic>,
-    jobs: &Sender<Job>,
-    events: &async_channel::Sender<Event>,
+    control: &Control,
 ) -> Result<&'static str, Failure> {
+    let Control { jobs, events, .. } = control;
     let send = |job| {
         jobs.send(job)
             .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))
@@ -311,7 +359,13 @@ fn carry_out(
             let audio = jobs.clone();
             let faults = jobs.clone();
             let levels = events.clone();
+            let chosen = control
+                .microphone
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
             let stream = capture::start(
+                chosen.as_deref(),
                 move |piece| {
                     emit(&levels, Event::Level(loudness(piece)));
                     drop(audio.send(Job::Audio(piece.to_vec())));
@@ -335,7 +389,7 @@ fn carry_out(
                 }
             }
         }
-        Step::Finish { note } => finish(note, microphone, jobs, events),
+        Step::Finish { note } => finish(note, microphone, control),
         Step::Cancel => {
             drop(microphone.take());
             send(Job::Abort)?;
@@ -351,9 +405,9 @@ fn carry_out(
 fn finish(
     note: bool,
     microphone: &mut Option<OpenMic>,
-    jobs: &Sender<Job>,
-    events: &async_channel::Sender<Event>,
+    control: &Control,
 ) -> Result<&'static str, Failure> {
+    let Control { jobs, events, .. } = control;
     let send = |job| {
         jobs.send(job)
             .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))
@@ -529,71 +583,184 @@ fn transcribe(
     events: &async_channel::Sender<Event>,
     availability: &Availability,
 ) {
-    let max_samples = SAMPLE_RATE as usize * usize::try_from(MAX_RECORDING.as_secs()).unwrap_or(0);
-    let mut loaded: Option<Loaded> = None;
-    let mut live: Option<Live> = None;
-    let mut fault = None;
-    // A change that arrives mid-dictation waits for it to end, so it is not lost.
-    let mut pending: Option<Config> = None;
+    let mut transcriber = Transcriber {
+        events,
+        availability,
+        loaded: None,
+        live: None,
+        fault: None,
+        pending: None,
+        words: Vec::new(),
+    };
     for job in inbox {
+        transcriber.handle(job);
+    }
+}
+
+/// What the transcriber thread holds between jobs.
+struct Transcriber<'a> {
+    events: &'a async_channel::Sender<Event>,
+    availability: &'a Availability,
+    loaded: Option<Loaded>,
+    live: Option<Live>,
+    /// Why the current dictation cannot be trusted, if the microphone failed.
+    fault: Option<String>,
+    /// A change that arrives mid-dictation waits for it to end, so it is not lost.
+    pending: Option<Config>,
+    words: Vec<(String, String)>,
+}
+
+impl Transcriber<'_> {
+    fn handle(&mut self, job: Job) {
         match job {
             Job::Configure(config) => {
-                if live.is_some() {
-                    pending = Some(config);
+                if self.live.is_some() {
+                    self.pending = Some(config);
                 } else {
-                    configure(&mut loaded, config, events, availability);
+                    configure(&mut self.loaded, config, self.events, self.availability);
                 }
             }
             Job::Begin => {
-                live = loaded.as_mut().map(|l| Live::begin(&mut l.detector));
-                fault = None;
+                self.live = self.loaded.as_mut().map(|l| Live::begin(&mut l.detector));
+                self.fault = None;
             }
-            Job::Audio(piece) => {
-                let (Some(dictation), Some(l)) = (live.as_mut(), loaded.as_mut()) else {
-                    continue;
-                };
-                let before = dictation.samples();
-                dictation.feed(&l.engine, &mut l.detector, &piece);
-                if before < max_samples && dictation.samples() >= max_samples {
-                    eprintln!("yawp: recording reached its time limit; stopping it");
-                    // Through the socket like any client, so it is ordered with
-                    // the user's own commands; from its own thread, because the
-                    // control thread will in turn wait on this one.
-                    thread::spawn(|| {
-                        if let Err(e) = control::send(Command::Stop) {
-                            eprintln!("yawp: automatic stop failed: {e}");
-                        }
-                    });
-                }
-            }
+            Job::Audio(piece) => self.hear(&piece),
             Job::Fault(message) => {
-                if live.is_some() {
-                    fault.get_or_insert(format!("microphone failed while recording: {message}"));
+                if self.live.is_some() {
+                    self.fault
+                        .get_or_insert(format!("microphone failed while recording: {message}"));
                 }
             }
             Job::End(reply) => {
-                let result = match (live.take(), loaded.as_mut(), fault.take()) {
-                    (_, _, Some(fault)) => Err(fault),
-                    (Some(dictation), Some(l), None) => {
-                        let samples = dictation.samples();
-                        dictation
-                            .finish(&l.engine, &mut l.detector)
-                            .map(|text| (text, samples, l.config.model.clone()))
-                            .map_err(|e| e.to_string())
-                    }
-                    // Recording only starts with a model loaded, and a reload waits
-                    // for the recording to end, so this is a dictation that never began.
-                    (_, _, None) => Err("no dictation was in progress".into()),
-                };
+                let result = self.end();
                 // The control thread waits for this reply; if it is gone, so is the process.
                 drop(reply.send(result));
             }
-            Job::Abort => live = None,
+            Job::Abort => self.live = None,
+            Job::Words(words) => self.words = words,
+            Job::Retry(path) => self.retry(&path),
         }
-        if live.is_none()
-            && let Some(config) = pending.take()
+        if self.live.is_none()
+            && let Some(config) = self.pending.take()
         {
-            configure(&mut loaded, config, events, availability);
+            configure(&mut self.loaded, config, self.events, self.availability);
+        }
+    }
+
+    fn hear(&mut self, piece: &[f32]) {
+        let max_samples =
+            SAMPLE_RATE as usize * usize::try_from(MAX_RECORDING.as_secs()).unwrap_or(0);
+        let (Some(dictation), Some(l)) = (self.live.as_mut(), self.loaded.as_mut()) else {
+            return;
+        };
+        let before = dictation.samples();
+        dictation.feed(&l.engine, &mut l.detector, piece);
+        if before < max_samples && dictation.samples() >= max_samples {
+            eprintln!("yawp: recording reached its time limit; stopping it");
+            // Through the socket like any client, so it is ordered with
+            // the user's own commands; from its own thread, because the
+            // control thread will in turn wait on this one.
+            thread::spawn(|| {
+                if let Err(e) = control::send(Command::Stop) {
+                    eprintln!("yawp: automatic stop failed: {e}");
+                }
+            });
+        }
+    }
+
+    /// Finishes the dictation: its text, length in samples and model. One that
+    /// fails keeps its audio, so it can be tried again rather than lost.
+    fn end(&mut self) -> Result<(String, usize, String), String> {
+        // Recording only starts with a model loaded, and a reload waits for the
+        // recording to end, so without one this is a dictation that never began.
+        let Some(mut dictation) = self.live.take() else {
+            return Err("no dictation was in progress".into());
+        };
+        let samples = dictation.samples();
+        let result = match (self.fault.take(), self.loaded.as_mut()) {
+            (Some(fault), _) => Err(fault),
+            (None, Some(l)) => dictation
+                .finish(&l.engine, &mut l.detector)
+                .map(|text| {
+                    (
+                        replace_words(&text, &self.words),
+                        samples,
+                        l.config.model.clone(),
+                    )
+                })
+                .map_err(|e| e.to_string()),
+            (None, None) => Err("no model is loaded".into()),
+        };
+        result.map_err(|why| self.keep(why, &dictation.into_audio()))
+    }
+
+    /// Keeps a failed dictation's audio and says so in the message. Under half
+    /// a second holds nothing worth trying again.
+    fn keep(&self, why: String, audio: &[f32]) -> String {
+        if audio.len() < SAMPLE_RATE as usize / 2 {
+            return why;
+        }
+        match paths::unfinished().and_then(|dir| unfinished::keep(&dir, audio, now())) {
+            Ok(path) => {
+                emit(self.events, Event::Kept(path));
+                format!("{why}. The recording is kept, so you can try it again")
+            }
+            Err(e) => format!("{why}. The recording could not be kept either ({e})"),
+        }
+    }
+
+    /// Decodes a kept recording with the model loaded now. Its text goes to
+    /// history and the audio is deleted; if it fails again, the audio stays.
+    fn retry(&mut self, path: &Path) {
+        if self.live.is_some() {
+            emit(
+                self.events,
+                Event::Failed("Finish the current dictation, then try again.".into()),
+            );
+            return;
+        }
+        let Some(l) = self.loaded.as_mut() else {
+            emit(
+                self.events,
+                Event::Failed("No speech model is loaded to try the recording with.".into()),
+            );
+            return;
+        };
+        let decoded = read_wav(path).map_err(|e| e.to_string()).and_then(|audio| {
+            let mut live = Live::begin(&mut l.detector);
+            for piece in audio.chunks(SAMPLE_RATE as usize / 10) {
+                live.feed(&l.engine, &mut l.detector, piece);
+            }
+            live.finish(&l.engine, &mut l.detector)
+                .map(|text| (replace_words(&text, &self.words), audio.len()))
+                .map_err(|e| e.to_string())
+        });
+        match decoded {
+            Ok((text, samples)) => {
+                if let Err(e) = unfinished::remove(path) {
+                    eprintln!("yawp: could not delete a recovered recording: {e}");
+                }
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "sample counts are far below 2^52"
+                )]
+                let seconds = samples as f32 / SAMPLE_RATE as f32;
+                emit(
+                    self.events,
+                    Event::Finished {
+                        text: text.trim().to_owned(),
+                        seconds,
+                        model: l.config.model.clone(),
+                        outcome: Outcome::Recovered,
+                    },
+                );
+            }
+            Err(why) => emit(
+                self.events,
+                Event::Failed(format!(
+                    "Trying the recording again failed ({why}). It is still kept."
+                )),
+            ),
         }
     }
 }
@@ -722,5 +889,69 @@ mod tests {
         assert!((loudness(&[1.0; 160]) - 1.0).abs() < f32::EPSILON);
         let speech = loudness(&[0.05; 160]);
         assert!(speech > 0.3 && speech < 0.5);
+    }
+
+    /// A dictation whose microphone fails is kept, and trying it again gives
+    /// its words. Needs an installed model and a 16 kHz speech recording, so it
+    /// runs only on request:
+    /// `YAWP_SPEECH=clip.wav cargo test -- --ignored kept_recording`.
+    #[test]
+    #[ignore = "needs an installed model and a speech recording"]
+    fn a_kept_recording_is_kept_then_recovered() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+
+        use super::{Config, Job, Transcriber};
+
+        let speech = std::env::var("YAWP_SPEECH").map_err(|_| "YAWP_SPEECH names a 16 kHz WAV")?;
+        let audio =
+            yawp_core::read_wav(std::path::Path::new(&speech)).map_err(|e| e.to_string())?;
+        let (events, inbox) = async_channel::unbounded();
+        let availability = Arc::new(Mutex::new(Err(String::new())));
+        let mut transcriber = Transcriber {
+            events: &events,
+            availability: &availability,
+            loaded: None,
+            live: None,
+            fault: None,
+            pending: None,
+            words: vec![("proprietor".into(), "owner".into())],
+        };
+        transcriber.handle(Job::Configure(Config {
+            model: "parakeet-110m".into(),
+            threads: 4,
+            pause_seconds: 0.4,
+        }));
+        assert!(transcriber.loaded.is_some(), "model loads");
+
+        transcriber.handle(Job::Begin);
+        transcriber.handle(Job::Audio(audio));
+        transcriber.handle(Job::Fault("device gone".into()));
+        let Err(failure) = transcriber.end() else {
+            return Err("a faulted dictation must fail".into());
+        };
+        assert!(failure.contains("kept"), "{failure}");
+        let kept = std::iter::from_fn(|| inbox.try_recv().ok())
+            .find_map(|event| match event {
+                Event::Kept(path) => Some(path),
+                _ => None,
+            })
+            .ok_or("the audio is not kept")?;
+        assert!(kept.exists());
+
+        transcriber.handle(Job::Retry(kept.clone()));
+        let recovered = std::iter::from_fn(|| inbox.try_recv().ok())
+            .find_map(|event| match event {
+                Event::Finished {
+                    text,
+                    outcome: Outcome::Recovered,
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .ok_or("the retry gives no text")?;
+        eprintln!("recovered: {recovered}");
+        assert!(recovered.to_lowercase().contains("owner"), "{recovered}");
+        assert!(!kept.exists(), "the audio is deleted once recovered");
+        Ok(())
     }
 }

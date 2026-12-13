@@ -118,16 +118,22 @@ impl Live {
     /// The first decoding error of the dictation, if any; partial text is not returned,
     /// because typing a sentence with a silently missing phrase would be worse than nothing.
     pub fn finish(
-        mut self,
+        &mut self,
         engine: &Engine,
         detector: &mut PhraseDetector,
     ) -> Result<String, EngineError> {
         detector.vad.flush();
         self.decode_finished_phrases(engine, detector);
-        match self.error {
+        match self.error.take() {
             Some(error) => Err(error),
-            None => Ok(self.text),
+            None => Ok(std::mem::take(&mut self.text)),
         }
+    }
+
+    /// The dictation's audio, so a failed one can be kept and tried again.
+    #[must_use]
+    pub fn into_audio(self) -> Vec<f32> {
+        self.audio
     }
 
     /// Decodes up to the end of each phrase the detector has finished, plus a

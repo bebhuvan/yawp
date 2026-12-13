@@ -42,6 +42,11 @@ pub fn history() -> io::Result<PathBuf> {
     Ok(data()?.join("history.jsonl"))
 }
 
+/// Dictations that failed, kept as audio until tried again or deleted.
+pub fn unfinished() -> io::Result<PathBuf> {
+    Ok(data()?.join("unfinished"))
+}
+
 fn config() -> io::Result<PathBuf> {
     absolute("XDG_CONFIG_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".config")))
