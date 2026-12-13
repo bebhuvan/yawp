@@ -890,4 +890,68 @@ mod tests {
         let speech = loudness(&[0.05; 160]);
         assert!(speech > 0.3 && speech < 0.5);
     }
+
+    /// A dictation whose microphone fails is kept, and trying it again gives
+    /// its words. Needs an installed model and a 16 kHz speech recording, so it
+    /// runs only on request:
+    /// `YAWP_SPEECH=clip.wav cargo test -- --ignored kept_recording`.
+    #[test]
+    #[ignore = "needs an installed model and a speech recording"]
+    fn a_kept_recording_is_kept_then_recovered() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+
+        use super::{Config, Job, Transcriber};
+
+        let speech = std::env::var("YAWP_SPEECH").map_err(|_| "YAWP_SPEECH names a 16 kHz WAV")?;
+        let audio =
+            yawp_core::read_wav(std::path::Path::new(&speech)).map_err(|e| e.to_string())?;
+        let (events, inbox) = async_channel::unbounded();
+        let availability = Arc::new(Mutex::new(Err(String::new())));
+        let mut transcriber = Transcriber {
+            events: &events,
+            availability: &availability,
+            loaded: None,
+            live: None,
+            fault: None,
+            pending: None,
+            words: vec![("proprietor".into(), "owner".into())],
+        };
+        transcriber.handle(Job::Configure(Config {
+            model: "parakeet-110m".into(),
+            threads: 4,
+            pause_seconds: 0.4,
+        }));
+        assert!(transcriber.loaded.is_some(), "model loads");
+
+        transcriber.handle(Job::Begin);
+        transcriber.handle(Job::Audio(audio));
+        transcriber.handle(Job::Fault("device gone".into()));
+        let Err(failure) = transcriber.end() else {
+            return Err("a faulted dictation must fail".into());
+        };
+        assert!(failure.contains("kept"), "{failure}");
+        let kept = std::iter::from_fn(|| inbox.try_recv().ok())
+            .find_map(|event| match event {
+                Event::Kept(path) => Some(path),
+                _ => None,
+            })
+            .ok_or("the audio is not kept")?;
+        assert!(kept.exists());
+
+        transcriber.handle(Job::Retry(kept.clone()));
+        let recovered = std::iter::from_fn(|| inbox.try_recv().ok())
+            .find_map(|event| match event {
+                Event::Finished {
+                    text,
+                    outcome: Outcome::Recovered,
+                    ..
+                } => Some(text),
+                _ => None,
+            })
+            .ok_or("the retry gives no text")?;
+        eprintln!("recovered: {recovered}");
+        assert!(recovered.to_lowercase().contains("owner"), "{recovered}");
+        assert!(!kept.exists(), "the audio is deleted once recovered");
+        Ok(())
+    }
 }
