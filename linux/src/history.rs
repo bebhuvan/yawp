@@ -22,7 +22,9 @@ pub struct History {
 
 impl History {
     /// Reads the history at `path`. Lines that cannot be read are not dropped
-    /// silently: the whole file is first copied aside, and a warning returned.
+    /// silently: the whole file is first copied aside, a warning returned, and
+    /// the file rewritten with the readable lines, so the next dictation is
+    /// never appended onto a line a crash cut short.
     ///
     /// # Errors
     /// When the file exists but cannot be read, or the copy cannot be made.
@@ -53,25 +55,24 @@ impl History {
                 Err(_) => damaged += 1,
             }
         }
-        let warning = if damaged > 0 {
-            let copy = path.with_extension("jsonl.damaged");
-            fs::copy(&path, &copy)?;
+        items.sort_by_key(|item| item.id);
+        let next_id = items.last().map_or(1, |last| last.id + 1);
+        let history = Self {
+            path,
+            items,
+            next_id,
+        };
+        if damaged == 0 {
+            return Ok((history, None));
+        }
+        let copy = save::set_aside(&history.path)?;
+        history.rewrite()?;
+        Ok((
+            history,
             Some(format!(
                 "{damaged} damaged entries in history were skipped; the original file is kept at {}",
                 copy.display()
-            ))
-        } else {
-            None
-        };
-        items.sort_by_key(|item| item.id);
-        let next_id = items.last().map_or(1, |last| last.id + 1);
-        Ok((
-            Self {
-                path,
-                items,
-                next_id,
-            },
-            warning,
+            )),
         ))
     }
 
@@ -249,6 +250,24 @@ mod tests {
         let copy = path.with_extension("jsonl.damaged");
         assert!(copy.exists());
         fs::remove_file(copy)?;
+        fs::remove_file(path)
+    }
+
+    #[test]
+    fn a_line_cut_short_by_a_crash_does_not_swallow_the_next_dictation() -> io::Result<()> {
+        let path = temp("cut");
+        fs::write(
+            &path,
+            "{\"id\":1,\"at\":5,\"seconds\":1.0,\"model\":\"m\",\"text\":\"ok\"}\n{\"id\":2,\"at\"",
+        )?;
+        let (mut history, warning) = History::open(path.clone())?;
+        assert!(warning.is_some());
+        history.add(9, 1.0, "m", "after the crash")?;
+        let (reopened, warning) = History::open(path.clone())?;
+        assert!(warning.is_none());
+        assert_eq!(reopened.items().len(), 2);
+        assert_eq!(reopened.items()[1].text, "after the crash");
+        fs::remove_file(path.with_extension("jsonl.damaged"))?;
         fs::remove_file(path)
     }
 

@@ -15,7 +15,10 @@ use std::{
     io::{self, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
-    sync::mpsc::{self, Receiver, Sender},
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{self, Receiver, Sender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -49,11 +52,14 @@ pub enum Event {
     /// Loudness of the latest audio, 0 to 1.
     Level(f32),
     Transcribing,
-    /// A dictation was typed (the text may be empty when nothing was said).
+    /// A dictation finished (the text may be empty when nothing was said).
+    /// When typing it failed, `typing_error` says why; the text is still here,
+    /// so the app can keep it.
     Typed {
         text: String,
         seconds: f32,
         model: String,
+        typing_error: Option<String>,
     },
     Cancelled,
     Failed(String),
@@ -80,6 +86,14 @@ enum Job {
     Abort,
 }
 
+/// Whether dictation can start: `Err` holds why not (no model, or still loading).
+/// Written by the transcriber, read by the control thread before opening the mic.
+type Availability = Arc<Mutex<Result<(), String>>>;
+
+fn set(availability: &Availability, value: Result<(), String>) {
+    *availability.lock().unwrap_or_else(PoisonError::into_inner) = value;
+}
+
 /// The running service. Dropping it does not stop the threads; the process
 /// ending does.
 pub struct Service {
@@ -103,10 +117,12 @@ impl Service {
         let (jobs, inbox) = mpsc::channel();
         jobs.send(Job::Configure(config))
             .map_err(|_| io::Error::other("transcriber queue closed"))?;
+        let availability: Availability = Arc::new(Mutex::new(Err("the model is loading".into())));
         let transcriber_events = events.clone();
+        let transcriber_availability = Arc::clone(&availability);
         thread::Builder::new()
             .name("transcriber".into())
-            .spawn(move || transcribe(&inbox, &transcriber_events))?;
+            .spawn(move || transcribe(&inbox, &transcriber_events, &transcriber_availability))?;
         let control_jobs = jobs.clone();
         thread::Builder::new()
             .name("control".into())
@@ -114,9 +130,13 @@ impl Service {
                 let mut microphone = None;
                 for connection in listener.incoming() {
                     match connection {
-                        Ok(connection) => {
-                            serve(&connection, &mut microphone, &control_jobs, &events);
-                        }
+                        Ok(connection) => serve(
+                            &connection,
+                            &mut microphone,
+                            &control_jobs,
+                            &events,
+                            &availability,
+                        ),
                         Err(e) => eprintln!("yawp: control socket: {e}"),
                     }
                 }
@@ -125,7 +145,7 @@ impl Service {
         Ok(Self { jobs, _lock: lock })
     }
 
-    /// Loads a different model or settings; the current dictation, if any, is dropped.
+    /// Loads a different model or settings once the current dictation, if any, ends.
     pub fn configure(&self, config: Config) {
         if self.jobs.send(Job::Configure(config)).is_err() {
             eprintln!("yawp: {TRANSCRIBER_GONE}");
@@ -149,28 +169,61 @@ fn emit(events: &async_channel::Sender<Event>, event: Event) {
     drop(events.try_send(event));
 }
 
+/// Why a command did not do what it asked.
+#[derive(Debug, PartialEq)]
+enum Failure {
+    /// Nothing the user needs to see: a repeated key press, a stray client, or a
+    /// problem already shown another way. Only the client is told.
+    Quiet(String),
+    /// The user pressed the shortcut and nothing will be typed: show why.
+    Shown(String),
+}
+
+impl Failure {
+    fn message(&self) -> &str {
+        match self {
+            Self::Quiet(message) | Self::Shown(message) => message,
+        }
+    }
+}
+
 fn serve(
     connection: &UnixStream,
     microphone: &mut Option<Stream>,
     jobs: &Sender<Job>,
     events: &async_channel::Sender<Event>,
+    availability: &Availability,
 ) {
-    let command = connection
+    let word = connection
         .set_read_timeout(Some(CLIENT_TIMEOUT))
         .and_then(|()| connection.set_write_timeout(Some(CLIENT_TIMEOUT)))
-        .and_then(|()| control::read_line(connection))
-        .map_err(|e| e.to_string())
-        .and_then(|word| Command::parse(&word).ok_or_else(|| format!("unknown command '{word}'")));
-    let reply = command
-        .clone()
-        .and_then(|command| handle(command, microphone, jobs, events));
-    let line = match &reply {
+        .and_then(|()| control::read_line(connection));
+    let (name, outcome) = match word {
+        Err(e) => ("command", Err(Failure::Quiet(e.to_string()))),
+        Ok(word) => match Command::parse(&word) {
+            None => (
+                "command",
+                Err(Failure::Quiet(format!("unknown command '{word}'"))),
+            ),
+            Some(command) => {
+                let ready = availability
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let outcome = decide(command, microphone.is_some(), ready)
+                    .and_then(|step| carry_out(step, microphone, jobs, events));
+                (command.name(), outcome)
+            }
+        },
+    };
+    let line = match outcome {
         Ok(reply) => format!("{reply}\n"),
-        Err(message) => {
-            let name = command.map_or("command", Command::name);
-            eprintln!("yawp: {name} failed: {message}");
-            emit(events, Event::Failed(message.clone()));
-            format!("error: {message}\n")
+        Err(failure) => {
+            eprintln!("yawp: {name} failed: {}", failure.message());
+            if let Failure::Shown(message) = &failure {
+                emit(events, Event::Failed(message.clone()));
+            }
+            format!("error: {}\n", failure.message())
         }
     };
     // The command has already been carried out; a client that left early
@@ -183,21 +236,51 @@ fn serve(
 
 const TRANSCRIBER_GONE: &str = "the transcriber has stopped; restart yawp";
 
-fn handle(
-    command: Command,
+/// What a command does, given whether the microphone is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Show,
+    Record,
+    Finish,
+    Cancel,
+    Nothing,
+}
+
+/// Decides what a command does. Kept apart from doing it, so every
+/// combination of command and state is tested.
+fn decide(command: Command, recording: bool, ready: Result<(), String>) -> Result<Step, Failure> {
+    match (command, recording) {
+        (Command::Show, _) => Ok(Step::Show),
+        (Command::Start | Command::Toggle, false) => match ready {
+            Ok(()) => Ok(Step::Record),
+            // Opening the mic now would record audio no model can turn into text.
+            Err(why) => Err(Failure::Shown(why)),
+        },
+        // A key held down repeats; the recording already running is the right one.
+        (Command::Start, true) => Err(Failure::Quiet("already recording".into())),
+        (Command::Stop | Command::Toggle, true) => Ok(Step::Finish),
+        (Command::Stop, false) => Err(Failure::Quiet("not recording".into())),
+        (Command::Cancel, true) => Ok(Step::Cancel),
+        (Command::Cancel, false) => Ok(Step::Nothing),
+    }
+}
+
+fn carry_out(
+    step: Step,
     microphone: &mut Option<Stream>,
     jobs: &Sender<Job>,
     events: &async_channel::Sender<Event>,
-) -> Result<&'static str, String> {
-    let send = |job| jobs.send(job).map_err(|_| TRANSCRIBER_GONE.to_owned());
-    // Taking the stream out makes every arm decide its fate; dropping it closes the mic.
-    match (command, microphone.take()) {
-        (Command::Show, stream) => {
-            *microphone = stream;
+) -> Result<&'static str, Failure> {
+    let send = |job| {
+        jobs.send(job)
+            .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))
+    };
+    match step {
+        Step::Show => {
             emit(events, Event::Show);
             Ok("shown")
         }
-        (Command::Start | Command::Toggle, None) => {
+        Step::Record => {
             send(Job::Begin)?;
             // A failed send means the transcriber is gone; `End` reports that to the user.
             let audio = jobs.clone();
@@ -218,58 +301,74 @@ fn handle(
                 }
                 Err(e) => {
                     send(Job::Abort)?;
-                    Err(format!("could not open the microphone ({e})"))
+                    Err(Failure::Shown(format!(
+                        "could not open the microphone ({e})"
+                    )))
                 }
             }
         }
-        (Command::Start, Some(stream)) => {
-            *microphone = Some(stream);
-            Err("already recording".into())
-        }
-        (Command::Stop | Command::Toggle, Some(stream)) => {
+        Step::Finish => {
             let stopped = Instant::now();
             // Dropping waits for the audio thread, so no audio can follow `End`.
-            drop(stream);
+            drop(microphone.take());
             emit(events, Event::Transcribing);
             let (reply, result) = mpsc::channel();
             send(Job::End(reply))?;
-            let (text, samples, model) =
-                result.recv().map_err(|_| TRANSCRIBER_GONE.to_owned())??;
-            let text = for_typing(&text);
-            let decoded = Instant::now();
-            typing::type_text(&text).map_err(|e| e.to_string())?;
-
+            let (text, samples, model) = result
+                .recv()
+                .map_err(|_| TRANSCRIBER_GONE.to_owned())
+                .and_then(|result| result)
+                .map_err(Failure::Shown)?;
             #[expect(
                 clippy::cast_precision_loss,
                 reason = "sample counts are far below 2^52"
             )]
             let seconds = samples as f32 / SAMPLE_RATE as f32;
-            // Durations and sizes only: the text itself may be private and is never logged.
-            eprintln!(
-                "yawp: {seconds:.1} s audio, wait {} ms, type {} ms, {} chars",
-                (decoded - stopped).as_millis(),
-                decoded.elapsed().as_millis(),
-                text.chars().count()
-            );
-            emit(
-                events,
-                Event::Typed {
-                    text: text.trim_end().to_owned(),
-                    seconds,
-                    model,
-                },
-            );
-            Ok("typed")
+            let waited = stopped.elapsed();
+            deliver(&for_typing(&text), seconds, model, events, |text| {
+                let typing = Instant::now();
+                let typed = typing::type_text(text);
+                // Durations and sizes only: the text itself may be private and is never logged.
+                eprintln!(
+                    "yawp: {seconds:.1} s audio, wait {} ms, type {} ms, {} chars",
+                    waited.as_millis(),
+                    typing.elapsed().as_millis(),
+                    text.chars().count()
+                );
+                typed
+            })
         }
-        (Command::Stop, None) => Err("not recording".into()),
-        (Command::Cancel, Some(stream)) => {
-            drop(stream);
+        Step::Cancel => {
+            drop(microphone.take());
             send(Job::Abort)?;
             emit(events, Event::Cancelled);
             Ok("cancelled")
         }
-        (Command::Cancel, None) => Ok("cancelled"),
+        Step::Nothing => Ok("cancelled"),
     }
+}
+
+/// Types a finished dictation and hands it to the app either way: text that
+/// could not be typed must still reach history, not vanish.
+fn deliver(
+    text: &str,
+    seconds: f32,
+    model: String,
+    events: &async_channel::Sender<Event>,
+    type_text: impl FnOnce(&str) -> io::Result<()>,
+) -> Result<&'static str, Failure> {
+    let typed = type_text(text).map_err(|e| e.to_string());
+    emit(
+        events,
+        Event::Typed {
+            text: text.trim_end().to_owned(),
+            seconds,
+            model,
+            typing_error: typed.clone().err(),
+        },
+    );
+    // The app shows the typing failure itself, with what became of the text.
+    typed.map(|()| "typed").map_err(Failure::Quiet)
 }
 
 /// Root-mean-square loudness, scaled so ordinary speech fills most of 0 to 1.
@@ -298,15 +397,7 @@ fn load(config: &Config) -> Result<Loaded, String> {
     }
     let engine =
         Engine::load(&models_dir.join(&config.model), config.threads).map_err(|e| e.to_string())?;
-    let rules = PhraseRules {
-        min_pause_seconds: config.pause_seconds,
-        ..PhraseRules::default()
-    };
-    let detector = PhraseDetector::load(
-        &models_dir.join(models::DETECTOR).join("silero_vad.onnx"),
-        rules,
-    )
-    .map_err(|e| format!("voice detector: {e}"))?;
+    let detector = detector(config)?;
     // The first decode pays one-off setup inside the engine; pay it now, not on
     // the user's first dictation. A model that cannot decode silence is broken.
     engine
@@ -319,34 +410,83 @@ fn load(config: &Config) -> Result<Loaded, String> {
     })
 }
 
+/// The voice detector is small and loads in milliseconds, so a changed pause
+/// replaces only it, never the speech model.
+fn detector(config: &Config) -> Result<PhraseDetector, String> {
+    let rules = PhraseRules {
+        min_pause_seconds: config.pause_seconds,
+        ..PhraseRules::default()
+    };
+    PhraseDetector::load(
+        &paths::models()
+            .map_err(|e| e.to_string())?
+            .join(models::DETECTOR)
+            .join("silero_vad.onnx"),
+        rules,
+    )
+    .map_err(|e| format!("voice detector: {e}"))
+}
+
+/// Brings the loaded model in line with `config`, reloading only what changed.
+fn configure(
+    loaded: &mut Option<Loaded>,
+    config: Config,
+    events: &async_channel::Sender<Event>,
+    availability: &Availability,
+) {
+    if let Some(l) = loaded.as_mut()
+        && l.config.model == config.model
+        && l.config.threads == config.threads
+    {
+        if l.config != config {
+            match detector(&config) {
+                Ok(detector) => {
+                    l.detector = detector;
+                    l.config = config;
+                }
+                Err(message) => eprintln!("yawp: {message}; keeping the previous pause"),
+            }
+        }
+        return;
+    }
+    set(availability, Err(format!("{} is loading", config.model)));
+    // Free the old model before loading the next, so both never sit in memory.
+    *loaded = None;
+    emit(events, Event::Loading(config.model.clone()));
+    match load(&config) {
+        Ok(l) => {
+            emit(events, Event::Ready(config.model.clone()));
+            *loaded = Some(l);
+            set(availability, Ok(()));
+        }
+        Err(message) => {
+            eprintln!("yawp: {message}");
+            emit(events, Event::Unavailable(message.clone()));
+            set(availability, Err(message));
+        }
+    }
+}
+
 /// The transcriber thread: loads models and decodes phrases as audio arrives,
 /// one dictation at a time.
-fn transcribe(inbox: &Receiver<Job>, events: &async_channel::Sender<Event>) {
+fn transcribe(
+    inbox: &Receiver<Job>,
+    events: &async_channel::Sender<Event>,
+    availability: &Availability,
+) {
     let max_samples = SAMPLE_RATE as usize * usize::try_from(MAX_RECORDING.as_secs()).unwrap_or(0);
     let mut loaded: Option<Loaded> = None;
-    let mut unavailable = String::from("no model loaded yet");
     let mut live: Option<Live> = None;
     let mut fault = None;
+    // A change that arrives mid-dictation waits for it to end, so it is not lost.
+    let mut pending: Option<Config> = None;
     for job in inbox {
         match job {
             Job::Configure(config) => {
-                if loaded.as_ref().is_some_and(|l| l.config == config) {
-                    continue;
-                }
-                live = None;
-                // Free the old model before loading the next, so both never sit in memory.
-                loaded = None;
-                emit(events, Event::Loading(config.model.clone()));
-                match load(&config) {
-                    Ok(l) => {
-                        emit(events, Event::Ready(config.model.clone()));
-                        loaded = Some(l);
-                    }
-                    Err(message) => {
-                        eprintln!("yawp: {message}");
-                        emit(events, Event::Unavailable(message.clone()));
-                        unavailable = message;
-                    }
+                if live.is_some() {
+                    pending = Some(config);
+                } else {
+                    configure(&mut loaded, config, events, availability);
                 }
             }
             Job::Begin => {
@@ -386,20 +526,110 @@ fn transcribe(inbox: &Receiver<Job>, events: &async_channel::Sender<Event>) {
                             .map(|text| (text, samples, l.config.model.clone()))
                             .map_err(|e| e.to_string())
                     }
-                    (_, None, None) => Err(unavailable.clone()),
-                    (None, Some(l), None) => Ok((String::new(), 0, l.config.model.clone())),
+                    // Recording only starts with a model loaded, and a reload waits
+                    // for the recording to end, so this is a dictation that never began.
+                    (_, _, None) => Err("no dictation was in progress".into()),
                 };
                 // The control thread waits for this reply; if it is gone, so is the process.
                 drop(reply.send(result));
             }
             Job::Abort => live = None,
         }
+        if live.is_none()
+            && let Some(config) = pending.take()
+        {
+            configure(&mut loaded, config, events, availability);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::loudness;
+    use std::io;
+
+    use super::{Event, Failure, Step, decide, deliver, loudness};
+    use crate::control::Command;
+
+    const READY: Result<(), String> = Ok(());
+
+    fn no_model() -> Result<(), String> {
+        Err("no model".into())
+    }
+
+    #[test]
+    fn starting_without_a_model_is_shown_and_never_opens_the_mic() {
+        for command in [Command::Start, Command::Toggle] {
+            assert_eq!(
+                decide(command, false, no_model()),
+                Err(Failure::Shown("no model".into()))
+            );
+        }
+        assert_eq!(decide(Command::Start, false, READY), Ok(Step::Record));
+        assert_eq!(decide(Command::Toggle, false, READY), Ok(Step::Record));
+    }
+
+    #[test]
+    fn repeated_or_stray_commands_fail_quietly_and_keep_the_recording() {
+        assert!(matches!(
+            decide(Command::Start, true, READY),
+            Err(Failure::Quiet(_))
+        ));
+        assert!(matches!(
+            decide(Command::Stop, false, READY),
+            Err(Failure::Quiet(_))
+        ));
+        assert_eq!(decide(Command::Cancel, false, READY), Ok(Step::Nothing));
+    }
+
+    #[test]
+    fn a_recording_ends_whether_or_not_a_model_is_still_loaded() {
+        for ready in [READY, no_model()] {
+            assert_eq!(decide(Command::Stop, true, ready.clone()), Ok(Step::Finish));
+            assert_eq!(
+                decide(Command::Toggle, true, ready.clone()),
+                Ok(Step::Finish)
+            );
+            assert_eq!(
+                decide(Command::Cancel, true, ready.clone()),
+                Ok(Step::Cancel)
+            );
+            assert_eq!(decide(Command::Show, true, ready), Ok(Step::Show));
+        }
+    }
+
+    #[test]
+    fn text_that_could_not_be_typed_still_reaches_the_app() {
+        let (events, inbox) = async_channel::unbounded();
+        let outcome = deliver("hello ", 1.5, "m".into(), &events, |_| {
+            Err(io::Error::other("wtype is not installed"))
+        });
+        assert!(matches!(outcome, Err(Failure::Quiet(_))));
+        assert_eq!(
+            inbox.try_recv(),
+            Ok(Event::Typed {
+                text: "hello".into(),
+                seconds: 1.5,
+                model: "m".into(),
+                typing_error: Some("wtype is not installed".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn typed_text_reaches_the_app_without_an_error() {
+        let (events, inbox) = async_channel::unbounded();
+        assert_eq!(
+            deliver("hi ", 0.5, "m".into(), &events, |_| Ok(())),
+            Ok("typed")
+        );
+        assert!(matches!(
+            inbox.try_recv(),
+            Ok(Event::Typed {
+                typing_error: None,
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn loudness_is_zero_for_silence_and_capped_at_one() {

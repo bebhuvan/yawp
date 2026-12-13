@@ -1,7 +1,10 @@
 //! Preferences: dictation and history choices, the models to download and pick
 //! from, and how to bind the shortcut.
 
-use std::rc::{Rc, Weak};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
 
 use adw::prelude::*;
 use gtk::glib;
@@ -64,6 +67,8 @@ impl Preferences {
             row.choose.set_sensitive(installed);
             row.choose.set_active(installed && chosen == row.name);
             row.download.set_visible(!installed && download.is_none());
+            // One install at a time: they share a lock.
+            row.download.set_sensitive(downloads.is_empty());
             row.progress.set_visible(download.is_some());
             row.cancel.set_visible(download.is_some());
             if let Some(download) = download {
@@ -221,10 +226,18 @@ fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
         .active(login::enabled().unwrap_or(false))
         .build();
     let weak = Rc::downgrade(app);
+    let reverting = Rc::new(Cell::new(false));
     at_login.connect_active_notify(move |row| {
         let Some(app) = weak.upgrade() else { return };
+        if reverting.get() {
+            return;
+        }
         if let Err(e) = login::set(row.is_active()) {
             app.toast(&format!("Could not change start at login: {e}"));
+            // Show what is really set up, not what was asked for.
+            reverting.set(true);
+            row.set_active(login::enabled().unwrap_or(false));
+            reverting.set(false);
         }
     });
     system.add(&at_login);
@@ -323,6 +336,7 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
     remove.update_property(&[gtk::accessible::Property::Label("Remove model")]);
 
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(model.title)
         .subtitle(model.summary)
         .activatable_widget(&choose)

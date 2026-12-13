@@ -514,19 +514,18 @@ impl Inner {
                 let Some(inner) = weak.upgrade() else { return };
                 // Dismissing the dialog is not an error worth reporting.
                 let Ok(file) = chosen else { return };
-                let Some(mut path) = file.path() else {
+                let Some(path) = file.path() else {
                     inner
                         .toasts
                         .add_toast(adw::Toast::new("Choose a file on this computer"));
                     return;
                 };
+                // Written exactly where the dialog said, which already asked about
+                // replacing it; a name without a known extension gets Markdown.
                 let format = path
                     .extension()
                     .and_then(|extension| Format::from_extension(&extension.to_string_lossy()))
-                    .unwrap_or_else(|| {
-                        path.set_extension(Format::Markdown.extension());
-                        Format::Markdown
-                    });
+                    .unwrap_or(Format::Markdown);
                 let written = export(&items, format, &|at| full_time(at))
                     .map_err(std::io::Error::other)
                     .and_then(|text| std::fs::write(&path, text));
@@ -534,7 +533,7 @@ impl Inner {
                     Ok(()) => format!("Exported {}", plural(items.len(), "dictation")),
                     Err(e) => format!("Export failed: {e}"),
                 };
-                inner.toasts.add_toast(adw::Toast::new(&message));
+                inner.toasts.add_toast(crate::app::plain_toast(&message));
             },
         );
     }

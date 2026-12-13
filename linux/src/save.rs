@@ -5,7 +5,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 /// Opens `path` for appending, creating it readable by the user alone.
@@ -45,10 +45,60 @@ pub fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     fs::rename(&staging, path)
 }
 
+/// Copies a file that could not be fully read beside itself, as
+/// `NAME.damaged`, `NAME.damaged-2`, …, never overwriting an earlier copy;
+/// returns where the copy went. The caller may then repair `path`.
+///
+/// # Errors
+/// When the file cannot be read or the copy written.
+pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
+    let contents = fs::read(path)?;
+    for n in 1_u32.. {
+        let suffix = if n == 1 {
+            "damaged".to_owned()
+        } else {
+            format!("damaged-{n}")
+        };
+        let mut name = path.as_os_str().to_owned();
+        name.push(".");
+        name.push(suffix);
+        let copy = PathBuf::from(name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&copy)
+        {
+            Ok(mut file) => {
+                file.write_all(&contents)?;
+                file.sync_all()?;
+                return Ok(copy);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("no free name for a damaged copy"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn damaged_copies_never_overwrite_each_other() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("yawp-aside-{}", std::process::id()));
+        let path = dir.join("history.jsonl");
+        replace(&path, b"one")?;
+        let first = set_aside(&path)?;
+        replace(&path, b"two")?;
+        let second = set_aside(&path)?;
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(&first)?, "one");
+        assert_eq!(fs::read_to_string(&second)?, "two");
+        fs::remove_dir_all(dir)
+    }
 
     #[test]
     fn replaced_and_appended_files_are_private() -> io::Result<()> {

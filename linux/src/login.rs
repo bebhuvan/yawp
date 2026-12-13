@@ -25,7 +25,7 @@ pub fn set(enable: bool) -> io::Result<()> {
         let dir = crate::paths::user_services()?;
         fs::create_dir_all(&dir)?;
         let exe = env::current_exe()?;
-        fs::write(dir.join(UNIT), unit(&exe.to_string_lossy()))?;
+        fs::write(dir.join(UNIT), unit(installed_path(&exe.to_string_lossy())))?;
         check(systemctl(&["daemon-reload"])?, "daemon-reload")?;
         check(systemctl(&["enable", UNIT])?, "enable")
     } else {
@@ -33,13 +33,20 @@ pub fn set(enable: bool) -> io::Result<()> {
     }
 }
 
+/// Where the running binary lives on disk. Replaced by an upgrade while it
+/// runs, Linux names it `PATH (deleted)`; the new binary is at `PATH`.
+fn installed_path(exe: &str) -> &str {
+    exe.strip_suffix(" (deleted)").unwrap_or(exe)
+}
+
 /// The unit text for a binary at `exe`, quoted for systemd: double quotes
-/// around the path, backslashes and quotes escaped, `%` doubled.
+/// around the path, backslashes and quotes escaped, `%` and `$` doubled.
 fn unit(exe: &str) -> String {
     let quoted = exe
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
-        .replace('%', "%%");
+        .replace('%', "%%")
+        .replace('$', "$$");
     TEMPLATE
         .lines()
         .filter(|line| !line.starts_with('#'))
@@ -78,12 +85,21 @@ fn check(status: std::process::ExitStatus, what: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::unit;
+    use super::{installed_path, unit};
+
+    #[test]
+    fn a_binary_replaced_while_running_is_found_at_its_path() {
+        assert_eq!(
+            installed_path("/home/a/.local/bin/yawp (deleted)"),
+            "/home/a/.local/bin/yawp"
+        );
+        assert_eq!(installed_path("/usr/bin/yawp"), "/usr/bin/yawp");
+    }
 
     #[test]
     fn paths_with_spaces_and_specials_are_quoted_for_systemd() {
-        let text = unit("/home/a b/100%/\"y\"/yawp");
-        assert!(text.contains("ExecStart=\"/home/a b/100%%/\\\"y\\\"/yawp\" daemon\n"));
+        let text = unit("/home/a b/100%/\"y\"/$HOME/yawp");
+        assert!(text.contains("ExecStart=\"/home/a b/100%%/\\\"y\\\"/$$HOME/yawp\" daemon\n"));
         assert!(text.contains("[Install]"));
         assert!(!text.contains("# systemd user service"));
     }

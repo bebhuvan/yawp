@@ -145,6 +145,7 @@ pub fn install(
     let lock = fs::File::create(models.join("../.fetch.lock"))?;
     lock.try_lock()
         .map_err(|_| io::Error::other("another download is already running"))?;
+    sweep(&models)?;
 
     let mut wanted = vec![asset(name)?];
     if name != DETECTOR && !installed(DETECTOR)? {
@@ -178,6 +179,33 @@ pub fn install(
     Ok(())
 }
 
+/// Holding the lock, staging directories and half-removed models are left
+/// over from an interrupted run (up to half a gigabyte each): delete them.
+fn sweep(models: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(models)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        if name.is_some_and(|name| name.starts_with(".fetch.") || name.ends_with(".removing")) {
+            match fs::remove_dir_all(&path) {
+                // A removal finishing on another thread got there first.
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+fn stop_if_cancelled(cancel: &AtomicBool) -> io::Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
+    } else {
+        Ok(())
+    }
+}
+
 fn install_one(
     asset: &Asset,
     models: &Path,
@@ -199,6 +227,7 @@ fn install_one(
             asset.name
         )));
     }
+    stop_if_cancelled(cancel)?;
 
     let unpacked = staging.join("unpacked");
     fs::create_dir(&unpacked)?;
@@ -210,6 +239,7 @@ fn install_one(
             .arg(&unpacked)
             .args(["--no-same-owner", "--no-same-permissions"]))?;
         fs::remove_file(&download)?;
+        refuse_links(&unpacked)?;
         single_directory(&unpacked)?
     } else {
         let dir = unpacked.join(&asset.name);
@@ -218,11 +248,19 @@ fn install_one(
         dir
     };
     fs::write(ready.join("kind"), format!("{}\n", asset.kind))?;
+    stop_if_cancelled(cancel)?;
     let dest = models.join(&asset.name);
-    if dest.exists() {
-        fs::rename(&dest, staging.join("previous"))?;
+    let previous = staging.join("previous");
+    let replacing = dest.exists();
+    if replacing {
+        fs::rename(&dest, &previous)?;
     }
-    fs::rename(ready, dest)
+    fs::rename(ready, &dest).inspect_err(|_| {
+        // Put the old copy back rather than leave the user with neither.
+        if replacing && let Err(e) = fs::rename(&previous, &dest) {
+            eprintln!("yawp: could not restore the previous {}: {e}", asset.name);
+        }
+    })
 }
 
 /// Downloads with `curl`, HTTPS only even across redirects, giving up on a
@@ -314,13 +352,32 @@ fn run(command: &mut Command) -> io::Result<()> {
     }
 }
 
+/// A model is plain files in directories. A link could point anywhere, so an
+/// archive containing one is refused even though its checksum matched.
+fn refuse_links(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(io::Error::other(format!(
+                "the archive contains a link ({}); refused",
+                entry.file_name().to_string_lossy()
+            )));
+        }
+        if kind.is_dir() {
+            refuse_links(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// A model archive holds exactly one top-level directory.
 fn single_directory(dir: &Path) -> io::Result<PathBuf> {
     let entries: Vec<PathBuf> = fs::read_dir(dir)?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<io::Result<_>>()?;
     match entries.as_slice() {
-        [only] if only.is_dir() => Ok(only.clone()),
+        [only] if fs::symlink_metadata(only)?.is_dir() => Ok(only.clone()),
         _ => Err(io::Error::other("unexpected archive layout")),
     }
 }
@@ -328,6 +385,40 @@ fn single_directory(dir: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpacked_archives_with_links_are_refused() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("yawp-links-{}", std::process::id()));
+        fs::create_dir_all(dir.join("model/inner"))?;
+        fs::write(dir.join("model/inner/weights.onnx"), b"x")?;
+        refuse_links(&dir)?;
+        assert_eq!(single_directory(&dir)?, dir.join("model"));
+        std::os::unix::fs::symlink("/etc", dir.join("model/inner/escape"))?;
+        assert!(refuse_links(&dir).is_err());
+        fs::remove_dir_all(&dir)?;
+        fs::create_dir_all(&dir)?;
+        std::os::unix::fs::symlink("/tmp", dir.join("model"))?;
+        assert!(single_directory(&dir).is_err());
+        fs::remove_dir_all(&dir)
+    }
+
+    #[test]
+    fn leftovers_from_interrupted_runs_are_swept() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("yawp-sweep-{}", std::process::id()));
+        for name in [
+            ".fetch.parakeet-v2/unpacked",
+            "parakeet-v3.removing",
+            "parakeet-110m",
+        ] {
+            fs::create_dir_all(dir.join(name))?;
+        }
+        sweep(&dir)?;
+        let left: Vec<_> = fs::read_dir(&dir)?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<io::Result<_>>()?;
+        assert_eq!(left, ["parakeet-110m"]);
+        fs::remove_dir_all(dir)
+    }
 
     #[test]
     fn every_offered_model_is_pinned_in_the_manifest() -> io::Result<()> {

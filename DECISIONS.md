@@ -280,3 +280,30 @@ a native virtual-keyboard client that keeps one keyboard alive would remove it.
 Ubuntu 24.04, the newest GitHub runner, does not package gtk4-layer-shell. Debian 13 (stable)
 packages every library yawp links, and `rustup`, so Rust is installed without piping a script
 into a shell. The image is pinned to a digest, like the actions.
+
+## D26. Fixes from the first independent review (amends D21, D22)
+
+A fresh-eyes review of the app (2026-12-13) found one way to lose a dictation and several ways to
+mislead the user. What changed, and the rule each fix now follows:
+- **A dictation that cannot be typed is still kept.** The text reaches the app whether or not
+  `wtype` succeeds; the toast says it is in history (or that history is off).
+- **Dictation starts only with a model ready.** Without one, `start` shows why and never opens
+  the microphone. A settings change during a recording waits for it to end. A changed pause
+  reloads only the voice detector, and settings must sit still for 0.6 s before the model
+  reloads, so a spinner clicked five times reloads once.
+- **Only failures the user caused by pressing the shortcut are shown.** A repeated `start`, a
+  stray `stop` or an unknown command answers the client and logs, and no longer flashes an error
+  pill while recording carries on. Deciding what a command does is a separate, tested function.
+- **Damaged files are copied aside, never overwritten** (`NAME.damaged`, `-2`, …). A settings
+  file that cannot be read is set aside before defaults take its place (D21 said it was "left
+  untouched", but the first saved change would have replaced it). History is rewritten with its
+  readable lines, so a line cut short by a crash cannot swallow the next dictation.
+- **Model installs** stop on cancel at every step, put the old copy back if the final swap fails,
+  sweep what interrupted runs left behind, refuse archives containing links, and run one at a
+  time (other Download buttons are disabled meanwhile).
+- **Smaller:** toasts and model rows show error text literally rather than as markup; export
+  writes exactly the file the save dialog confirmed; "Start at login" records the installed path
+  even after an upgrade replaced the running binary, escapes `$`, and flips back if it fails;
+  switching the pill off hides it; problems raised while the window is closed wait for it to open.
+Not changed: the transcriber's own reload logic needs real models and stays covered by the
+sandbox run rather than unit tests.

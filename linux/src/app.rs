@@ -20,7 +20,7 @@ use gtk::{gio, glib};
 
 use crate::{
     history::History,
-    models, paths,
+    models, paths, save,
     service::{Config, Event, Service},
     settings::Settings,
     ui,
@@ -67,8 +67,25 @@ pub struct App {
     indicator: Option<ui::indicator::Indicator>,
     /// Problems found before the window existed, shown when it opens.
     notices: RefCell<Vec<String>>,
+    /// Counts setting changes, so only the last of a quick run reloads the model.
+    reconfigure: Cell<u64>,
     _hold: gio::ApplicationHoldGuard,
 }
+
+/// Problems kept for a closed window, newest last.
+const MAX_NOTICES: usize = 5;
+
+/// A toast that shows `message` as written: errors carry paths and program
+/// output, which must not be read as markup.
+pub fn plain_toast(message: &str) -> adw::Toast {
+    let toast = adw::Toast::new(message);
+    toast.set_use_markup(false);
+    toast
+}
+
+/// How long settings must stay unchanged before the model is reloaded for them:
+/// a spinner clicked five times reloads once.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// Runs the app until it is quit. `show` opens the window at once; otherwise
 /// yawp waits in the background for hotkeys (how the login service starts it).
@@ -76,8 +93,22 @@ pub struct App {
 /// # Errors
 /// When another yawp is already running, or its files cannot be located.
 pub fn run(show: bool) -> io::Result<()> {
-    let (settings, mut notices) = match Settings::load(&paths::settings()?) {
+    let settings_path = paths::settings()?;
+    let (settings, mut notices) = match Settings::load(&settings_path) {
         Ok(settings) => (settings, Vec::new()),
+        // Kept aside before defaults replace it, so a mistyped edit is never lost.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            let notice = match save::set_aside(&settings_path) {
+                Ok(copy) => format!(
+                    "Settings could not be read, so defaults are in use; your file is kept at {}. {e}",
+                    copy.display()
+                ),
+                Err(copy_error) => format!(
+                    "Settings could not be read or copied aside ({copy_error}), so defaults are in use. {e}"
+                ),
+            };
+            (Settings::default(), vec![notice])
+        }
         Err(e) => (
             Settings::default(),
             vec![format!(
@@ -181,6 +212,7 @@ impl App {
             preferences: RefCell::new(None),
             indicator: ui::indicator::Indicator::new(gtk),
             notices: RefCell::new(notices),
+            reconfigure: Cell::new(0),
             _hold: gtk.hold(),
         });
         let weak = Rc::downgrade(&app);
@@ -266,12 +298,20 @@ impl App {
         self.preferences.replace(Some(preferences));
     }
 
+    /// Tells the user something. With the window closed it is also logged and
+    /// kept, to be shown when the window next opens.
     pub fn toast(&self, message: &str) {
         if let Some(window) = self.window.borrow().as_ref() {
-            window.toast(adw::Toast::new(message));
-        } else {
-            eprintln!("yawp: {message}");
+            window.toast(plain_toast(message));
+            return;
         }
+        eprintln!("yawp: {message}");
+        let mut notices = self.notices.borrow_mut();
+        // The newest few are enough; a failure repeating for days is not a backlog.
+        if notices.len() >= MAX_NOTICES {
+            notices.remove(0);
+        }
+        notices.push(message.to_owned());
     }
 
     pub fn settings(&self) -> Settings {
@@ -292,10 +332,26 @@ impl App {
         }
         self.settings.replace(after.clone());
         if config(&after) != config(&before) {
-            self.service.configure(config(&after));
+            let turn = self.reconfigure.get() + 1;
+            self.reconfigure.set(turn);
+            let weak = Rc::downgrade(self);
+            glib::timeout_add_local_once(SETTLE, move || {
+                if let Some(app) = weak.upgrade()
+                    && app.reconfigure.get() == turn
+                {
+                    app.service.configure(config(&app.settings()));
+                }
+            });
         }
         if after.keep != before.keep {
             self.prune_history();
+        }
+        // A pill on screen when it is switched off would otherwise stay there.
+        if before.indicator
+            && !after.indicator
+            && let Some(indicator) = &self.indicator
+        {
+            indicator.hide();
         }
     }
 
@@ -384,16 +440,33 @@ impl App {
                 text,
                 seconds,
                 model,
+                typing_error,
             } => {
                 self.set_status(self.engine.borrow().clone());
-                if let Some(indicator) = indicator {
-                    indicator.done(!text.is_empty());
+                let kept = !text.is_empty()
+                    && self.settings.borrow().keep.max_age() != Some(0)
+                    && self
+                        .change_history(|history| history.add(now(), seconds, &model, &text))
+                        .is_some();
+                if kept {
+                    self.refresh_window();
                 }
-                if !text.is_empty() && self.settings.borrow().keep.max_age() != Some(0) {
-                    let added =
-                        self.change_history(|history| history.add(now(), seconds, &model, &text));
-                    if added.is_some() {
-                        self.refresh_window();
+                match typing_error {
+                    None => {
+                        if let Some(indicator) = indicator {
+                            indicator.done(!text.is_empty());
+                        }
+                    }
+                    Some(error) => {
+                        if let Some(indicator) = indicator {
+                            indicator.failed();
+                        }
+                        let saved = if kept {
+                            "It is saved in yawp's history."
+                        } else {
+                            "History is off, so it was not kept."
+                        };
+                        self.toast(&format!("Could not type the text ({error}). {saved}"));
                     }
                 }
             }
@@ -424,7 +497,8 @@ impl App {
 
     /// Downloads a model on a worker thread; progress reaches the main thread as events.
     pub fn download(self: &Rc<Self>, name: &str) {
-        if self.downloads.borrow().contains_key(name) {
+        // Installs share one lock; a second would fail, so it is not offered.
+        if !self.downloads.borrow().is_empty() {
             return;
         }
         self.install_errors.borrow_mut().remove(name);
@@ -437,7 +511,7 @@ impl App {
             },
         );
         let events = self.download_events.clone();
-        let name = name.to_owned();
+        let worker_name = name.to_owned();
         let spawned = thread::Builder::new()
             .name("download".into())
             .spawn(move || {
@@ -450,14 +524,16 @@ impl App {
                     let fraction = done as f64 / total.max(1) as f64;
                     if fraction - last >= 0.005 {
                         last = fraction;
-                        drop(events.try_send(DownloadEvent::Progress(name.clone(), fraction)));
+                        drop(
+                            events.try_send(DownloadEvent::Progress(worker_name.clone(), fraction)),
+                        );
                     }
                 };
-                let result = models::install(&name, &mut progress, &cancel);
-                drop(events.try_send(DownloadEvent::Finished(name, result)));
+                let result = models::install(&worker_name, &mut progress, &cancel);
+                drop(events.try_send(DownloadEvent::Finished(worker_name, result)));
             });
         if let Err(e) = spawned {
-            self.downloads.borrow_mut().clear();
+            self.downloads.borrow_mut().remove(name);
             self.toast(&format!("The download could not start: {e}"));
         }
         self.refresh_preferences();
@@ -487,6 +563,7 @@ impl App {
                             || matches!(*self.engine.borrow(), Status::Unavailable(_))
                         {
                             self.update_settings(|settings| settings.model.clone_from(&name));
+                            // Reconfiguring is idempotent, so a model already chosen loads now too.
                             self.service.configure(config(&self.settings()));
                         }
                     }
