@@ -151,7 +151,50 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         }
     });
     dictation.add(&pause);
+    dictation.add(&microphone_row(app, settings));
     dictation
+}
+
+/// The microphone to record from. One that was chosen but is not connected now
+/// stays listed, so opening Preferences never changes the choice by itself.
+fn microphone_row(app: &Rc<App>, settings: &Settings) -> adw::ComboRow {
+    let connected = crate::capture::microphones();
+    let mut names = connected.clone();
+    if let Some(chosen) = &settings.microphone
+        && !names.contains(chosen)
+    {
+        names.push(chosen.clone());
+    }
+    let mut labels = vec!["System default".to_owned()];
+    labels.extend(names.iter().map(|name| {
+        if connected.contains(name) {
+            name.clone()
+        } else {
+            format!("{name} (not connected)")
+        }
+    }));
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let selected = settings
+        .microphone
+        .as_ref()
+        .and_then(|chosen| names.iter().position(|name| name == chosen))
+        .map_or(0, |i| i + 1);
+    let row = adw::ComboRow::builder()
+        .title("Microphone")
+        .subtitle("When it is not connected, yawp uses the system default")
+        .model(&gtk::StringList::new(&labels))
+        .selected(u32::try_from(selected).unwrap_or(0))
+        .build();
+    let weak = Rc::downgrade(app);
+    row.connect_selected_notify(move |row| {
+        let Some(app) = weak.upgrade() else { return };
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| names.get(i).cloned());
+        app.update_settings(|s| s.microphone = chosen);
+    });
+    row
 }
 
 fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {

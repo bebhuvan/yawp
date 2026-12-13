@@ -118,6 +118,8 @@ fn set(availability: &Availability, value: Result<(), String>) {
 /// ending does.
 pub struct Service {
     jobs: Sender<Job>,
+    /// The microphone to record from; `None` is the system default.
+    microphone: Arc<Mutex<Option<String>>>,
     /// Held for the process's lifetime, so only one yawp owns the socket.
     _lock: File,
 }
@@ -143,26 +145,39 @@ impl Service {
         thread::Builder::new()
             .name("transcriber".into())
             .spawn(move || transcribe(&inbox, &transcriber_events, &transcriber_availability))?;
-        let control_jobs = jobs.clone();
+        let microphone = Arc::new(Mutex::new(None));
+        let control = Control {
+            jobs: jobs.clone(),
+            events,
+            availability,
+            microphone: Arc::clone(&microphone),
+        };
         thread::Builder::new()
             .name("control".into())
             .spawn(move || {
-                let mut microphone = None;
+                let mut open = None;
                 for connection in listener.incoming() {
                     match connection {
-                        Ok(connection) => serve(
-                            &connection,
-                            &mut microphone,
-                            &control_jobs,
-                            &events,
-                            &availability,
-                        ),
+                        Ok(connection) => serve(&connection, &mut open, &control),
                         Err(e) => eprintln!("yawp: control socket: {e}"),
                     }
                 }
             })?;
         eprintln!("yawp: listening on {}", path.display());
-        Ok(Self { jobs, _lock: lock })
+        Ok(Self {
+            jobs,
+            microphone,
+            _lock: lock,
+        })
+    }
+
+    /// Records from the microphone with this name from the next dictation on;
+    /// `None` follows the system default.
+    pub fn set_microphone(&self, name: Option<String>) {
+        *self
+            .microphone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = name;
     }
 
     /// Replaces these words in every dictation that finishes from now on.
@@ -214,13 +229,21 @@ impl Failure {
     }
 }
 
-fn serve(
-    connection: &UnixStream,
-    microphone: &mut Option<OpenMic>,
-    jobs: &Sender<Job>,
-    events: &async_channel::Sender<Event>,
-    availability: &Availability,
-) {
+/// What the control thread works with, besides the open microphone.
+struct Control {
+    jobs: Sender<Job>,
+    events: async_channel::Sender<Event>,
+    availability: Availability,
+    /// Shared with [`Service::set_microphone`].
+    microphone: Arc<Mutex<Option<String>>>,
+}
+
+fn serve(connection: &UnixStream, microphone: &mut Option<OpenMic>, control: &Control) {
+    let Control {
+        events,
+        availability,
+        ..
+    } = control;
     let word = connection
         .set_read_timeout(Some(CLIENT_TIMEOUT))
         .and_then(|()| connection.set_write_timeout(Some(CLIENT_TIMEOUT)))
@@ -238,7 +261,7 @@ fn serve(
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();
                 let outcome = decide(command, microphone.is_some(), ready)
-                    .and_then(|step| carry_out(step, microphone, jobs, events));
+                    .and_then(|step| carry_out(step, microphone, control));
                 (command.name(), outcome)
             }
         },
@@ -304,9 +327,9 @@ fn decide(command: Command, recording: bool, ready: Result<(), String>) -> Resul
 fn carry_out(
     step: Step,
     microphone: &mut Option<OpenMic>,
-    jobs: &Sender<Job>,
-    events: &async_channel::Sender<Event>,
+    control: &Control,
 ) -> Result<&'static str, Failure> {
+    let Control { jobs, events, .. } = control;
     let send = |job| {
         jobs.send(job)
             .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))
@@ -322,7 +345,13 @@ fn carry_out(
             let audio = jobs.clone();
             let faults = jobs.clone();
             let levels = events.clone();
+            let chosen = control
+                .microphone
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
             let stream = capture::start(
+                chosen.as_deref(),
                 move |piece| {
                     emit(&levels, Event::Level(loudness(piece)));
                     drop(audio.send(Job::Audio(piece.to_vec())));
@@ -346,7 +375,7 @@ fn carry_out(
                 }
             }
         }
-        Step::Finish { note } => finish(note, microphone, jobs, events),
+        Step::Finish { note } => finish(note, microphone, control),
         Step::Cancel => {
             drop(microphone.take());
             send(Job::Abort)?;
@@ -362,9 +391,9 @@ fn carry_out(
 fn finish(
     note: bool,
     microphone: &mut Option<OpenMic>,
-    jobs: &Sender<Job>,
-    events: &async_channel::Sender<Event>,
+    control: &Control,
 ) -> Result<&'static str, Failure> {
+    let Control { jobs, events, .. } = control;
     let send = |job| {
         jobs.send(job)
             .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))

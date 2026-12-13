@@ -146,6 +146,7 @@ pub fn run(show: bool) -> io::Result<()> {
     let (events, inbox) = async_channel::unbounded();
     let service = Service::start(config(&settings), events)?;
     service.set_words(words(&settings));
+    service.set_microphone(settings.microphone.clone());
 
     let gtk = adw::Application::builder()
         .application_id(APP_ID)
@@ -382,6 +383,9 @@ impl App {
         }
         if after.replacements != before.replacements {
             self.service.set_words(words(&after));
+        }
+        if after.microphone != before.microphone {
+            self.service.set_microphone(after.microphone.clone());
         }
         if after.appearance != before.appearance {
             show_appearance(after.appearance);
