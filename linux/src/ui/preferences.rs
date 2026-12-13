@@ -82,8 +82,7 @@ impl Preferences {
             let summary = models::model(row.name).map_or("", |model| model.summary);
             match app.install_error(row.name) {
                 Some(error) if !installed && download.is_none() => {
-                    row.row
-                        .set_subtitle(&format!("Last download failed: {error}"));
+                    row.row.set_subtitle(&format!("Download failed. {error}"));
                     row.row.add_css_class("failed");
                 }
                 _ => {
@@ -186,7 +185,7 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
         .label("Delete all…")
         .valign(gtk::Align::Center)
         .build();
-    clear_button.add_css_class("destructive-action");
+    clear_button.add_css_class("quiet-destructive");
     let clear = adw::ActionRow::builder()
         .title("Delete all dictations")
         .subtitle("Starred ones too. This cannot be undone")
@@ -233,7 +232,7 @@ fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
             return;
         }
         if let Err(e) = login::set(row.is_active()) {
-            app.toast(&format!("Could not change start at login: {e}"));
+            app.toast(&format!("Couldn't change start at login. {e}"));
             // Show what is really set up, not what was asked for.
             reverting.set(true);
             row.set_active(login::enabled().unwrap_or(false));
@@ -272,7 +271,7 @@ fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
 fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>) {
     let page = adw::PreferencesPage::builder()
         .title("Models")
-        .icon_name("folder-download-symbolic")
+        .icon_name("audio-input-microphone-symbolic")
         .name("models")
         .build();
     let group = adw::PreferencesGroup::builder()
@@ -303,20 +302,12 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
         .build();
     choose.update_property(&[gtk::accessible::Property::Label(model.title)]);
     choose.set_group(group);
-    let bytes = models::asset(model.name).map_or(0, |asset| asset.bytes);
-    let download = gtk::Button::builder()
-        .label(format!("Download · {}", size(bytes)))
-        .valign(gtk::Align::Center)
-        .build();
-    download.add_css_class("pill");
-    // Only the recommended model shouts; the others are there when wanted.
-    if model.name == models::MODELS[0].name {
-        download.add_css_class("suggested-action");
-    }
+    let download = download_button(model);
     let progress = gtk::ProgressBar::builder()
         .valign(gtk::Align::Center)
         .width_request(120)
         .build();
+    progress.add_css_class("download");
     let cancel = gtk::Button::builder()
         .icon_name("window-close-symbolic")
         .tooltip_text("Cancel download")
@@ -325,7 +316,7 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
     cancel.add_css_class("flat");
     cancel.add_css_class("circular");
     let size_label = gtk::Label::new(None);
-    size_label.add_css_class("dim-label");
+    size_label.add_css_class("size");
     let remove = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
         .tooltip_text("Remove from this computer")
@@ -341,6 +332,7 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
         .subtitle(model.summary)
         .activatable_widget(&choose)
         .build();
+    row.add_css_class("model");
     row.add_prefix(&choose);
     for suffix in [
         download.upcast_ref::<gtk::Widget>(),
@@ -390,10 +382,36 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
     }
 }
 
+/// The model's size with a download glyph; ink for the recommended model only.
+fn download_button(model: &models::Model) -> gtk::Button {
+    let bytes = models::asset(model.name).map_or(0, |asset| asset.bytes);
+    let download = gtk::Button::builder()
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name("document-save-symbolic")
+                .label(size(bytes))
+                .build(),
+        )
+        .tooltip_text("Download")
+        .valign(gtk::Align::Center)
+        .build();
+    download.update_property(&[gtk::accessible::Property::Label(&format!(
+        "Download {}, {}",
+        model.title,
+        size(bytes)
+    ))]);
+    download.add_css_class("download");
+    // Only the recommended model shouts; the others are there when wanted.
+    if model.name == models::MODELS[0].name {
+        download.add_css_class("suggested-action");
+    }
+    download
+}
+
 fn shortcut_page() -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Shortcut")
-        .icon_name("input-keyboard-symbolic")
+        .icon_name("preferences-desktop-keyboard-shortcuts-symbolic")
         .name("shortcut")
         .build();
     let commands = adw::PreferencesGroup::builder()
