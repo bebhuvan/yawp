@@ -327,8 +327,10 @@ window.indicator { background: none; }
   font-size: 13px;
   font-weight: 600;
 }
-.indicator .wave { color: #ff8a6b; }
-.indicator .pill.busy .wave, .indicator .pill.ok .wave { color: #f4f2ee; }
-.indicator .pill.quiet .wave, .indicator .pill.quiet .label { color: #a39f97; }
+.indicator .voice { color: #ff8a6b; transition: color 320ms ease-out; }
+.indicator .pill.busy .voice, .indicator .pill.ok .voice { color: #f4f2ee; }
+.indicator .pill.quiet .voice { color: #6f6b64; }
+.indicator .label { min-width: 118px; }
+.indicator .pill.quiet .label { color: #a39f97; }
+.indicator .label.bad { min-width: 0; color: #ffa48a; }
 .indicator .note { color: #a39f97; font-weight: 500; }
-.indicator .pill.bad .label { color: #ffa48a; }

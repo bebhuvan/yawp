@@ -4,6 +4,7 @@
 pub mod about;
 pub mod indicator;
 pub mod preferences;
+pub mod voice;
 pub mod window;
 
 use gtk::{gdk, glib, prelude::*};
