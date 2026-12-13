@@ -372,3 +372,36 @@ starred, because starred items survive every history setting (a note exists nowh
 while a hotkey dictation is running, the button stops it and keeps it as a note, for the same
 reason. The pill says "Saved". Rejected: a button that types after a delay (guesswork about
 focus), and notes outside history (a second store to search and export).
+
+## D30. The desk, a steadier pill, and an icon that says what yawp does (amends D27)
+
+The owner found the D27 window still wrong: the name and status in the title bar looked weak and
+the list of serif paragraphs looked plain. From three drawn options they chose a "desk". The top of
+the window now holds the voice line and one serif sentence saying what yawp is doing: getting
+ready, ready, listening (the line follows the microphone), writing, or what a first run or a
+missing model needs. This replaces the status beside the name, the first-run page and the
+missing-model notice. History below is set in the interface sans as plain rows ruled by hairlines,
+with the time on the right; copy, star and delete take the time's place on hover or keyboard
+focus, so the text keeps its full width. Days are small capitals. The title bar carries the app's
+mark and "yawp" in the sans. `app.rs` passes microphone levels to the window as well as to the
+pill (three lines).
+
+The recording pill keeps one width in every state, fades in and out, crossfades its words, and
+lets the line's colour drift between states; Typed (and Saved, D29) lays the line flat and draws a
+small tick. The voice line is one module shared by the pill and the desk. Its height was tuned by
+playing a real speech recording (the test file that ships with the model) through the app's own
+events, never the live microphone.
+
+The icon is a single keyboard key with a coral voice line on its face, on a warm paper tile: press,
+speak, it types. The owner rejected twelve others, including a voice stroke settling into a line, a
+serif "y" with a coral tail, a quotation mark and a pen-nib microphone, as generic or as being
+about the name rather than what the app does. The icon is bundled into the binary and added to the
+icon theme's search path, so the title bar's mark shows when yawp runs uninstalled; an installed
+copy still wins.
+
+Every text pair still meets WCAG AA: dim text 5.6:1 on white and 6.4:1 on dark, the coral
+"Listening." headline 5.2:1 and 8.2:1, pill words 6.5:1 or more.
+
+Rejected: a two-pane list and reader (more chrome for a list that is mostly short), conversation
+bubbles (cliché, and dictations are not a chat), and keeping the status in the title bar (too
+small to notice; the desk says it in a sentence).
