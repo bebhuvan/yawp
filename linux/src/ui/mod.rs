@@ -6,13 +6,41 @@ pub mod indicator;
 pub mod preferences;
 pub mod window;
 
-use gtk::gdk;
+use gtk::{gdk, glib, prelude::*};
+use pango::prelude::FontMapExt;
+
+/// Newsreader (Production Type, SIL Open Font License 1.1; `fonts/OFL.txt`):
+/// the serif that dictations are read in.
+const READING_FONT: &[u8] = include_bytes!("fonts/Newsreader.ttf");
+
+/// Makes the bundled reading typeface available to this process only. Pango
+/// loads fonts from files, so it is written to the private runtime folder
+/// first. Without it, text falls back to the system serif.
+fn load_fonts() {
+    let folder = glib::user_runtime_dir().join("yawp");
+    let path = folder.join("Newsreader.ttf");
+    let written =
+        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, READING_FONT));
+    let font_map = gtk::Label::new(None).pango_context().font_map();
+    let added = written
+        .map_err(|e| e.to_string())
+        .and_then(|()| match font_map {
+            Some(map) => map.add_font_file(&path).map_err(|e| e.to_string()),
+            None => Err("no font map".into()),
+        });
+    if let Err(e) = added {
+        eprintln!(
+            "yawp: the reading typeface could not be loaded, so the system serif is used: {e}"
+        );
+    }
+}
 
 /// Installs the stylesheet, and the dark one whenever the system is dark.
 pub fn load_style() {
     let Some(display) = gdk::Display::default() else {
         return;
     };
+    load_fonts();
     let light = gtk::CssProvider::new();
     light.load_from_string(include_str!("style.css"));
     gtk::style_context_add_provider_for_display(

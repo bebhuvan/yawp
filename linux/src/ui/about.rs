@@ -25,6 +25,10 @@ pub fn show(app: &Rc<App>) {
         ],
     );
     about.add_credit_section(
+        Some("Typeface"),
+        &["Newsreader by Production Type (SIL Open Font License 1.1)"],
+    );
+    about.add_credit_section(
         Some("Built on"),
         &[
             "sherpa-onnx https://github.com/k2-fsa/sherpa-onnx",

@@ -2547,6 +2547,7 @@ dependencies = [
  "gtk4",
  "gtk4-layer-shell",
  "libadwaita",
+ "pango",
  "serde",
  "serde_json",
  "yawp-core",

@@ -39,8 +39,8 @@ How these were chosen, and what was measured and rejected, is in
 
 ## Install (Linux)
 
-Needs a Wayland desktop, PipeWire and `wtype`. To build: Rust, `clang`, and the PipeWire, GTK 4,
-libadwaita and gtk4-layer-shell development files.
+Needs a Wayland desktop, PipeWire, `wtype` and Pango 1.56 or newer (Debian 13, Arch). To build:
+Rust, `clang`, and the PipeWire, GTK 4, libadwaita and gtk4-layer-shell development files.
 
 ```bash
 # Arch
@@ -140,4 +140,5 @@ Before changing anything, read [DECISIONS.md](DECISIONS.md) (why it is built thi
 ## Licence
 
 MIT. Models carry their own licences (Parakeet: CC BY 4.0, by NVIDIA; Silero VAD: MIT);
-LibriSpeech is CC BY 4.0.
+LibriSpeech is CC BY 4.0. The bundled Newsreader typeface, by Production Type, is under the SIL Open
+Font License 1.1 (`linux/src/ui/fonts/OFL.txt`).
