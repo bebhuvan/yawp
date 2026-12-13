@@ -115,3 +115,48 @@ cases. Three were answered instead:
 - *Type on a separate worker so the next recording can start during typing.* One thread handling
   commands in order is what makes the daemon free of races (D4); typing takes milliseconds and
   now has a timeout.
+
+## D14. No true streaming model on CPU (yet)
+
+NVIDIA's streaming Parakeet (`parakeet-unified-en-0.6b`, 560 ms chunks) loads in sherpa-onnx's
+online recognizer and transcribes accurately, but on an Intel Core Ultra 7 155H it needed 28 s of
+computation for 7.4 s of speech: about four times slower than real time, so it falls further behind
+the longer one speaks. Live phrase decoding with an offline model (D15) gives most of the benefit
+at a fraction of the cost. Revisit for GPU or NPU execution, or a lighter streaming model.
+
+## D15. Live decoding: the detector chooses cut points, the model hears everything
+
+While the user speaks, Silero VAD finds pauses (default 0.4 s), and the audio up to each finished
+phrase plus a 0.25 s margin is decoded at once. Chunks are contiguous, so audio the detector judged
+silent between phrases is still decoded; only silence after the last phrase is skipped.
+Measured on every tenth LibriSpeech test-clean utterance (262 utterances, 32 min) with
+`parakeet-110m`, laptop on mains power with other heavy work running:
+
+| Variant | Word error rate | Wait after speech, median / p95 |
+| --- | --- | --- |
+| Whole utterance at the end | 2.68 % | 405 / 1077 ms |
+| Detector's phrases only | 3.34 % | 129 / 501 ms |
+| Phrases with margins | 2.94 % | 169 / 642 ms |
+| **Contiguous chunks (chosen)** | **2.77 %** | **143 / 428 ms** |
+
+Longer pauses (0.8 s, 1.2 s) changed the error rate by under 0.1 point and lengthened the wait,
+so 0.4 s stays. Rejected: decoding only the detector's phrases (it drops quiet words), and
+re-decoding a growing buffer on every pause (accurate, but its cost grows with the dictation).
+
+## D16. Default model: Parakeet TDT 110M; Parakeet v2 0.6B for maximum accuracy
+
+Same sample and machine, live decoding, 4 threads:
+
+| Model | Word error rate | Wait after speech, median / p95 | Peak memory |
+| --- | --- | --- | --- |
+| `parakeet-110m` (default) | 2.77 % | 143 / 428 ms | 0.5 GB |
+| `parakeet-v2` | 2.30 % | 481 / 1823 ms | 1.5 GB |
+
+Speed is the product's promise, and 110M is three times faster for half a point of accuracy;
+`--model parakeet-v2` is one flag away. `parakeet-v3` (25 European languages) is available for
+non-English speech. Measured and removed: Moonshine base (4.62 % whole, less accurate and not
+faster), streaming Parakeet (D14). Not yet measurable: Cohere Transcribe 2 Nano (D12). Four
+decoder threads: 2 gave 4x real time, 4 gave 10x, 6 and 8 only 11x and 12x, 12 fell back to 4x
+(efficiency cores and contention). These figures were taken on mains power, balanced power
+profile, with other heavy work running (load average 5 to 30); they are to be re-measured on a
+quiet machine for publication.

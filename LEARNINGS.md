@@ -16,8 +16,19 @@ Things that were not obvious and cost time. Add to it when something surprises y
 - **Stopping a script does not stop its children.** Killing `scripts/fetch` left `tar` and
   `bzip2` decompressing a deleted archive for minutes. Find leftovers by parent PID and stop them
   by PID; `pkill -f PATTERN` also matches (and kills) the shell that runs it.
-- **Benchmark on a quiet machine.** Timings taken while other heavy work runs are only
-  provisional; publish numbers from a run where `uptime` load is near zero.
+- **Benchmark on a quiet machine, one benchmark at a time.** Timings taken while other heavy work
+  runs are only provisional; publish numbers from a run where `uptime` load is near zero. Two of our
+  own experiments run at once also skew each other.
+- **Record the power state with every published number, and read it correctly.** The development
+  machine averaged 1.45 GHz of 3.8 GHz under load on the balanced profile. A USB-C port reporting
+  "Discharging" was first misread as the laptop being on battery; the AC adapter's `online` file
+  is the reliable signal, and `scripts/bench` now prints it.
+- **`pgrep -f` in a wait loop matches the loop itself.** `until ! pgrep -f quick-clean` waited
+  forever because its own command line contained the pattern. Match on the process name
+  (`pgrep -x yawp`) or wait on a PID.
+- **Use a sample to iterate, the full set to publish.** The full LibriSpeech test-clean (5.4 h)
+  takes over half an hour per model on a laptop CPU; every tenth utterance answers most questions
+  in a few minutes.
 
 ## Speech engine
 
@@ -28,3 +39,6 @@ Things that were not obvious and cost time. Add to it when something surprises y
   new model is only trusted after `scripts/bench` shows a sensible word error rate.
 - **The first decode is slow.** ONNX Runtime does one-off setup on the first run, so the daemon
   and the benchmark both decode one throwaway clip before doing real work.
+- **Voice detection decides where to cut, not what to keep.** Decoding only the detector's speech
+  segments raised the word error rate by a quarter; quiet words fall below its threshold. Decoding
+  contiguous chunks cut at its pauses recovered almost all of it (DECISIONS.md D15).

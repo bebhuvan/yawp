@@ -2,6 +2,8 @@
 # Reproducible accuracy and speed numbers.
 #   scripts/bench DATASET MODEL...          e.g. scripts/bench librispeech-test-clean parakeet-v2
 #   THREADS=8 scripts/bench ...             decoder threads (default: yawp's default)
+#   LIVE=1 scripts/bench ...                decode phrase by phrase, as the daemon does
+#   EVERY=10 scripts/bench ...              only every tenth utterance, for quick comparisons
 # Fetches and verifies whatever is missing, converts the dataset once to the
 # 16 kHz WAV + TXT pairs `yawp bench` reads, builds yawp, and runs each model.
 set -euo pipefail
@@ -43,11 +45,27 @@ if [[ ! -f $pairs/.complete ]]; then
 fi
 
 # An explicit target dir, so a CARGO_TARGET_DIR elsewhere cannot leave a stale binary here.
+cases="$pairs"
+if [[ ${EVERY:-1} -gt 1 ]]; then
+	cases="$data/bench/$dataset-every-$EVERY"
+	if [[ ! -d $cases ]]; then
+		mkdir -p "$cases"
+		find "$pairs" -name '*.wav' | sort | awk -v n="$EVERY" 'NR % n == 1' |
+			while read -r wav; do ln -s "$wav" "${wav%.wav}.txt" "$cases/"; done
+	fi
+fi
+
 cargo build --release --quiet --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
 echo "machine: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs), $(nproc) threads"
 echo "yawp:    $(git -C "$repo" describe --always --dirty 2>/dev/null || echo unversioned)"
+mains=battery
+for supply in /sys/class/power_supply/*; do
+	if [[ $(cat "$supply/type" 2>/dev/null) == Mains && $(cat "$supply/online" 2>/dev/null) == 1 ]]; then mains=mains; fi
+done
+echo "power:   $mains, profile $(powerprofilesctl get 2>/dev/null || echo unknown), load $(cut -d' ' -f1 /proc/loadavg)"
 for model in "$@"; do
 	echo
 	echo "== $model on $dataset"
-	"$repo/target/release/yawp" bench --model "$model" ${THREADS:+--threads "$THREADS"} "$pairs"
+	"$repo/target/release/yawp" bench --model "$model" ${THREADS:+--threads "$THREADS"} \
+		${LIVE:+--live} "$cases"
 done

@@ -22,16 +22,17 @@ use crate::control::Command;
 const USAGE: &str = "\
 yawp: fast local voice typing
 
-  yawp daemon     [--model NAME] [--threads N]          keep the model loaded and wait
+  yawp daemon     [--model NAME] [--threads N] [--pause S]  keep the model loaded and wait
   yawp start | stop | toggle | cancel                   control the daemon (bind to keys)
   yawp transcribe [--model NAME] [--threads N] FILE...  print the text of 16 kHz WAV files
-  yawp bench      [--model NAME] [--threads N] [--live] DIR
+  yawp bench      [--model NAME] [--threads N] [--live [--pause S]] DIR
                   accuracy and speed on DIR/*.wav + *.txt; --live decodes phrase by phrase
+                  --pause S: silence that ends a phrase (default 0.4 s)
 
 Models live in $XDG_DATA_HOME/yawp/models (default ~/.local/share/yawp/models).
 ";
 
-const DEFAULT_MODEL: &str = "parakeet-v2";
+const DEFAULT_MODEL: &str = "parakeet-110m";
 const DEFAULT_THREADS: u16 = 4;
 
 fn main() -> ExitCode {
@@ -72,7 +73,7 @@ fn run(args: &[String]) -> io::Result<()> {
     let options = Options::parse(rest)?;
     match subcommand.as_str() {
         "daemon" if options.inputs.is_empty() && !options.live => {
-            daemon::run(|| Ok((options.load()?.0, load_detector()?)))
+            daemon::run(|| Ok((options.load()?.0, options.load_detector()?)))
         }
         "transcribe" if !options.inputs.is_empty() && !options.live => {
             let (engine, _) = options.load()?;
@@ -87,7 +88,7 @@ fn run(args: &[String]) -> io::Result<()> {
         "bench" if options.inputs.len() == 1 => {
             let (engine, load_time) = options.load()?;
             let detector = if options.live {
-                Some(load_detector()?)
+                Some(options.load_detector()?)
             } else {
                 None
             };
@@ -113,6 +114,7 @@ struct Options {
     model: String,
     threads: u16,
     live: bool,
+    pause: Option<f32>,
     inputs: Vec<String>,
 }
 
@@ -122,6 +124,7 @@ impl Options {
             model: DEFAULT_MODEL.into(),
             threads: DEFAULT_THREADS,
             live: false,
+            pause: None,
             inputs: Vec::new(),
         };
         let mut args = args.iter();
@@ -133,6 +136,15 @@ impl Options {
             match arg.as_str() {
                 "--model" => options.model.clone_from(value()?),
                 "--live" => options.live = true,
+                "--pause" => {
+                    options.pause = Some(
+                        value()?
+                            .parse()
+                            .ok()
+                            .filter(|&s: &f32| (0.1..=5.0).contains(&s))
+                            .ok_or_else(|| io::Error::other("--pause must be 0.1 to 5 seconds"))?,
+                    );
+                }
                 "--threads" => {
                     options.threads =
                         value()?.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
@@ -148,15 +160,19 @@ impl Options {
         Ok(options)
     }
 
+    fn load_detector(&self) -> io::Result<PhraseDetector> {
+        let mut rules = PhraseRules::default();
+        if let Some(pause) = self.pause {
+            rules.min_pause_seconds = pause;
+        }
+        let path = paths::models()?.join("silero-vad/silero_vad.onnx");
+        PhraseDetector::load(&path, rules).map_err(io::Error::other)
+    }
+
     fn load(&self) -> io::Result<(Engine, std::time::Duration)> {
         let started = Instant::now();
         let engine = Engine::load(&paths::models()?.join(&self.model), self.threads)
             .map_err(io::Error::other)?;
         Ok((engine, started.elapsed()))
     }
-}
-
-fn load_detector() -> io::Result<PhraseDetector> {
-    let path = paths::models()?.join("silero-vad/silero_vad.onnx");
-    PhraseDetector::load(&path, PhraseRules::default()).map_err(io::Error::other)
 }

@@ -72,11 +72,21 @@ impl PhraseDetector {
     }
 }
 
+/// Audio kept after a detected phrase before cutting. The detector judges speech
+/// in 32 ms windows and trims the soft ends of words; cutting right at its
+/// boundary measurably raised the word error rate.
+const MARGIN: usize = SAMPLE_RATE as usize / 4;
+
 /// One dictation in progress. Feed it audio as it arrives, then `finish`.
 #[derive(Debug)]
 pub struct Live<'a> {
     engine: &'a Engine,
     detector: &'a mut PhraseDetector,
+    /// Everything heard so far. The detector only chooses where to cut; the
+    /// model always decodes this audio itself, so nothing between phrases is lost.
+    audio: Vec<f32>,
+    /// Everything before this sample has been decoded; the next chunk starts here.
+    decoded_until: usize,
     text: String,
     error: Option<EngineError>,
 }
@@ -87,6 +97,8 @@ impl<'a> Live<'a> {
         Self {
             engine,
             detector,
+            audio: Vec::new(),
+            decoded_until: 0,
             text: String::new(),
             error: None,
         }
@@ -94,6 +106,7 @@ impl<'a> Live<'a> {
 
     /// Accepts 16 kHz mono samples and decodes every phrase they complete.
     pub fn feed(&mut self, samples: &[f32]) {
+        self.audio.extend_from_slice(samples);
         self.detector.vad.accept_waveform(samples);
         self.decode_finished_phrases();
     }
@@ -112,19 +125,30 @@ impl<'a> Live<'a> {
         }
     }
 
+    /// Decodes up to the end of each phrase the detector has finished, plus a
+    /// margin. Chunks are contiguous: audio the detector judged silent between
+    /// phrases is decoded too, so a quiet word it missed is not dropped. Only the
+    /// silence after the last phrase is skipped.
     fn decode_finished_phrases(&mut self) {
         while let Some(phrase) = self.detector.vad.front() {
-            if self.error.is_none() {
-                match self.engine.transcribe(phrase.samples()) {
-                    Ok(text) => {
-                        self.text.push_str(&text);
-                        self.text.push(' ');
-                    }
-                    Err(error) => self.error = Some(error),
-                }
-            }
+            let start = usize::try_from(phrase.start()).unwrap_or(0);
+            let end = start + phrase.samples().len();
             drop(phrase);
             self.detector.vad.pop();
+            // The detector has already heard the pause after a phrase, so its
+            // margin has arrived; `min` only matters for the final flush.
+            let to = (end + MARGIN).min(self.audio.len());
+            if self.error.is_some() || to <= self.decoded_until {
+                continue;
+            }
+            match self.engine.transcribe(&self.audio[self.decoded_until..to]) {
+                Ok(text) => {
+                    self.text.push_str(&text);
+                    self.text.push(' ');
+                }
+                Err(error) => self.error = Some(error),
+            }
+            self.decoded_until = to;
         }
     }
 }

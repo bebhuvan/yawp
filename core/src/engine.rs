@@ -3,10 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use sherpa_onnx::{
-    OfflineCohereTranscribeModelConfig, OfflineMoonshineModelConfig, OfflineRecognizer,
-    OfflineRecognizerConfig, OfflineTransducerModelConfig,
-};
+use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
 /// The audio rate every supported model expects. Capture asks the sound server
 /// for exactly this, so yawp itself never resamples.
@@ -30,6 +27,7 @@ pub enum EngineError {
         dir: PathBuf,
         source: io::Error,
     },
+    /// The model is of a family yawp does not load.
     UnknownFamily(String),
     MissingFile(PathBuf),
     /// The engine refused the model files; its own reason went to stderr.
@@ -46,7 +44,7 @@ impl fmt::Display for EngineError {
                 "no model installed at {} ({source}); run scripts/fetch",
                 dir.display()
             ),
-            Self::UnknownFamily(family) => write!(f, "unknown model family '{family}'"),
+            Self::UnknownFamily(kind) => write!(f, "not a speech model yawp can load: '{kind}'"),
             Self::MissingFile(path) => write!(f, "model file missing: {}", path.display()),
             Self::Rejected(dir) => write!(f, "the engine could not load {}", dir.display()),
             Self::NoResult => f.write_str("the engine returned no result"),
@@ -62,11 +60,16 @@ impl Engine {
     /// # Errors
     /// When the model is not fully installed or the engine rejects its files.
     pub fn load(dir: &Path, threads: u16) -> Result<Self, EngineError> {
-        let family =
+        let kind =
             fs::read_to_string(dir.join("kind")).map_err(|source| EngineError::NotInstalled {
                 dir: dir.to_owned(),
                 source,
             })?;
+        // Parakeet (NVIDIA's TDT transducers) is the only family that has earned a
+        // place by measurement (DECISIONS.md D16); a new family is a new arm here.
+        if kind.trim() != "parakeet" {
+            return Err(EngineError::UnknownFamily(kind.trim().to_owned()));
+        }
         let file = |name: &str| -> Result<Option<String>, EngineError> {
             let path = dir.join(name);
             if path.is_file() {
@@ -80,34 +83,12 @@ impl Engine {
         let model = &mut config.model_config;
         model.num_threads = i32::from(threads);
         model.tokens = file("tokens.txt")?;
-        match family.trim() {
-            "parakeet" => {
-                model.model_type = Some("nemo_transducer".into());
-                model.transducer = OfflineTransducerModelConfig {
-                    encoder: file("encoder.int8.onnx")?,
-                    decoder: file("decoder.int8.onnx")?,
-                    joiner: file("joiner.int8.onnx")?,
-                };
-            }
-            "moonshine" => {
-                model.moonshine = OfflineMoonshineModelConfig {
-                    encoder: file("encoder_model.ort")?,
-                    merged_decoder: file("decoder_model_merged.ort")?,
-                    ..OfflineMoonshineModelConfig::default()
-                };
-            }
-            "cohere" => {
-                model.cohere_transcribe = OfflineCohereTranscribeModelConfig {
-                    encoder: file("cohere-encoder.int8.onnx")?,
-                    decoder: file("cohere-decoder.int8.onnx")?,
-                    // Cohere's model card: detection is unreliable on short clips, so name it.
-                    language: Some("en".into()),
-                    use_punct: true,
-                    use_itn: true,
-                };
-            }
-            other => return Err(EngineError::UnknownFamily(other.to_owned())),
-        }
+        model.model_type = Some("nemo_transducer".into());
+        model.transducer = OfflineTransducerModelConfig {
+            encoder: file("encoder.int8.onnx")?,
+            decoder: file("decoder.int8.onnx")?,
+            joiner: file("joiner.int8.onnx")?,
+        };
 
         let recognizer =
             OfflineRecognizer::create(&config).ok_or_else(|| EngineError::Rejected(dir.into()))?;
