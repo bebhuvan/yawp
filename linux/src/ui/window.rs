@@ -757,9 +757,9 @@ fn icon_toggle(icon: &str, label: &str) -> gtk::ToggleButton {
 /// Background colour behind search matches, readable in light and dark.
 fn highlights(text: &str, query: &Query) -> pango::AttrList {
     let (red, green, blue) = if adw::StyleManager::default().is_dark() {
-        (0x4a00, 0x2300, 0x1800)
+        (0x4d00, 0x2a00, 0x2000)
     } else {
-        (0xfd00, 0xe400, 0xdc00)
+        (0xff00, 0xe600, 0xdc00)
     };
     let attributes = pango::AttrList::new();
     for range in query.highlights(text) {

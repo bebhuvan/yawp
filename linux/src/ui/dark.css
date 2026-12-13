@@ -1,4 +1,4 @@
-/* yawp in the dark: warm black paper, soft white ink, vermilion lifted so
+/* yawp in the dark: warm black paper, soft white ink, coral lifted so
    it glows. The pill stays ink, with a hairline so it holds its edge. */
 
 @define-color yawp_paper #121110;
@@ -7,9 +7,8 @@
 @define-color yawp_line #262522;
 @define-color yawp_field #1d1c1a;
 @define-color yawp_hover #181715;
-@define-color yawp_red #ff7a59;
-@define-color yawp_red_bright #ff6a45;
-@define-color yawp_mark #4a2318;
+@define-color yawp_coral_text #ff8a6b;
+@define-color yawp_coral #ff8a6b;
 @define-color yawp_shadow rgba(0, 0, 0, 0.5);
 
 @define-color dialog_bg_color #181715;

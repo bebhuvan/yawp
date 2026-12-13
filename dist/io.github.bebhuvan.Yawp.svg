@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <!-- yawp: a phrase of voice, in vermilion, settling into a line of ink. -->
+  <!-- yawp: a phrase of voice, in coral, settling into a line of ink. -->
   <rect x="10" y="14" width="108" height="106" rx="24" fill="#dedbd5"/>
   <rect x="10" y="10" width="108" height="106" rx="24" fill="#ffffff"/>
   <rect x="10.5" y="10.5" width="107" height="105" rx="23.5" fill="none" stroke="#1b1a18" stroke-opacity="0.08"/>
-  <path fill="#f0522d" d="M19 63 C25 63 27 54 33 54 C39 54 40 59 44 59 C49 59 49 37 57 37 C65 37 64 58 70 60.5 C74 62 77 61.5 82 61.5 L82 64.5 C77 64.5 74 64 70 65.5 C64 68 65 89 57 89 C49 89 49 67 44 67 C40 67 39 72 33 72 C27 72 25 63 19 63 Z"/>
+  <path fill="#f4714f" d="M19 63 C25 63 27 54 33 54 C39 54 40 59 44 59 C49 59 49 37 57 37 C65 37 64 58 70 60.5 C74 62 77 61.5 82 61.5 L82 64.5 C77 64.5 74 64 70 65.5 C64 68 65 89 57 89 C49 89 49 67 44 67 C40 67 39 72 33 72 C27 72 25 63 19 63 Z"/>
   <rect x="79" y="59.5" width="30" height="7" rx="3.5" fill="#1b1a18"/>
 </svg>
