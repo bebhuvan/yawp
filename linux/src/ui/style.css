@@ -54,6 +54,7 @@ headerbar button.tool:hover, headerbar menubutton.tool > button:hover,
 headerbar menubutton.tool > button:checked { color: @yawp_ink; background: @yawp_field; }
 headerbar button.tool:checked { color: @yawp_ink; background: @yawp_field; }
 headerbar button.tool.starred-filter:checked { color: @yawp_coral; }
+headerbar button.tool.record.live { color: @yawp_coral; }
 
 /* ── Search: a line, not a box ─────────────────────────────── */
 

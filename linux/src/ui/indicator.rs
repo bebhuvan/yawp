@@ -50,6 +50,7 @@ impl Indicator {
             ("listening", "Listening"),
             ("writing", "Writing"),
             ("typed", "Typed"),
+            ("saved", "Saved"),
             ("quiet", "Didn't catch that"),
         ] {
             let label = gtk::Label::builder().label(text).xalign(0.0).build();
@@ -124,6 +125,12 @@ impl Indicator {
         } else {
             self.show("quiet", Mode::Off, Some("quiet"));
         }
+        self.hide_after(Duration::from_millis(1300));
+    }
+
+    /// A note went into history; nothing was typed.
+    pub fn saved(&self) {
+        self.show("saved", Mode::Done, Some("ok"));
         self.hide_after(Duration::from_millis(1300));
     }
 

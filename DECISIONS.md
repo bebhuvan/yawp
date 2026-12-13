@@ -360,3 +360,15 @@ and the text caret on white (3.1:1), `#b84a33` for the few words that must be re
 (7.9:1), and a pale peach `#ffe6dc` behind search matches. Nothing in yawp's own styling is blue;
 on/off controls stay ink. Rejected: a softer coral for text (fails 4.5:1 on white), and a second
 accent colour for errors (an error is said in words; colour alone should not carry it).
+
+## D29. Notes: a record button that saves instead of typing
+
+The owner asked for hands-free recording and a record button in the window. Hands-free needed no
+code: `yawp toggle` already existed and is now bound to a key. The button is new, and it cannot
+simply start a dictation: when it is clicked, yawp's own window is in front, so typed text would
+land in yawp itself. So the button sends a new command, `note`, through the same socket as the
+hotkeys (one thread still owns the microphone). A note is never typed; its text goes into history,
+starred, because starred items survive every history setting (a note exists nowhere else). Pressed
+while a hotkey dictation is running, the button stops it and keeps it as a note, for the same
+reason. The pill says "Saved". Rejected: a button that types after a delay (guesswork about
+focus), and notes outside history (a second store to search and export).
