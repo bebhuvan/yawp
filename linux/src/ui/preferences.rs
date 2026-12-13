@@ -139,6 +139,7 @@ impl Preferences {
                 .label("Try again")
                 .valign(gtk::Align::Center)
                 .build();
+            again.add_css_class("line");
             let weak = Rc::downgrade(app);
             let path = recording.path.clone();
             again.connect_clicked(move |button| {
@@ -153,6 +154,7 @@ impl Preferences {
                 .valign(gtk::Align::Center)
                 .build();
             delete.add_css_class("flat");
+            delete.add_css_class("trash");
             delete.update_property(&[gtk::accessible::Property::Label("Delete the recording")]);
             let weak = Rc::downgrade(app);
             let path = recording.path;

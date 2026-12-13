@@ -29,6 +29,7 @@ pub fn page(app: &Rc<App>) -> adw::PreferencesPage {
         .margin_top(12)
         .sensitive(false)
         .build();
+    button.add_css_class("line");
     add.add(&heard);
     add.add(&write);
     add.add(&button);
@@ -98,6 +99,7 @@ fn fill(app: &Rc<App>, list: &adw::PreferencesGroup, shown: &Rc<RefCell<Vec<adw:
             .valign(gtk::Align::Center)
             .build();
         remove.add_css_class("flat");
+        remove.add_css_class("trash");
         remove.update_property(&[gtk::accessible::Property::Label(&format!(
             "Remove {}",
             replacement.from
