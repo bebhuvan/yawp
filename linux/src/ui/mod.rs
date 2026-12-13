@@ -36,12 +36,28 @@ fn load_fonts() {
     }
 }
 
+/// The app icon, so the title bar's mark shows even when yawp runs without
+/// being installed.
+const APP_ICON: &[u8] = include_bytes!("../../../dist/io.github.bebhuvan.Yawp.svg");
+
+/// Puts the bundled icon where this process's icon theme looks, after the
+/// installed theme: an installed copy, if there is one, still wins.
+fn load_icon(display: &gdk::Display) {
+    let folder = glib::user_runtime_dir().join("yawp").join("icons");
+    let path = folder.join(format!("{}.svg", crate::app::APP_ID));
+    match std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, APP_ICON)) {
+        Ok(()) => gtk::IconTheme::for_display(display).add_search_path(&folder),
+        Err(e) => eprintln!("yawp: the app icon could not be prepared: {e}"),
+    }
+}
+
 /// Installs the stylesheet, and the dark one whenever the system is dark.
 pub fn load_style() {
     let Some(display) = gdk::Display::default() else {
         return;
     };
     load_fonts();
+    load_icon(&display);
     let light = gtk::CssProvider::new();
     light.load_from_string(include_str!("style.css"));
     gtk::style_context_add_provider_for_display(
