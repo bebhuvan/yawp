@@ -45,3 +45,17 @@ Things that were not obvious and cost time. Add to it when something surprises y
 - **The fastest app is mostly the one that does less after the key is released.** Other apps
   spend 60 to 600 ms on fixed sleeps, clipboard settling, file writes and database writes before
   any text appears (DECISIONS.md D17). Measure the whole path, not just the model.
+- **A desktop app can be tested on screen without touching the desktop.** `sway` with
+  `WLR_BACKENDS=headless` and its own `XDG_RUNTIME_DIR` runs an invisible session; `grim`
+  screenshots it and `wtype` types into it. Give the app sandboxed `XDG_CONFIG_HOME` and
+  `XDG_DATA_HOME` so real settings and history are never read or changed.
+- **A virtual keyboard's first key can vanish.** `wtype` dropped the first key of every run into a
+  GTK 4 app until it paused 30 ms first (DECISIONS.md D24). The bug looked like a search-box bug
+  until the same loss showed up on Escape and Ctrl+F.
+- **An error shown only in a toast is an error nobody saw.** A model install that failed (the
+  RAM-backed `/tmp` ran out of quota) left the screen exactly as before once the toast faded.
+  Failures that change what the user should do next stay on screen until the next attempt.
+- **Fresh releases can carry fresh advisories.** cargo-deny flagged serde_json 1.0.156, chosen for
+  being the newest release over 7 days old, the day after the fix shipped. The audit is in the gate
+  for exactly this; record why an advisory does not apply and when the fix becomes eligible.
+

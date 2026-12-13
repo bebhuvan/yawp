@@ -1,0 +1,519 @@
+//! The app: one process that runs the service all the time and shows the window
+//! on request. Everything here runs on the main thread; the service and model
+//! downloads report back through channels.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    io,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use adw::prelude::*;
+use gtk::{gio, glib};
+
+use crate::{
+    history::History,
+    models, paths,
+    service::{Config, Event, Service},
+    settings::Settings,
+    ui,
+};
+
+pub const APP_ID: &str = "io.github.bebhuvan.Yawp";
+
+/// What the speech engine is doing, as the window shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Status {
+    Loading(String),
+    Ready(String),
+    Unavailable(String),
+    Recording,
+    Transcribing,
+}
+
+/// A model download in progress.
+#[derive(Debug, Clone)]
+pub struct Download {
+    pub fraction: f64,
+    cancel: Arc<AtomicBool>,
+}
+
+enum DownloadEvent {
+    Progress(String, f64),
+    Finished(String, io::Result<()>),
+}
+
+pub struct App {
+    pub gtk: adw::Application,
+    settings: RefCell<Settings>,
+    history: RefCell<Option<History>>,
+    service: Service,
+    status: RefCell<Status>,
+    /// The engine's own state, kept apart so recording on top of it can end.
+    engine: RefCell<Status>,
+    downloads: RefCell<HashMap<String, Download>>,
+    /// Why the last install of a model failed, shown on its row until the next try.
+    install_errors: RefCell<HashMap<String, String>>,
+    download_events: async_channel::Sender<DownloadEvent>,
+    window: RefCell<Option<ui::window::Window>>,
+    preferences: RefCell<Option<ui::preferences::Preferences>>,
+    indicator: Option<ui::indicator::Indicator>,
+    /// Problems found before the window existed, shown when it opens.
+    notices: RefCell<Vec<String>>,
+    _hold: gio::ApplicationHoldGuard,
+}
+
+/// Runs the app until it is quit. `show` opens the window at once; otherwise
+/// yawp waits in the background for hotkeys (how the login service starts it).
+///
+/// # Errors
+/// When another yawp is already running, or its files cannot be located.
+pub fn run(show: bool) -> io::Result<()> {
+    let (settings, mut notices) = match Settings::load(&paths::settings()?) {
+        Ok(settings) => (settings, Vec::new()),
+        Err(e) => (
+            Settings::default(),
+            vec![format!(
+                "Settings could not be read, so defaults are in use. {e}"
+            )],
+        ),
+    };
+    let history = match History::open(paths::history()?) {
+        Ok((history, warning)) => {
+            notices.extend(warning);
+            Some(history)
+        }
+        Err(e) => {
+            notices.push(format!(
+                "History could not be opened and is off for now. {e}"
+            ));
+            None
+        }
+    };
+    let (events, inbox) = async_channel::unbounded();
+    let service = Service::start(config(&settings), events)?;
+
+    let gtk = adw::Application::builder()
+        .application_id(APP_ID)
+        // Uniqueness is the control socket's job; running `yawp` again sends `show` to it.
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    let parts = RefCell::new(Some((settings, history, service, notices, inbox)));
+    gtk.connect_startup(move |gtk| {
+        let Some((settings, history, service, notices, inbox)) = parts.take() else {
+            return;
+        };
+        ui::load_style();
+        let app = App::new(gtk, settings, history, service, notices);
+        app.install_actions();
+        app.prune_history();
+        // Prune once an hour, so "keep for a day" holds while yawp runs for weeks.
+        let hourly = Rc::downgrade(&app);
+        glib::timeout_add_seconds_local(60 * 60, move || match hourly.upgrade() {
+            Some(app) => {
+                app.prune_history();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+        let listener = Rc::clone(&app);
+        glib::spawn_future_local(async move {
+            while let Ok(event) = inbox.recv().await {
+                listener.on_event(event);
+            }
+        });
+        let first = Cell::new(true);
+        gtk.connect_activate(move |_| {
+            // The first activation is the launch itself; in the background it opens nothing.
+            if !first.replace(false) || show {
+                app.show_window();
+            }
+        });
+    });
+    gtk.run_with_args::<&str>(&[]);
+    Ok(())
+}
+
+fn config(settings: &Settings) -> Config {
+    Config {
+        model: settings.model.clone(),
+        threads: settings.threads,
+        pause_seconds: settings.pause_seconds,
+    }
+}
+
+pub fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+impl App {
+    fn new(
+        gtk: &adw::Application,
+        settings: Settings,
+        history: Option<History>,
+        service: Service,
+        notices: Vec<String>,
+    ) -> Rc<Self> {
+        let (download_events, downloads_inbox) = async_channel::unbounded();
+        let loading = Status::Loading(settings.model.clone());
+        let app = Rc::new(Self {
+            gtk: gtk.clone(),
+            settings: RefCell::new(settings),
+            history: RefCell::new(history),
+            service,
+            status: RefCell::new(loading.clone()),
+            engine: RefCell::new(loading),
+            downloads: RefCell::new(HashMap::new()),
+            install_errors: RefCell::new(HashMap::new()),
+            download_events,
+            window: RefCell::new(None),
+            preferences: RefCell::new(None),
+            indicator: ui::indicator::Indicator::new(gtk),
+            notices: RefCell::new(notices),
+            _hold: gtk.hold(),
+        });
+        let weak = Rc::downgrade(&app);
+        glib::spawn_future_local(async move {
+            while let Ok(event) = downloads_inbox.recv().await {
+                let Some(app) = weak.upgrade() else { break };
+                app.on_download(event);
+            }
+        });
+        app
+    }
+
+    fn install_actions(self: &Rc<Self>) {
+        let action = |name: &str, run: fn(&Rc<Self>)| {
+            let entry = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            entry.connect_activate(move |_, _| {
+                if let Some(app) = weak.upgrade() {
+                    run(&app);
+                }
+            });
+            self.gtk.add_action(&entry);
+        };
+        action("preferences", |app| app.show_preferences(None));
+        action("models", |app| app.show_preferences(Some("models")));
+        action("shortcut", |app| app.show_preferences(Some("shortcut")));
+        action("about", ui::about::show);
+        action("quit", |app| app.gtk.quit());
+        self.gtk
+            .set_accels_for_action("app.preferences", &["<Control>comma"]);
+        self.gtk
+            .set_accels_for_action("window.close", &["<Control>w"]);
+        self.gtk
+            .set_accels_for_action("win.search", &["<Control>f"]);
+    }
+
+    pub fn show_window(self: &Rc<Self>) {
+        let existing = self
+            .window
+            .borrow()
+            .as_ref()
+            .map(ui::window::Window::widget);
+        if let Some(window) = existing {
+            window.present();
+            return;
+        }
+        let window = ui::window::Window::new(self);
+        let widget = window.widget();
+        let weak = Rc::downgrade(self);
+        // Closing destroys the window to give its memory back; yawp keeps running.
+        widget.connect_close_request(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.window.replace(None);
+            }
+            glib::Propagation::Proceed
+        });
+        self.window.replace(Some(window));
+        widget.present();
+        for notice in self.notices.take() {
+            self.toast(&notice);
+        }
+    }
+
+    pub fn show_preferences(self: &Rc<Self>, page: Option<&str>) {
+        self.show_window();
+        let parent = self
+            .window
+            .borrow()
+            .as_ref()
+            .map(ui::window::Window::widget);
+        let Some(parent) = parent else { return };
+        let preferences = ui::preferences::Preferences::new(self);
+        if let Some(page) = page {
+            preferences.widget().set_visible_page_name(page);
+        }
+        let weak = Rc::downgrade(self);
+        preferences.widget().connect_closed(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.preferences.replace(None);
+            }
+        });
+        preferences.widget().present(Some(&parent));
+        self.preferences.replace(Some(preferences));
+    }
+
+    pub fn toast(&self, message: &str) {
+        if let Some(window) = self.window.borrow().as_ref() {
+            window.toast(adw::Toast::new(message));
+        } else {
+            eprintln!("yawp: {message}");
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.borrow().clone()
+    }
+
+    /// Applies a change to the settings, saves them, and acts on what changed.
+    pub fn update_settings(self: &Rc<Self>, change: impl FnOnce(&mut Settings)) {
+        let before = self.settings();
+        let mut after = before.clone();
+        change(&mut after);
+        if after == before {
+            return;
+        }
+        if let Err(e) = paths::settings().and_then(|path| after.save(&path)) {
+            self.toast(&format!("Settings could not be saved: {e}"));
+            return;
+        }
+        self.settings.replace(after.clone());
+        if config(&after) != config(&before) {
+            self.service.configure(config(&after));
+        }
+        if after.keep != before.keep {
+            self.prune_history();
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.borrow().clone()
+    }
+
+    pub fn with_history<R>(&self, read: impl FnOnce(Option<&History>) -> R) -> R {
+        read(self.history.borrow().as_ref())
+    }
+
+    /// Runs a change on the history file and reports a failure as a toast.
+    pub fn change_history<R>(
+        &self,
+        change: impl FnOnce(&mut History) -> io::Result<R>,
+    ) -> Option<R> {
+        let result = change(self.history.borrow_mut().as_mut()?);
+        match result {
+            Ok(value) => Some(value),
+            Err(e) => {
+                self.toast(&format!("History could not be saved: {e}"));
+                None
+            }
+        }
+    }
+
+    fn prune_history(&self) {
+        let keep = self.settings.borrow().keep;
+        let removed = self.change_history(|history| history.prune(keep, now()));
+        if removed.is_some_and(|n| n > 0) {
+            self.refresh_window();
+        }
+    }
+
+    pub fn refresh_window(&self) {
+        if let Some(window) = self.window.borrow().as_ref() {
+            window.refresh();
+        }
+    }
+
+    fn set_status(&self, status: Status) {
+        self.status.replace(status);
+        if let Some(window) = self.window.borrow().as_ref() {
+            window.refresh_status();
+        }
+    }
+
+    fn on_event(self: &Rc<Self>, event: Event) {
+        let indicator = self
+            .indicator
+            .as_ref()
+            .filter(|_| self.settings.borrow().indicator);
+        match event {
+            Event::Loading(model) => {
+                self.engine.replace(Status::Loading(model.clone()));
+                self.set_status(Status::Loading(model));
+            }
+            Event::Ready(model) => {
+                self.engine.replace(Status::Ready(model.clone()));
+                self.set_status(Status::Ready(model));
+                self.refresh_preferences();
+            }
+            Event::Unavailable(message) => {
+                self.engine.replace(Status::Unavailable(message.clone()));
+                self.set_status(Status::Unavailable(message));
+                self.refresh_preferences();
+            }
+            Event::Recording => {
+                self.set_status(Status::Recording);
+                if let Some(indicator) = indicator {
+                    indicator.listening();
+                }
+            }
+            Event::Level(level) => {
+                if let Some(indicator) = indicator {
+                    indicator.level(level);
+                }
+            }
+            Event::Transcribing => {
+                self.set_status(Status::Transcribing);
+                if let Some(indicator) = indicator {
+                    indicator.transcribing();
+                }
+            }
+            Event::Typed {
+                text,
+                seconds,
+                model,
+            } => {
+                self.set_status(self.engine.borrow().clone());
+                if let Some(indicator) = indicator {
+                    indicator.done(!text.is_empty());
+                }
+                if !text.is_empty() && self.settings.borrow().keep.max_age() != Some(0) {
+                    let added =
+                        self.change_history(|history| history.add(now(), seconds, &model, &text));
+                    if added.is_some() {
+                        self.refresh_window();
+                    }
+                }
+            }
+            Event::Cancelled => {
+                self.set_status(self.engine.borrow().clone());
+                if let Some(indicator) = indicator {
+                    indicator.hide();
+                }
+            }
+            Event::Failed(message) => {
+                self.set_status(self.engine.borrow().clone());
+                if let Some(indicator) = indicator {
+                    indicator.failed();
+                }
+                self.toast(&message);
+            }
+            Event::Show => self.show_window(),
+        }
+    }
+
+    pub fn downloads(&self) -> HashMap<String, Download> {
+        self.downloads.borrow().clone()
+    }
+
+    pub fn install_error(&self, name: &str) -> Option<String> {
+        self.install_errors.borrow().get(name).cloned()
+    }
+
+    /// Downloads a model on a worker thread; progress reaches the main thread as events.
+    pub fn download(self: &Rc<Self>, name: &str) {
+        if self.downloads.borrow().contains_key(name) {
+            return;
+        }
+        self.install_errors.borrow_mut().remove(name);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.downloads.borrow_mut().insert(
+            name.to_owned(),
+            Download {
+                fraction: 0.0,
+                cancel: Arc::clone(&cancel),
+            },
+        );
+        let events = self.download_events.clone();
+        let name = name.to_owned();
+        let spawned = thread::Builder::new()
+            .name("download".into())
+            .spawn(move || {
+                let mut last = -1.0;
+                let mut progress = |done: u64, total: u64| {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "a progress bar needs no precision"
+                    )]
+                    let fraction = done as f64 / total.max(1) as f64;
+                    if fraction - last >= 0.005 {
+                        last = fraction;
+                        drop(events.try_send(DownloadEvent::Progress(name.clone(), fraction)));
+                    }
+                };
+                let result = models::install(&name, &mut progress, &cancel);
+                drop(events.try_send(DownloadEvent::Finished(name, result)));
+            });
+        if let Err(e) = spawned {
+            self.downloads.borrow_mut().clear();
+            self.toast(&format!("The download could not start: {e}"));
+        }
+        self.refresh_preferences();
+    }
+
+    pub fn cancel_download(&self, name: &str) {
+        if let Some(download) = self.downloads.borrow().get(name) {
+            download.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn on_download(self: &Rc<Self>, event: DownloadEvent) {
+        match event {
+            DownloadEvent::Progress(name, fraction) => {
+                if let Some(download) = self.downloads.borrow_mut().get_mut(&name) {
+                    download.fraction = fraction;
+                }
+            }
+            DownloadEvent::Finished(name, result) => {
+                self.downloads.borrow_mut().remove(&name);
+                let title = models::model(&name).map_or(name.as_str(), |model| model.title);
+                match result {
+                    Ok(()) => {
+                        self.toast(&format!("{title} is ready"));
+                        // A first model, or a model chosen before it was installed, starts now.
+                        if self.settings.borrow().model == name
+                            || matches!(*self.engine.borrow(), Status::Unavailable(_))
+                        {
+                            self.update_settings(|settings| settings.model.clone_from(&name));
+                            self.service.configure(config(&self.settings()));
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        self.toast(&format!("{title} could not be installed"));
+                        self.install_errors.borrow_mut().insert(name, e.to_string());
+                    }
+                }
+            }
+        }
+        self.refresh_preferences();
+    }
+
+    pub fn remove_model(self: &Rc<Self>, name: &str) {
+        if self.settings.borrow().model == name {
+            return;
+        }
+        match models::remove(name) {
+            Ok(()) => self.refresh_preferences(),
+            Err(e) => self.toast(&format!("The model could not be removed: {e}")),
+        }
+    }
+
+    fn refresh_preferences(&self) {
+        if let Some(preferences) = self.preferences.borrow().as_ref() {
+            preferences.refresh();
+        }
+    }
+}

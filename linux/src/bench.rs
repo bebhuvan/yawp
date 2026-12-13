@@ -54,12 +54,12 @@ pub fn run(
                 (text, started.elapsed())
             }
             Some(detector) => {
-                let mut live = Live::begin(engine, detector);
+                let mut live = Live::begin(detector);
                 for piece in samples.chunks(PIECE) {
-                    live.feed(piece);
+                    live.feed(engine, detector, piece);
                 }
                 let speech_ended = Instant::now();
-                let text = live.finish().map_err(io::Error::other)?;
+                let text = live.finish(engine, detector).map_err(io::Error::other)?;
                 (text, speech_ended.elapsed())
             }
         };

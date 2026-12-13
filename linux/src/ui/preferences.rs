@@ -1,0 +1,458 @@
+//! Preferences: dictation and history choices, the models to download and pick
+//! from, and how to bind the shortcut.
+
+use std::rc::{Rc, Weak};
+
+use adw::prelude::*;
+use gtk::glib;
+
+use crate::{
+    app::App,
+    login, models,
+    settings::{Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
+};
+
+pub struct Preferences {
+    app: Weak<App>,
+    dialog: adw::PreferencesDialog,
+    models: Vec<ModelRow>,
+}
+
+struct ModelRow {
+    name: &'static str,
+    row: adw::ActionRow,
+    choose: gtk::CheckButton,
+    download: gtk::Button,
+    progress: gtk::ProgressBar,
+    cancel: gtk::Button,
+    size: gtk::Label,
+    remove: gtk::Button,
+}
+
+impl Preferences {
+    pub fn new(app: &Rc<App>) -> Self {
+        let dialog = adw::PreferencesDialog::builder()
+            .search_enabled(false)
+            .build();
+        dialog.add(&general(app));
+        let (page, models) = models_page(app);
+        dialog.add(&page);
+        dialog.add(&shortcut_page());
+        let preferences = Self {
+            app: Rc::downgrade(app),
+            dialog,
+            models,
+        };
+        preferences.refresh();
+        preferences
+    }
+
+    pub fn widget(&self) -> adw::PreferencesDialog {
+        self.dialog.clone()
+    }
+
+    /// Brings model rows up to date with what is installed, downloading and chosen.
+    pub fn refresh(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let chosen = app.settings().model;
+        let downloads = app.downloads();
+        for row in &self.models {
+            let installed = models::installed(row.name).unwrap_or(false);
+            let download = downloads.get(row.name);
+            row.choose.set_sensitive(installed);
+            row.choose.set_active(installed && chosen == row.name);
+            row.download.set_visible(!installed && download.is_none());
+            row.progress.set_visible(download.is_some());
+            row.cancel.set_visible(download.is_some());
+            if let Some(download) = download {
+                row.progress.set_fraction(download.fraction);
+            }
+            row.size.set_visible(installed);
+            if installed {
+                row.size
+                    .set_text(&models::disk_usage(row.name).map_or_else(|_| String::new(), size));
+            }
+            let summary = models::model(row.name).map_or("", |model| model.summary);
+            match app.install_error(row.name) {
+                Some(error) if !installed && download.is_none() => {
+                    row.row
+                        .set_subtitle(&format!("Last download failed: {error}"));
+                    row.row.add_css_class("failed");
+                }
+                _ => {
+                    row.row.set_subtitle(summary);
+                    row.row.remove_css_class("failed");
+                }
+            }
+            row.remove.set_visible(installed);
+            row.remove.set_sensitive(chosen != row.name);
+        }
+    }
+}
+
+fn general(app: &Rc<App>) -> adw::PreferencesPage {
+    let settings = app.settings();
+    let page = adw::PreferencesPage::builder()
+        .title("General")
+        .icon_name("preferences-system-symbolic")
+        .name("general")
+        .build();
+
+    page.add(&dictation_group(app, &settings));
+    page.add(&history_group(app, &settings));
+    page.add(&system_group(app, &settings));
+    page
+}
+
+fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
+    let dictation = adw::PreferencesGroup::builder().title("Dictation").build();
+    let indicator = adw::SwitchRow::builder()
+        .title("Recording indicator")
+        .subtitle("A small pill at the top of the screen while yawp listens")
+        .active(settings.indicator)
+        .build();
+    if !gtk4_layer_shell::is_supported() {
+        indicator.set_sensitive(false);
+        indicator.set_subtitle("This desktop does not support overlays (wlr layer shell)");
+    }
+    let weak = Rc::downgrade(app);
+    indicator.connect_active_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            app.update_settings(|s| s.indicator = row.is_active());
+        }
+    });
+    dictation.add(&indicator);
+    let pause = adw::SpinRow::builder()
+        .title("Pause that ends a phrase")
+        .subtitle("Seconds. Shorter shows text sooner; longer keeps sentences whole")
+        .adjustment(&gtk::Adjustment::new(
+            f64::from(settings.pause_seconds),
+            f64::from(PAUSE_RANGE.0),
+            f64::from(PAUSE_RANGE.1),
+            0.1,
+            0.5,
+            0.0,
+        ))
+        .digits(1)
+        .build();
+    let weak = Rc::downgrade(app);
+    pause.connect_value_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            #[expect(clippy::cast_possible_truncation, reason = "a tenth of a second")]
+            let seconds = row.value() as f32;
+            app.update_settings(|s| s.pause_seconds = seconds);
+        }
+    });
+    dictation.add(&pause);
+    dictation
+}
+
+fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
+    let history = adw::PreferencesGroup::builder()
+        .title("History")
+        .description("Kept only on this computer, readable only by you")
+        .build();
+    let labels: Vec<&str> = Keep::ALL.iter().map(|keep| keep.label()).collect();
+    let keep = adw::ComboRow::builder()
+        .title("Keep dictations")
+        .subtitle("Starred dictations are always kept")
+        .model(&gtk::StringList::new(&labels))
+        .selected(
+            Keep::ALL
+                .iter()
+                .position(|keep| *keep == settings.keep)
+                .and_then(|i| u32::try_from(i).ok())
+                .unwrap_or(0),
+        )
+        .build();
+    let weak = Rc::downgrade(app);
+    keep.connect_selected_notify(move |row| {
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| Keep::ALL.get(i).copied());
+        if let (Some(app), Some(chosen)) = (weak.upgrade(), chosen) {
+            app.update_settings(|s| s.keep = chosen);
+        }
+    });
+    history.add(&keep);
+    let clear_button = gtk::Button::builder()
+        .label("Delete all…")
+        .valign(gtk::Align::Center)
+        .build();
+    clear_button.add_css_class("destructive-action");
+    let clear = adw::ActionRow::builder()
+        .title("Delete all dictations")
+        .subtitle("Starred ones too. This cannot be undone")
+        .build();
+    clear.add_suffix(&clear_button);
+    let weak = Rc::downgrade(app);
+    clear_button.connect_clicked(move |button| {
+        let Some(app) = weak.upgrade() else { return };
+        let confirm = adw::AlertDialog::builder()
+            .heading("Delete all dictations?")
+            .body("Every dictation in history, starred ones included, is deleted for good.")
+            .close_response("cancel")
+            .default_response("cancel")
+            .build();
+        confirm.add_responses(&[("cancel", "Cancel"), ("delete", "Delete all")]);
+        confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        let weak = Rc::downgrade(&app);
+        confirm.connect_response(Some("delete"), move |_, _| {
+            if let Some(app) = weak.upgrade()
+                && app.change_history(crate::history::History::clear).is_some()
+            {
+                app.refresh_window();
+                app.toast("History deleted");
+            }
+        });
+        confirm.present(Some(button));
+    });
+    history.add(&clear);
+    history
+}
+
+fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
+    let system = adw::PreferencesGroup::builder().title("System").build();
+    let at_login = adw::SwitchRow::builder()
+        .title("Start at login")
+        .subtitle("Ready for your shortcut as soon as you log in")
+        .active(login::enabled().unwrap_or(false))
+        .build();
+    let weak = Rc::downgrade(app);
+    at_login.connect_active_notify(move |row| {
+        let Some(app) = weak.upgrade() else { return };
+        if let Err(e) = login::set(row.is_active()) {
+            app.toast(&format!("Could not change start at login: {e}"));
+        }
+    });
+    system.add(&at_login);
+    let threads = adw::SpinRow::builder()
+        .title("Processor threads")
+        .subtitle("4 is fastest on most laptops")
+        .adjustment(&gtk::Adjustment::new(
+            f64::from(settings.threads),
+            f64::from(THREAD_RANGE.0),
+            f64::from(THREAD_RANGE.1),
+            1.0,
+            2.0,
+            0.0,
+        ))
+        .build();
+    let weak = Rc::downgrade(app);
+    threads.connect_value_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the adjustment keeps it within 1 to 16"
+            )]
+            let threads = row.value().round() as u16;
+            app.update_settings(|s| s.threads = threads);
+        }
+    });
+    system.add(&threads);
+    system
+}
+
+fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>) {
+    let page = adw::PreferencesPage::builder()
+        .title("Models")
+        .icon_name("folder-download-symbolic")
+        .name("models")
+        .build();
+    let group = adw::PreferencesGroup::builder()
+        .title("Speech models")
+        .description(
+            "Everything runs on this computer; nothing you say leaves it. Downloads are checked against a recorded fingerprint before use.",
+        )
+        .build();
+    // The first radio button anchors the group the others join.
+    let rows: Vec<ModelRow> = models::MODELS
+        .iter()
+        .scan(None, |anchor: &mut Option<gtk::CheckButton>, model| {
+            let row = model_row(app, model, anchor.as_ref());
+            anchor.get_or_insert_with(|| row.choose.clone());
+            Some(row)
+        })
+        .collect();
+    for row in &rows {
+        group.add(&row.row);
+    }
+    page.add(&group);
+    (page, rows)
+}
+
+fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButton>) -> ModelRow {
+    let choose = gtk::CheckButton::builder()
+        .valign(gtk::Align::Center)
+        .build();
+    choose.update_property(&[gtk::accessible::Property::Label(model.title)]);
+    choose.set_group(group);
+    let bytes = models::asset(model.name).map_or(0, |asset| asset.bytes);
+    let download = gtk::Button::builder()
+        .label(format!("Download · {}", size(bytes)))
+        .valign(gtk::Align::Center)
+        .build();
+    download.add_css_class("pill");
+    // Only the recommended model shouts; the others are there when wanted.
+    if model.name == models::MODELS[0].name {
+        download.add_css_class("suggested-action");
+    }
+    let progress = gtk::ProgressBar::builder()
+        .valign(gtk::Align::Center)
+        .width_request(120)
+        .build();
+    let cancel = gtk::Button::builder()
+        .icon_name("window-close-symbolic")
+        .tooltip_text("Cancel download")
+        .valign(gtk::Align::Center)
+        .build();
+    cancel.add_css_class("flat");
+    cancel.add_css_class("circular");
+    let size_label = gtk::Label::new(None);
+    size_label.add_css_class("dim-label");
+    let remove = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .tooltip_text("Remove from this computer")
+        .valign(gtk::Align::Center)
+        .build();
+    remove.add_css_class("flat");
+    remove.add_css_class("circular");
+    remove.update_property(&[gtk::accessible::Property::Label("Remove model")]);
+
+    let row = adw::ActionRow::builder()
+        .title(model.title)
+        .subtitle(model.summary)
+        .activatable_widget(&choose)
+        .build();
+    row.add_prefix(&choose);
+    for suffix in [
+        download.upcast_ref::<gtk::Widget>(),
+        progress.upcast_ref(),
+        cancel.upcast_ref(),
+        size_label.upcast_ref(),
+        remove.upcast_ref(),
+    ] {
+        row.add_suffix(suffix);
+    }
+    let name = model.name;
+    let weak = Rc::downgrade(app);
+    choose.connect_toggled(move |button| {
+        if button.is_active()
+            && let Some(app) = weak.upgrade()
+        {
+            app.update_settings(|s| name.clone_into(&mut s.model));
+        }
+    });
+    let weak = Rc::downgrade(app);
+    download.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.download(name);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    cancel.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.cancel_download(name);
+        }
+    });
+    let weak = Rc::downgrade(app);
+    remove.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.remove_model(name);
+        }
+    });
+    ModelRow {
+        name,
+        row: row.clone(),
+        choose,
+        download,
+        progress,
+        cancel,
+        size: size_label,
+        remove,
+    }
+}
+
+fn shortcut_page() -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .title("Shortcut")
+        .icon_name("input-keyboard-symbolic")
+        .name("shortcut")
+        .build();
+    let commands = adw::PreferencesGroup::builder()
+        .title("Commands")
+        .description("Bind these in your desktop's keyboard settings. For hold-to-talk, run start when the key goes down and stop when it comes up.")
+        .build();
+    for (title, command) in [
+        ("Start listening", "yawp start"),
+        ("Stop and type", "yawp stop"),
+        ("Start or stop with one key", "yawp toggle"),
+        ("Throw the recording away", "yawp cancel"),
+        ("Open this window", "yawp"),
+    ] {
+        commands.add(&command_row(title, command));
+    }
+    page.add(&commands);
+    let hyprland = adw::PreferencesGroup::builder()
+        .title("Hyprland")
+        .description("Hold F9 to talk. Prefer a key without modifiers: text typed while one is still held can trigger other shortcuts.")
+        .build();
+    hyprland.add(&command_row("Key down", "bind = , F9, exec, yawp start"));
+    hyprland.add(&command_row("Key up", "bindr = , F9, exec, yawp stop"));
+    page.add(&hyprland);
+    page
+}
+
+fn command_row(title: &str, command: &str) -> adw::ActionRow {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle(command)
+        .subtitle_selectable(true)
+        .build();
+    row.add_css_class("command");
+    let copy = gtk::Button::builder()
+        .icon_name("edit-copy-symbolic")
+        .tooltip_text("Copy")
+        .valign(gtk::Align::Center)
+        .build();
+    copy.add_css_class("flat");
+    copy.add_css_class("circular");
+    copy.update_property(&[gtk::accessible::Property::Label("Copy command")]);
+    let text = command.to_owned();
+    copy.connect_clicked(move |button| {
+        button.clipboard().set_text(&text);
+        button.set_icon_name("object-select-symbolic");
+        let restore = button.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(1200), move || {
+            if let Some(button) = restore.upgrade() {
+                button.set_icon_name("edit-copy-symbolic");
+            }
+        });
+    });
+    row.add_suffix(&copy);
+    row
+}
+
+fn size(bytes: u64) -> String {
+    #[expect(clippy::cast_precision_loss, reason = "display only")]
+    let megabytes = bytes as f64 / 1_000_000.0;
+    if megabytes >= 1000.0 {
+        format!("{:.1} GB", megabytes / 1000.0)
+    } else {
+        format!("{megabytes:.0} MB")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::size;
+
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(size(108_035_095), "108 MB");
+        assert_eq!(size(2_476_376_064), "2.5 GB");
+    }
+}

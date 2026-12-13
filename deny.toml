@@ -4,6 +4,13 @@
 # Unmaintained or yanked crates fail the gate too, not only vulnerable ones.
 unmaintained = "all"
 yanked = "deny"
+# Both are fixed in serde_json 1.0.157, which is under the 7-day minimum age until
+# 2026-12-14; upgrade then and delete these. yawp is not exposed meanwhile: both need
+# `RawValue`, and yawp only reads JSON into its own fixed structs (DECISIONS.md D22).
+ignore = [
+    { id = "RUSTSEC-2026-0649", reason = "RawValue unused; fixed in 1.0.157, eligible 2026-12-14" },
+    { id = "RUSTSEC-2026-0650", reason = "RawValue unused; fixed in 1.0.157, eligible 2026-12-14" },
+]
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CDLA-Permissive-2.0", "bzip2-1.0.6", "CC0-1.0", "MIT-0"]

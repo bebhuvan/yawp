@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=yawp
+Comment=Fast, private voice typing
+Exec=yawp
+Icon=io.github.bebhuvan.Yawp
+Terminal=false
+Categories=Utility;Accessibility;
+Keywords=dictation;speech;voice;typing;transcribe;
+StartupNotify=true

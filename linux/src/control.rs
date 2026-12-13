@@ -1,5 +1,5 @@
 //! The control socket: hotkeys run `yawp start` and friends, which pass one
-//! command to the running daemon and print its one-line reply.
+//! command to the running app and print its one-line reply.
 
 use std::{
     fmt,
@@ -20,10 +20,18 @@ pub enum Command {
     Toggle,
     /// Stop and throw the recording away.
     Cancel,
+    /// Open the window (what running `yawp` alone does when the app is already running).
+    Show,
 }
 
 impl Command {
-    pub const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Toggle, Self::Cancel];
+    pub const ALL: [Self; 5] = [
+        Self::Start,
+        Self::Stop,
+        Self::Toggle,
+        Self::Cancel,
+        Self::Show,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -31,6 +39,7 @@ impl Command {
             Self::Stop => "stop",
             Self::Toggle => "toggle",
             Self::Cancel => "cancel",
+            Self::Show => "show",
         }
     }
 
@@ -75,7 +84,7 @@ pub fn send(command: Command) -> io::Result<String> {
     let mut stream = UnixStream::connect(&path).map_err(|e| {
         io::Error::new(
             e.kind(),
-            format!("yawp daemon is not running ({}: {e})", path.display()),
+            format!("yawp is not running ({}: {e})", path.display()),
         )
     })?;
     stream.set_read_timeout(Some(REPLY_TIMEOUT))?;

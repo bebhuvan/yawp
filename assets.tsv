@@ -2,10 +2,10 @@
 # Checksums are the digests GitHub publishes for each release asset.
 # kind: "build" (engine library), "dataset" (benchmark audio), "vad" (phrase detector),
 # or "parakeet" (a speech model the engine loads).
-# name	kind	sha256	url
-sherpa-onnx-lib	build	f927e695d29b8c7ea3fda97eed215204b210fd57f9faf990a93377bac098ad57	https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-x64-static-lib.tar.bz2
-parakeet-v2	parakeet	6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
-parakeet-v3	parakeet	1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
-librispeech-test-clean	dataset	39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23	https://www.openslr.org/resources/12/test-clean.tar.gz
-silero-vad	vad	9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
-parakeet-110m	parakeet	f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2
+# name	kind	sha256	bytes	url
+sherpa-onnx-lib	build	f927e695d29b8c7ea3fda97eed215204b210fd57f9faf990a93377bac098ad57	24301893	https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-x64-static-lib.tar.bz2
+parakeet-v2	parakeet	6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714	482440461	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
+parakeet-v3	parakeet	1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9	487211443	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
+librispeech-test-clean	dataset	39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23	346663984	https://www.openslr.org/resources/12/test-clean.tar.gz
+silero-vad	vad	9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6	643854	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+parakeet-110m	parakeet	f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b	108035095	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2

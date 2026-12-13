@@ -78,10 +78,12 @@ impl PhraseDetector {
 const MARGIN: usize = SAMPLE_RATE as usize / 4;
 
 /// One dictation in progress. Feed it audio as it arrives, then `finish`.
-#[derive(Debug)]
-pub struct Live<'a> {
-    engine: &'a Engine,
-    detector: &'a mut PhraseDetector,
+///
+/// It owns only the audio and text; the engine and detector are lent to each
+/// call, so the caller can load a different model between dictations. Pass the
+/// same pair to every call of one dictation.
+#[derive(Debug, Default)]
+pub struct Live {
     /// Everything heard so far. The detector only chooses where to cut; the
     /// model always decodes this audio itself, so nothing between phrases is lost.
     audio: Vec<f32>,
@@ -91,24 +93,23 @@ pub struct Live<'a> {
     error: Option<EngineError>,
 }
 
-impl<'a> Live<'a> {
-    pub fn begin(engine: &'a Engine, detector: &'a mut PhraseDetector) -> Self {
+impl Live {
+    pub fn begin(detector: &mut PhraseDetector) -> Self {
         detector.vad.reset();
-        Self {
-            engine,
-            detector,
-            audio: Vec::new(),
-            decoded_until: 0,
-            text: String::new(),
-            error: None,
-        }
+        Self::default()
     }
 
     /// Accepts 16 kHz mono samples and decodes every phrase they complete.
-    pub fn feed(&mut self, samples: &[f32]) {
+    pub fn feed(&mut self, engine: &Engine, detector: &mut PhraseDetector, samples: &[f32]) {
         self.audio.extend_from_slice(samples);
-        self.detector.vad.accept_waveform(samples);
-        self.decode_finished_phrases();
+        detector.vad.accept_waveform(samples);
+        self.decode_finished_phrases(engine, detector);
+    }
+
+    /// How many samples have been fed so far.
+    #[must_use]
+    pub fn samples(&self) -> usize {
+        self.audio.len()
     }
 
     /// Decodes whatever is still pending and returns the whole dictation's text.
@@ -116,9 +117,13 @@ impl<'a> Live<'a> {
     /// # Errors
     /// The first decoding error of the dictation, if any; partial text is not returned,
     /// because typing a sentence with a silently missing phrase would be worse than nothing.
-    pub fn finish(mut self) -> Result<String, EngineError> {
-        self.detector.vad.flush();
-        self.decode_finished_phrases();
+    pub fn finish(
+        mut self,
+        engine: &Engine,
+        detector: &mut PhraseDetector,
+    ) -> Result<String, EngineError> {
+        detector.vad.flush();
+        self.decode_finished_phrases(engine, detector);
         match self.error {
             Some(error) => Err(error),
             None => Ok(self.text),
@@ -129,19 +134,19 @@ impl<'a> Live<'a> {
     /// margin. Chunks are contiguous: audio the detector judged silent between
     /// phrases is decoded too, so a quiet word it missed is not dropped. Only the
     /// silence after the last phrase is skipped.
-    fn decode_finished_phrases(&mut self) {
-        while let Some(phrase) = self.detector.vad.front() {
+    fn decode_finished_phrases(&mut self, engine: &Engine, detector: &mut PhraseDetector) {
+        while let Some(phrase) = detector.vad.front() {
             let start = usize::try_from(phrase.start()).unwrap_or(0);
             let end = start + phrase.samples().len();
             drop(phrase);
-            self.detector.vad.pop();
+            detector.vad.pop();
             // The detector has already heard the pause after a phrase, so its
             // margin has arrived; `min` only matters for the final flush.
             let to = (end + MARGIN).min(self.audio.len());
             if self.error.is_some() || to <= self.decoded_until {
                 continue;
             }
-            match self.engine.transcribe(&self.audio[self.decoded_until..to]) {
+            match engine.transcribe(&self.audio[self.decoded_until..to]) {
                 Ok(text) => {
                     self.text.push_str(&text);
                     self.text.push(' ');

@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Downloads pinned third-party files listed in assets.tsv and refuses any whose checksum differs.
-#   scripts/fetch --list     show what can be fetched
+# Downloads the pinned build inputs and benchmark datasets listed in assets.tsv, refusing
+# any whose checksum differs. Models are installed by the app itself (`yawp fetch NAME`,
+# or Preferences > Models), which applies the same rules (linux/src/models.rs).
+#   scripts/fetch --list     show what can be fetched here
 #   scripts/fetch NAME...    fetch the named assets (already-present ones are skipped)
 #
 # Where each kind goes ($data is ${XDG_DATA_HOME:-~/.local/share}/yawp):
 #   build      .assets/FILE, read by cargo through .cargo/config.toml
-#   vad        $data/models/NAME/FILE, a single voice-activity model file
-#   dataset    $data/datasets/NAME, unpacked exactly as published
-#   any other  a model family: $data/models/NAME, the archive's single directory
-# Unpacked assets carry a "kind" file and are moved into place whole, so a present "kind"
-# means complete and verified.
+#   dataset    $data/datasets/NAME, unpacked exactly as published, with a "kind" file
+#              written last, so a present "kind" means complete and verified.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,7 +18,7 @@ data_home="${XDG_DATA_HOME:-}"
 data="$data_home/yawp"
 manifest="$repo/assets.tsv"
 
-rows() { grep -v '^#' "$manifest" | grep -v '^[[:space:]]*$'; }
+rows() { grep -v '^#' "$manifest" | awk -F'\t' '$2 == "build" || $2 == "dataset"'; }
 
 if [[ $# -eq 0 || $1 == --list ]]; then
 	rows | cut -f1,2
@@ -35,14 +34,13 @@ rm -rf "$data"/*/.fetch.* "$repo"/.assets/.fetch.*
 
 for name in "$@"; do
 	row="$(rows | awk -F'\t' -v n="$name" '$1 == n')"
-	[[ -n $row ]] || { echo "unknown asset: $name (see --list)" >&2; exit 1; }
-	IFS=$'\t' read -r _ kind sha url <<<"$row"
+	[[ -n $row ]] || { echo "not fetched here: $name (see --list; models: yawp fetch)" >&2; exit 1; }
+	IFS=$'\t' read -r _ kind sha _ url <<<"$row"
 	file="$(basename "$url")"
 
 	case $kind in
 	build) dest="$repo/.assets" ;;
 	dataset) dest="$data/datasets/$name" ;;
-	*) dest="$data/models/$name" ;;
 	esac
 
 	if [[ $kind == build ]]; then
@@ -72,19 +70,10 @@ for name in "$@"; do
 		mkdir -p "$dest"
 		mv "$staging/$file" "$dest/$file"
 	else
-		mkdir "$staging/unpacked"
-		if [[ $file == *.tar.* ]]; then
-			tar -xf "$staging/$file" -C "$staging/unpacked" --no-same-owner --no-same-permissions
-			rm "$staging/$file"
-		else
-			# A bare model file: wrap it in the directory an archive would have had.
-			mkdir "$staging/unpacked/$name"
-			mv "$staging/$file" "$staging/unpacked/$name/"
-		fi
 		unpacked="$staging/unpacked"
-		# A model archive holds one top-level directory; that directory becomes dest.
-		[[ $kind == dataset ]] || unpacked="$(find "$staging/unpacked" -mindepth 1 -maxdepth 1 -type d)"
-		[[ -d $unpacked ]] || { echo "$name: unexpected archive layout" >&2; exit 1; }
+		mkdir "$unpacked"
+		tar -xf "$staging/$file" -C "$unpacked" --no-same-owner --no-same-permissions
+		rm "$staging/$file"
 		echo "$kind" >"$unpacked/kind"
 		# Swap in the new copy before deleting the old, so an interruption never leaves neither.
 		if [[ -e $dest ]]; then mv "$dest" "$staging/previous"; fi

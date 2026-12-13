@@ -1,17 +1,25 @@
-//! yawp for Linux: a daemon that keeps a speech model loaded, and the small
-//! commands that hotkeys run to control it.
+//! yawp for Linux: an app that keeps a speech model loaded and types what you
+//! say, its window, and the small commands that hotkeys run to control it.
 
+mod app;
 mod bench;
 mod capture;
 mod control;
-mod daemon;
+mod history;
+mod login;
+mod models;
 mod paths;
+mod save;
+mod service;
+mod settings;
 mod typing;
+mod ui;
 
 use std::{
     env,
     io::{self, Write},
     process::ExitCode,
+    sync::atomic::AtomicBool,
     time::Instant,
 };
 
@@ -22,18 +30,18 @@ use crate::control::Command;
 const USAGE: &str = "\
 yawp: fast local voice typing
 
-  yawp daemon     [--model NAME] [--threads N] [--pause S]  keep the model loaded and wait
-  yawp start | stop | toggle | cancel                   control the daemon (bind to keys)
+  yawp                                                   open the window (starting yawp if needed)
+  yawp daemon                                            run in the background, waiting for hotkeys
+  yawp start | stop | toggle | cancel                   control the running yawp (bind to keys)
+  yawp fetch [NAME...]                                   list models, or download and verify them
   yawp transcribe [--model NAME] [--threads N] FILE...  print the text of 16 kHz WAV files
   yawp bench      [--model NAME] [--threads N] [--live [--pause S]] DIR
                   accuracy and speed on DIR/*.wav + *.txt; --live decodes phrase by phrase
                   --pause S: silence that ends a phrase (default 0.4 s)
 
-Models live in $XDG_DATA_HOME/yawp/models (default ~/.local/share/yawp/models).
+Models live in $XDG_DATA_HOME/yawp/models (default ~/.local/share/yawp/models);
+settings in $XDG_CONFIG_HOME/yawp/settings.json; history beside the models.
 ";
-
-const DEFAULT_MODEL: &str = "parakeet-110m";
-const DEFAULT_THREADS: u16 = 4;
 
 fn main() -> ExitCode {
     // Arguments that are not valid UTF-8 are refused with a message, not a panic.
@@ -59,7 +67,19 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> io::Result<()> {
     let Some((subcommand, rest)) = args.split_first() else {
-        return usage_error("");
+        // A running yawp opens its window; otherwise this process becomes yawp.
+        return match control::send(Command::Show) {
+            Ok(_) => Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                app::run(true)
+            }
+            Err(e) => Err(e),
+        };
     };
     if let Some(command) = Command::parse(subcommand) {
         if !rest.is_empty() {
@@ -72,9 +92,8 @@ fn run(args: &[String]) -> io::Result<()> {
 
     let options = Options::parse(rest)?;
     match subcommand.as_str() {
-        "daemon" if options.inputs.is_empty() && !options.live => {
-            daemon::run(|| Ok((options.load()?.0, options.load_detector()?)))
-        }
+        "daemon" if rest.is_empty() => app::run(false),
+        "fetch" if !options.live => fetch(&options.inputs),
         "transcribe" if !options.inputs.is_empty() && !options.live => {
             let (engine, _) = options.load()?;
             let mut out = io::stdout().lock();
@@ -98,11 +117,56 @@ fn run(args: &[String]) -> io::Result<()> {
             write!(io::stdout().lock(), "{USAGE}")?;
             Ok(())
         }
-        "daemon" | "transcribe" | "bench" => {
+        "daemon" | "fetch" | "transcribe" | "bench" => {
             usage_error(&format!("wrong arguments for '{subcommand}'"))
         }
         _ => usage_error(&format!("unknown command '{subcommand}'")),
     }
+}
+
+/// Lists the models, or installs the named ones with a progress line.
+fn fetch(names: &[String]) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    if names.is_empty() {
+        for model in models::MODELS {
+            let state = if models::installed(model.name)? {
+                "installed"
+            } else {
+                "-"
+            };
+            writeln!(
+                out,
+                "{:<16}{:<11}{}  {}",
+                model.name, state, model.title, model.summary
+            )?;
+        }
+        return Ok(());
+    }
+    for name in names {
+        if models::model(name).is_none() && name != models::DETECTOR {
+            return Err(io::Error::other(format!(
+                "unknown model '{name}' (run yawp fetch)"
+            )));
+        }
+        if models::installed(name)? {
+            writeln!(out, "{name}: already installed")?;
+            continue;
+        }
+        let mut shown = 0;
+        models::install(
+            name,
+            &mut |done, total| {
+                let percent = done * 100 / total.max(1);
+                if percent != shown {
+                    shown = percent;
+                    eprint!("\r{name}: {percent}%");
+                }
+            },
+            &AtomicBool::new(false),
+        )?;
+        eprintln!("\r{name}: installed and verified");
+    }
+    Ok(())
 }
 
 fn usage_error(reason: &str) -> io::Result<()> {
@@ -120,9 +184,12 @@ struct Options {
 
 impl Options {
     fn parse(args: &[String]) -> io::Result<Self> {
+        let defaults = paths::settings()
+            .and_then(|path| settings::Settings::load(&path))
+            .unwrap_or_default();
         let mut options = Self {
-            model: DEFAULT_MODEL.into(),
-            threads: DEFAULT_THREADS,
+            model: defaults.model,
+            threads: defaults.threads,
             live: false,
             pause: None,
             inputs: Vec::new(),

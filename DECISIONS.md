@@ -210,3 +210,73 @@ ONNX Runtime stays. Revisit when burn's CPU kernels improve or a GPU backend is 
 accuracy gap is the int8 quantisation, not the engine: worth measuring fp32 or int8 variants on
 ONNX Runtime separately. 30 utterances is a small sample; the direction, not the decimals, is the
 finding.
+
+## D19. The app is native GTK 4 and libadwaita, not a web view
+
+A window drawn by the desktop's own toolkit starts instantly, uses a fraction of a web view's
+memory, needs one language, and gets keyboard navigation, screen readers, dark mode and font
+scaling from the platform. The look is yawp's own (`linux/src/ui/style.css`), checked for WCAG AA
+contrast. Targets GTK 4.14 and libadwaita 1.5, so it builds on every current distribution.
+Rejected: Tauri or any web view (the old yawp, Handy: a browser engine, JavaScript, hundreds of
+packages); iced (custom-drawn, weaker accessibility, about 300 crates with wgpu); egui (immediate
+mode, not a native look); Qt (C++ bindings); Slint (licence terms).
+New dependencies, all widely used and at least 7 days old:
+- `gtk4`, `libadwaita`: the toolkit's official Rust bindings, maintained by GNOME.
+- `gtk4-layer-shell`: the recording pill as an overlay that never takes keyboard focus; the
+  platform has no other way to do this on wlroots desktops.
+- `async-channel`: carries events from worker threads to the GTK main loop, as gtk-rs recommends.
+- `serde`, `serde_json`: the settings and history files, and JSON export.
+The whole project resolves to 280 crates (Handy: 855, Hex: 880).
+
+## D20. One process: the service and, on request, the window (amends D4)
+
+`yawp daemon` (the login service) and `yawp` (the launcher) both run the same thing: the
+socket, the transcriber and a GTK application holding the event loop. `yawp daemon` shows no
+window; `yawp` shows it, or, when yawp is already running, sends `show` over the socket and exits.
+The socket's lock stays the only single-instance mechanism (the GTK application is NON_UNIQUE).
+Closing the window destroys it to give its memory back; yawp keeps running for the shortcut. A
+changed model, thread count or pause reloads the engine in place, freeing the old model first.
+Rejected: a separate GUI process talking to the daemon, which would duplicate history and status
+across two processes and need a richer protocol to stay in sync.
+
+## D21. A settings file (supersedes D9)
+
+The app has five settings (model, history length, recording pill, pause, threads), more than flags
+on a service line can carry. They live in `$XDG_CONFIG_HOME/yawp/settings.json`, written in one
+step. A missing file or field means the default; a file that cannot be read or holds out-of-range
+values is reported and left untouched, never silently replaced.
+
+## D22. History is kept, privately, for as long as the user chooses (amends D10)
+
+Searching, starring, copying and exporting need the text. It is stored only on this computer, in
+`$XDG_DATA_HOME/yawp/history.jsonl`, mode 0600: one JSON object per line, appended as dictations
+finish, rewritten in one step when starring, deleting or pruning. The default keeps a month;
+starred dictations are always kept; "Don't keep history" stores nothing. A damaged line never
+loses the file: the original is copied aside and the readable lines are used. Logs still never
+contain text, and the network is still only used to download what the user chooses.
+Rejected: SQLite (a C library, a schema and migrations, for a few thousand short lines that are
+searched in memory in well under a millisecond).
+Two serde_json advisories (RUSTSEC-2026-0649 and -0650) are ignored in `deny.toml` until the fixed
+1.0.157 is 7 days old on 2026-12-14: both need `RawValue`, which yawp never uses.
+
+## D23. Models are installed by the app; scripts keep build inputs and datasets
+
+The app downloads models from Preferences and `yawp fetch` (`linux/src/models.rs`) with the
+rules `scripts/fetch` established: HTTPS only, SHA-256 from `assets.tsv` checked before use,
+unpacked beside the destination and moved into place in one step, under the same lock. It drives
+`curl`, `sha256sum` and `tar` as programs rather than linking HTTP, TLS and archive crates
+(about 40 more crates, including C cryptography). `assets.tsv` gained a size column for progress.
+A failed install keeps its reason on the model's row until the next try, not only in a toast.
+
+## D24. wtype waits 30 ms before the first key (amends D8)
+
+`wtype` creates a new virtual keyboard each run, and the focused app must load its key map before
+the first key arrives; otherwise that key is lost. Seen with GTK 4 in a headless sway session:
+every run dropped its first key, and a 30 ms pause fixed it. The pause costs 30 ms per dictation;
+a native virtual-keyboard client that keeps one keyboard alive would remove it.
+
+## D25. CI runs in a Debian 13 container
+
+Ubuntu 24.04, the newest GitHub runner, does not package gtk4-layer-shell. Debian 13 (stable)
+packages every library yawp links, and `rustup`, so Rust is installed without piping a script
+into a shell. The image is pinned to a digest, like the actions.

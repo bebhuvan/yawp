@@ -5,7 +5,8 @@
 #   LIVE=1 scripts/bench ...                decode phrase by phrase, as the daemon does
 #   EVERY=10 scripts/bench ...              only every tenth utterance, for quick comparisons
 # Fetches and verifies whatever is missing, converts the dataset once to the
-# 16 kHz WAV + TXT pairs `yawp bench` reads, builds yawp, and runs each model.
+# 16 kHz WAV + TXT pairs `yawp bench` reads, builds yawp, installs the models
+# with `yawp fetch`, and runs each one.
 set -euo pipefail
 
 [[ $# -ge 2 ]] || { sed -n '2,3s/^# //p' "$0" >&2; exit 2; }
@@ -17,7 +18,7 @@ data="$data_home/yawp"
 dataset="$1"
 shift
 
-"$repo/scripts/fetch" sherpa-onnx-lib "$dataset" "$@"
+"$repo/scripts/fetch" sherpa-onnx-lib "$dataset"
 
 pairs="$data/bench/$dataset"
 if [[ ! -f $pairs/.complete ]]; then
@@ -56,6 +57,7 @@ if [[ ${EVERY:-1} -gt 1 ]]; then
 fi
 
 cargo build --release --quiet --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
+"$repo/target/release/yawp" fetch "$@"
 echo "machine: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs), $(nproc) threads"
 echo "yawp:    $(git -C "$repo" describe --always --dirty 2>/dev/null || echo unversioned)"
 mains=battery

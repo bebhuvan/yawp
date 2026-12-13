@@ -1,0 +1,17 @@
+/* yawp in the dark: the same palette, deeper and quieter. */
+
+@define-color accent_bg_color #d6336c;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #ff8fb3;
+@define-color window_bg_color #17151a;
+@define-color view_bg_color #17151a;
+@define-color headerbar_bg_color #17151a;
+@define-color card_bg_color #232027;
+@define-color dialog_bg_color #1d1b20;
+@define-color yawp_ink #1a1420;
+@define-color yawp_glow_a #f2b59b;
+@define-color yawp_glow_b #ee9fbd;
+@define-color yawp_glow_c #b7a3f2;
+@define-color yawp_shadow rgba(0, 0, 0, 0.35);
+
+.empty { border-color: alpha(#ffffff, 0.12); }
