@@ -390,3 +390,29 @@ the same machine); a selection over 32 MiB is not restored. Rejected: finding wh
 Hyprland swallows (it varies with each dictation's letters, so a fix would be fragile), a
 native virtual-keyboard client (same protocol, same risk), and `ydotool` (needs a root daemon).
 Handy pastes the same way by default.
+
+## D31. Five features from comparable apps, and what was left out
+
+The owner asked what to borrow from Muesli, Handy and Hex without bloat. Taken:
+
+- **Failed dictations keep their audio** (Muesli). When the microphone drops out or decoding
+  fails, the audio is written to `unfinished/` (16-bit WAV, readable only by the user) and the
+  error offers "Try again"; Preferences lists them too. A retry decodes with the model chosen now,
+  phrase by phrase as live, and the text goes to history starred, like a note; the audio is then
+  deleted. Under half a second is not kept. Audio of a dictation that worked is never kept: that
+  would be a store of the user's voice for no reason.
+- **Word replacements** (all three). Whole words or phrases, any case, punctuation around them
+  kept, longest first; an empty replacement drops the word. A pure function in `core`, applied by
+  the transcriber as each dictation finishes, so a change needs no model reload.
+- **Microphone choice with fallback** (Handy, Hex). Stored by name; a chosen microphone that is
+  not connected is replaced by the default for that dictation and stays chosen. Only input-only
+  devices with a driver are listed: the sound server also offers speaker monitors and stand-ins.
+- **Start and stop sounds** (Handy, Hex). Two 70 ms sine notes each, made in code (no sound files
+  to ship or license), faded so they never click, quiet. On by default, since they matter most
+  when the screen is out of sight.
+- **Appearance** (Handy): match the desktop, light or dark, through libadwaita's colour scheme.
+
+Left out: built-in LLM clean-up and cloud services (yawp is local and private; a text hook may
+come later instead), meeting recording with system audio and speaker labels (a different, heavier
+product), per-app profiles, pausing media while recording, statistics, and keeping audio of
+every dictation.

@@ -2,7 +2,7 @@
 //! from, and how to bind the shortcut.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -11,7 +11,7 @@ use gtk::glib;
 
 use crate::{
     app::App,
-    login, models,
+    login, models, paths,
     settings::{Appearance, Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
 };
 
@@ -19,6 +19,9 @@ pub struct Preferences {
     app: Weak<App>,
     dialog: adw::PreferencesDialog,
     models: Vec<ModelRow>,
+    /// Failed dictations kept as audio; hidden when there are none.
+    unfinished: adw::PreferencesGroup,
+    unfinished_rows: RefCell<Vec<adw::ActionRow>>,
 }
 
 struct ModelRow {
@@ -37,7 +40,16 @@ impl Preferences {
         let dialog = adw::PreferencesDialog::builder()
             .search_enabled(false)
             .build();
-        dialog.add(&general(app));
+        let general = general(app);
+        let unfinished = adw::PreferencesGroup::builder()
+            .title("Unfinished recordings")
+            .description(
+                "Dictations that failed, kept so they are not lost. Trying again uses the \
+                 model chosen now; the text goes to history.",
+            )
+            .build();
+        general.add(&unfinished);
+        dialog.add(&general);
         let (page, models) = models_page(app);
         dialog.add(&page);
         dialog.add(&super::words::page(app));
@@ -46,6 +58,8 @@ impl Preferences {
             app: Rc::downgrade(app),
             dialog,
             models,
+            unfinished,
+            unfinished_rows: RefCell::default(),
         };
         preferences.refresh();
         preferences
@@ -55,11 +69,13 @@ impl Preferences {
         self.dialog.clone()
     }
 
-    /// Brings model rows up to date with what is installed, downloading and chosen.
+    /// Brings model rows up to date with what is installed, downloading and
+    /// chosen, and lists the unfinished recordings.
     pub fn refresh(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        self.refresh_unfinished(&app);
         let chosen = app.settings().model;
         let downloads = app.downloads();
         for row in &self.models {
@@ -93,6 +109,64 @@ impl Preferences {
             }
             row.remove.set_visible(installed);
             row.remove.set_sensitive(chosen != row.name);
+        }
+    }
+}
+
+impl Preferences {
+    fn refresh_unfinished(&self, app: &Rc<App>) {
+        for row in self.unfinished_rows.borrow_mut().drain(..) {
+            self.unfinished.remove(&row);
+        }
+        let found = paths::unfinished().and_then(|dir| crate::unfinished::list(&dir));
+        let found = match found {
+            Ok(found) => found,
+            Err(e) => {
+                eprintln!("yawp: cannot list unfinished recordings: {e}");
+                Vec::new()
+            }
+        };
+        self.unfinished.set_visible(!found.is_empty());
+        for recording in found {
+            let when = glib::DateTime::from_unix_local(recording.at)
+                .and_then(|time| time.format("%e %B, %H:%M"))
+                .map_or_else(|_| String::new(), |text| text.trim().to_owned());
+            let row = adw::ActionRow::builder()
+                .title(when)
+                .subtitle(format!("{:.0} s", recording.seconds.max(1.0)))
+                .build();
+            let again = gtk::Button::builder()
+                .label("Try again")
+                .valign(gtk::Align::Center)
+                .build();
+            let weak = Rc::downgrade(app);
+            let path = recording.path.clone();
+            again.connect_clicked(move |button| {
+                if let Some(app) = weak.upgrade() {
+                    button.set_sensitive(false);
+                    app.retry(&path);
+                }
+            });
+            let delete = gtk::Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text("Delete the recording")
+                .valign(gtk::Align::Center)
+                .build();
+            delete.add_css_class("flat");
+            delete.update_property(&[gtk::accessible::Property::Label("Delete the recording")]);
+            let weak = Rc::downgrade(app);
+            let path = recording.path;
+            delete.connect_clicked(move |_| {
+                let Some(app) = weak.upgrade() else { return };
+                if let Err(e) = crate::unfinished::remove(&path) {
+                    app.toast(&format!("The recording could not be deleted. {e}"));
+                }
+                app.refresh_preferences();
+            });
+            row.add_suffix(&again);
+            row.add_suffix(&delete);
+            self.unfinished.add(&row);
+            self.unfinished_rows.borrow_mut().push(row);
         }
     }
 }
