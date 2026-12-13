@@ -307,3 +307,46 @@ mislead the user. What changed, and the rule each fix now follows:
   switching the pill off hides it; problems raised while the window is closed wait for it to open.
 Not changed: the transcriber's own reload logic needs real models and stays covered by the
 sandbox run rather than unit tests.
+
+## D27. The look: what you said, set like a page
+
+The first design (a pink-to-lavender gradient card, a large microphone, a pulsing dot, a magenta
+wordmark, a stats line, every dictation a shadowed floating card) was rejected by the owner as
+generic. A second pass, plain white with a blue-violet accent and stock libadwaita controls, was
+rejected as stock and bland. The owner pointed to Matter, Instapaper and Linear: an editorial
+reading experience inside precise, quiet tools. The design is our own; nothing is copied.
+
+- **Type carries the identity.** Dictations, day names, headlines and group titles are set in
+  Newsreader (Production Type, SIL OFL 1.1), a serif drawn for reading on screens. System serifs
+  (Liberation Serif, Noto Serif) were too plain. Everything else is the system sans at small,
+  exact sizes. The font is the upright variable file only (452 KB,
+  sha256 `8a08d13f…54d7c1`, from github.com/google/fonts `ofl/newsreader`). It is embedded in the
+  binary, written to the private runtime folder at start and registered with
+  `pango_font_map_add_font_file`; this is why the workspace names `pango` (already linked through
+  GTK) with its `v1_56` feature, and why yawp now needs Pango 1.56 (Debian 13 ships 1.56.3). If
+  loading fails, the system serif is used and the reason is logged.
+- **Ink on white paper, one colour.** Warm neutral greys; on/off controls and the one action
+  that matters are plain ink. Vermilion appears only for what is live (the voice line, the
+  "Listening" status) and for stars. A softer vermilion says something failed. Blue-violet,
+  green and indigo were considered; the owner chose near-monochrome with vermilion.
+- **A real dark mode.** Warm black paper, soft white ink, vermilion lifted to glow.
+- **No cards, no hero.** The history is a page: serif day headings with the date beside them,
+  hairline rules between days, each dictation as reading text with a small time and length
+  beneath it. Copy, star and delete appear on hover or focus. The app's state is one word beside
+  the wordmark. A first run is a headline with a blinking vermilion text caret, not an
+  illustration.
+- **The recording pill is an ink capsule on any desktop**, with the voice drawn as one smooth
+  stroke mirrored about its middle, tapered at both ends and faded toward older speech. It is
+  redrawn every frame from readings gathered at a steady pace, so it flows rather than
+  flickers, and it breathes slightly in silence. Waveform bars were rejected as the cliché of
+  every voice app. Errors in the pill are two calm phrases: "Couldn't finish · Details in yawp".
+- **The icon** is the same idea: a vermilion phrase of voice settling into a line of ink, on a
+  white tile.
+- **Contrast.** Every text colour pair meets WCAG AA (4.5:1) in both modes; icons and the newest
+  part of the voice line meet 3:1. Older speech fades below that on purpose; it is decoration,
+  and the state is also given in words.
+
+Rejected: shipping our own symbolic icon set (it would need resources compiled at build time;
+the platform's icons, coloured as quiet ink, are consistent), a second UI typeface (more
+download and more to keep in step, for less gain than the reading serif), and rounded "pill"
+buttons (soft and generic; buttons are 8 px squares of ink or hairline).
