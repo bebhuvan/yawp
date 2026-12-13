@@ -429,6 +429,9 @@ impl App {
                 if let Some(indicator) = indicator {
                     indicator.level(level);
                 }
+                if let Some(window) = self.window.borrow().as_ref() {
+                    window.level(level);
+                }
             }
             Event::Transcribing => {
                 self.set_status(Status::Transcribing);

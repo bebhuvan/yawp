@@ -38,19 +38,10 @@
 
 .dim, .dim-label { color: @yawp_dim; opacity: 1; }
 
-/* ── Title bar: the name, what yawp is doing, three quiet tools ── */
+/* ── Title bar: the mark and name, three quiet tools ─────────── */
 
-headerbar { box-shadow: none; min-height: 54px; padding: 0 8px 0 14px; }
-.wordmark {
-  font-family: "Newsreader", serif;
-  font-size: 21px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.status { font-size: 12.5px; color: @yawp_dim; }
-.status.live { color: @yawp_coral_text; font-weight: 600; }
-.status.busy { color: @yawp_ink; font-weight: 600; }
-.status.attention { color: @yawp_coral_text; }
+headerbar { box-shadow: none; min-height: 52px; padding: 0 8px 0 16px; }
+.wordmark { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 
 headerbar button.tool, headerbar menubutton.tool > button {
   min-width: 32px;
@@ -91,54 +82,54 @@ list.dictations { background: none; }
 list.dictations > row {
   background: none;
   padding: 0;
-  border-radius: 8px;
   outline-offset: -2px;
 }
 list.dictations > row:hover, list.dictations > row:active { background: none; }
 
-.day {
-  margin: 40px 14px 6px;
-  padding-top: 24px;
-  border-top: 1px solid @yawp_line;
+/* The desk: the voice line and one sentence about what yawp is doing. */
+.desk {
+  margin: 30px 12px 6px;
+  padding-bottom: 30px;
+  border-bottom: 1px solid @yawp_line;
 }
-list.dictations > row:first-child .day { margin-top: 22px; padding-top: 0; border-top: none; }
-.day .name {
+.desk .voice { color: @yawp_coral; margin-bottom: 20px; transition: color 320ms ease-out; }
+.desk.writing .voice { color: @yawp_ink; }
+.desk.off .voice { color: @yawp_line; }
+.desk .headline {
   font-family: "Newsreader", serif;
-  font-size: 26px;
-  font-weight: 500;
+  font-size: 31px;
+  font-weight: 400;
   letter-spacing: -0.015em;
 }
-.day .date { font-size: 12.5px; color: @yawp_dim; }
+.desk.listening .headline { color: @yawp_coral_text; }
+.desk .body { font-size: 13.5px; line-height: 1.5; color: @yawp_dim; margin-top: 6px; }
+.desk button { margin-top: 22px; }
+
+/* Days in small capitals; dictations as plain rows ruled by hairlines. */
+.day { margin: 30px 12px 4px; }
+.day .name { font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; color: @yawp_dim; }
+.day .date { font-size: 11.5px; color: @yawp_dim; }
 
 .dictation {
-  padding: 14px 14px 10px;
-  border-radius: 8px;
+  padding: 13px 12px;
+  border-bottom: 1px solid @yawp_line;
   transition: background-color 150ms ease-out;
 }
 row:hover .dictation { background-color: @yawp_hover; }
 row:active .dictation { background-color: @yawp_field; }
-.reading {
-  font-family: "Newsreader", serif;
-  font-size: 18.5px;
-  line-height: 1.5;
-  color: @yawp_ink;
-}
+.reading { font-size: 15px; line-height: 1.5; color: @yawp_ink; }
 .meta { font-size: 12.5px; color: @yawp_dim; font-feature-settings: "tnum"; }
 
+.actions { margin: -5px -6px -5px 0; }
 .actions button {
   min-width: 28px;
   min-height: 28px;
   padding: 0;
   border-radius: 7px;
   color: @yawp_dim;
-  opacity: 0;
-  transition: opacity 120ms ease-out;
-}
-row:hover .actions button, row:focus-within .actions button, .actions button:focus-visible {
-  opacity: 1;
 }
 .actions button:hover { background: @yawp_field; color: @yawp_ink; }
-.actions button.starred { color: @yawp_coral; opacity: 1; }
+.dictation .starred { color: @yawp_coral; -gtk-icon-size: 13px; }
 
 button.more {
   margin-top: 24px;
@@ -149,39 +140,7 @@ button.more {
 }
 button.more:hover { color: @yawp_ink; background: @yawp_field; }
 
-/* ── First run, an empty page, a missing model ─────────────── */
-
-.welcome { margin: 92px 14px 40px; }
-.welcome .headline {
-  font-family: "Newsreader", serif;
-  font-size: 42px;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-}
-.welcome .body { font-size: 15px; line-height: 1.55; color: @yawp_dim; margin-top: 12px; }
-.welcome button { margin-top: 28px; }
-.caret {
-  min-width: 3px;
-  min-height: 40px;
-  margin-left: 5px;
-  background: @yawp_coral;
-  animation: caret 1.1s linear infinite;
-}
-@keyframes caret {
-  0% { opacity: 1; }
-  48% { opacity: 1; }
-  52% { opacity: 0; }
-  96% { opacity: 0; }
-  100% { opacity: 1; }
-}
-
-.notice {
-  margin: 18px 0 0;
-  padding: 12px 12px 12px 16px;
-  border-radius: 8px;
-  background: @yawp_field;
-}
-.notice .heading { font-weight: 600; }
+.empty { margin: 26px 12px; color: @yawp_dim; }
 
 /* Buttons: ink for the one that matters, a hairline for the rest. */
 button.ink, button.line {

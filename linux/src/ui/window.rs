@@ -1,6 +1,7 @@
-//! The main window: every dictation, newest first and grouped by day, set
-//! like a page of text. The title bar says what yawp is doing; a first run
-//! offers a model. Click a dictation to copy it; search filters as you type.
+//! The main window, a desk: at the top the voice line and a sentence say
+//! what yawp is doing (and, on a first run, what to do); below, every
+//! dictation, newest first and grouped by day. Click a dictation to copy it;
+//! search filters as you type.
 
 use std::{
     cell::Cell,
@@ -11,6 +12,7 @@ use adw::prelude::*;
 use gtk::{gio, glib, pango};
 use yawp_core::{Dictation, Format, Query, export};
 
+use super::voice::{Mode, VoiceLine};
 use crate::{
     app::{App, Status, now},
     models,
@@ -34,22 +36,14 @@ struct Inner {
     results: gtk::Stack,
     more: gtk::Button,
     limit: Cell<usize>,
-    status: gtk::Label,
-    notice: Notice,
-    welcome: Welcome,
+    desk: Desk,
 }
 
-/// A slim line above the list when there is history but no model to add to it.
-struct Notice {
+/// The top of the window: the voice line, what yawp is doing, and the one
+/// thing to do next when something is needed.
+struct Desk {
     widget: gtk::Box,
-    heading: gtk::Label,
-    body: gtk::Label,
-    button: gtk::Button,
-}
-
-/// The page shown before there is any history: what to do first.
-struct Welcome {
-    widget: gtk::Box,
+    line: VoiceLine,
     title: gtk::Label,
     body: gtk::Label,
     button: gtk::Button,
@@ -83,7 +77,7 @@ impl Window {
             .build();
         search_bar.connect_entry(&search);
 
-        let (header, status, starred_only) = header(&search_bar);
+        let (header, starred_only) = header(&search_bar);
 
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -95,9 +89,7 @@ impl Window {
         more.add_css_class("flat");
         more.add_css_class("more");
         more.set_halign(gtk::Align::Center);
-        let notice = Notice::new();
         let listing = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        listing.append(&notice.widget);
         listing.append(&list);
         listing.append(&more);
         let nothing = adw::StatusPage::builder()
@@ -106,20 +98,27 @@ impl Window {
             .description("Try fewer or different words.")
             .build();
         nothing.add_css_class("compact");
-        let welcome = Welcome::new();
+        let empty = gtk::Label::builder()
+            .label("What you say is kept here, to search, copy and export.")
+            .wrap(true)
+            .xalign(0.0)
+            .build();
+        empty.add_css_class("empty");
+        let desk = Desk::new();
         let results = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .vhomogeneous(false)
             .build();
         results.add_named(&listing, Some("list"));
         results.add_named(&nothing, Some("nothing"));
-        results.add_named(&welcome.widget, Some("welcome"));
+        results.add_named(&empty, Some("empty"));
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         column.set_margin_top(4);
         column.set_margin_bottom(40);
         column.set_margin_start(12);
         column.set_margin_end(12);
+        column.append(&desk.widget);
         column.append(&results);
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -150,9 +149,7 @@ impl Window {
             results,
             more,
             limit: Cell::new(PAGE),
-            status,
-            notice,
-            welcome,
+            desk,
         });
         Inner::connect(&inner, &search_bar);
         inner.refresh();
@@ -173,6 +170,11 @@ impl Window {
 
     pub fn refresh_status(&self) {
         self.inner.refresh_status();
+    }
+
+    /// A microphone reading for the voice line, 0 to 1.
+    pub fn level(&self, level: f32) {
+        self.inner.desk.line.level(level);
     }
 }
 
@@ -274,8 +276,12 @@ impl Inner {
             self.list.append(&self.dictation_row(item, &query));
         }
         self.more.set_visible(selected.len() > self.limit.get());
+        // A search or the star filter is about the list, so the desk steps aside.
+        self.desk
+            .widget
+            .set_visible(query.is_empty() && !self.starred_only.is_active());
         let page = match (self.total(), selected.len()) {
-            (0, _) => "welcome",
+            (0, _) => "empty",
             (_, 0) => "nothing",
             _ => "list",
         };
@@ -283,85 +289,71 @@ impl Inner {
         self.refresh_status();
     }
 
-    /// The status beside the name, and what the first run or a missing model asks for.
+    /// What the desk says: yawp's state, and what a first run or a missing
+    /// model asks for.
     fn refresh_status(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
         let title = |name: &str| models::model(name).map_or(name.to_owned(), |m| m.title.into());
-        for mood in ["live", "busy", "attention"] {
-            self.status.remove_css_class(mood);
-        }
-        let mut missing = None;
+        let desk = &self.desk;
         match app.status() {
-            Status::Loading(model) => {
-                self.status.set_text(&format!("Loading {}", title(&model)));
-            }
-            Status::Ready(model) => {
-                self.status.set_text(&title(&model));
-            }
+            Status::Loading(model) => desk.show(
+                Mode::Resting,
+                "Getting ready.",
+                &format!("Loading {}.", title(&model)),
+                None,
+            ),
+            Status::Ready(model) => desk.show(
+                Mode::Resting,
+                "Ready when you are.",
+                &format!(
+                    "Press your shortcut and speak. {}, on this computer.",
+                    title(&model)
+                ),
+                (self.total() == 0).then_some(("Set up a shortcut", "app.shortcut", false)),
+            ),
+            Status::Recording => desk.show(
+                Mode::Listening,
+                "Listening.",
+                "Stop with your shortcut when you're done.",
+                None,
+            ),
+            Status::Transcribing => desk.show(
+                Mode::Writing,
+                "Writing.",
+                "Turning what you said into text, on this computer.",
+                None,
+            ),
             Status::Unavailable(message) => {
-                missing = Some(message);
-            }
-            Status::Recording => {
-                self.status.set_text("Listening");
-                self.status.add_css_class("live");
-            }
-            Status::Transcribing => {
-                self.status.set_text("Writing");
-                self.status.add_css_class("busy");
+                let none_installed = models::MODELS
+                    .iter()
+                    .all(|model| !models::installed(model.name).unwrap_or(false));
+                if none_installed {
+                    desk.show(
+                        Mode::Off,
+                        "Say it. It's written.",
+                        "yawp types what you say into any window, and everything happens on \
+                         this computer. To begin, download a speech model.",
+                        Some(("Get a model", "app.models", true)),
+                    );
+                    return;
+                }
+                // Said in yawp's own words when the reason is known; otherwise the engine's.
+                let chosen = app.settings().model;
+                let reason = if models::installed(&chosen).unwrap_or(true) {
+                    message
+                } else {
+                    format!("{} isn't downloaded yet.", title(&chosen))
+                };
+                desk.show(
+                    Mode::Off,
+                    "Choose a model.",
+                    &reason,
+                    Some(("Open models", "app.models", true)),
+                );
             }
         }
-        let none_installed = models::MODELS
-            .iter()
-            .all(|model| !models::installed(model.name).unwrap_or(false));
-        let empty = self.total() == 0;
-        self.notice.widget.set_visible(missing.is_some() && !empty);
-        let Some(message) = missing else {
-            self.welcome.show(
-                "Nothing here yet.",
-                "Hold your shortcut, speak, and let go. What you say is typed where you \
-                 were working, and kept here to search, copy and export.",
-                "Set up a shortcut",
-                "app.shortcut",
-                false,
-            );
-            return;
-        };
-        if none_installed {
-            self.status.set_text("Not set up yet");
-            self.welcome.show(
-                "Say it. It's written.",
-                "yawp types what you say into any window, and everything happens on this \
-                 computer. To begin, download a speech model.",
-                "Get a model",
-                "app.models",
-                true,
-            );
-            self.notice.show(
-                "No speech model",
-                "Download one to dictate again.",
-                "Get a model",
-            );
-            return;
-        }
-        self.status.set_text("No model loaded");
-        self.status.add_css_class("attention");
-        // Said in yawp's own words when the reason is known; otherwise the engine's.
-        let chosen = app.settings().model;
-        let reason = if models::installed(&chosen).unwrap_or(true) {
-            message
-        } else {
-            format!("{} isn't downloaded yet.", title(&chosen))
-        };
-        self.welcome.show(
-            "Choose a model.",
-            &reason,
-            "Open models",
-            "app.models",
-            true,
-        );
-        self.notice.show("Choose a model", &reason, "Open models");
     }
 
     fn dictation_row(self: &Rc<Self>, item: &Dictation, query: &Query) -> gtk::ListBoxRow {
@@ -370,15 +362,16 @@ impl Inner {
             .wrap(true)
             .wrap_mode(pango::WrapMode::WordChar)
             .xalign(0.0)
+            .hexpand(true)
+            .valign(gtk::Align::Baseline)
             .build();
         text.add_css_class("reading");
         if !query.is_empty() {
             text.set_attributes(Some(&highlights(&item.text, query)));
         }
         let meta = gtk::Label::builder()
-            .label(format!("{}  ·  {}", clock(item.at), duration(item.seconds)))
-            .xalign(0.0)
-            .hexpand(true)
+            .label(format!("{} · {}", clock(item.at), duration(item.seconds)))
+            .valign(gtk::Align::Baseline)
             .build();
         meta.add_css_class("meta");
 
@@ -399,20 +392,26 @@ impl Inner {
             star.add_css_class("starred");
         }
         let delete = icon_button("user-trash-symbolic", "Delete");
-        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         actions.add_css_class("actions");
         actions.append(&copy);
         actions.append(&star);
         actions.append(&delete);
-
         let byline = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        byline.set_halign(gtk::Align::End);
+        if item.starred {
+            let mark = gtk::Image::from_icon_name("starred-symbolic");
+            mark.add_css_class("starred");
+            mark.set_tooltip_text(Some("Starred"));
+            byline.append(&mark);
+        }
         byline.append(&meta);
-        byline.append(&actions);
-        let block = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let row = gtk::ListBoxRow::new();
+        let block = gtk::Box::new(gtk::Orientation::Horizontal, 20);
         block.add_css_class("dictation");
         block.append(&text);
-        block.append(&byline);
-        let row = gtk::ListBoxRow::builder().child(&block).build();
+        block.append(&swap_on_hover(&row, &byline, &actions));
+        row.set_child(Some(&block));
         row.update_property(&[gtk::accessible::Property::Label(&item.text)]);
 
         let id = item.id;
@@ -552,84 +551,55 @@ impl Inner {
     }
 }
 
-impl Notice {
+impl Desk {
     fn new() -> Self {
-        let heading = gtk::Label::builder().xalign(0.0).build();
-        heading.add_css_class("heading");
-        let body = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .wrap_mode(pango::WrapMode::WordChar)
-            .build();
-        body.add_css_class("dim");
-        let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        text.set_hexpand(true);
-        text.set_valign(gtk::Align::Center);
-        text.append(&heading);
-        text.append(&body);
-        let button = gtk::Button::builder()
-            .action_name("app.models")
-            .valign(gtk::Align::Center)
-            .build();
-        button.add_css_class("line");
-        let widget = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        widget.add_css_class("notice");
-        widget.append(&text);
-        widget.append(&button);
-        widget.set_visible(false);
-        Self {
-            widget,
-            heading,
-            body,
-            button,
-        }
-    }
-
-    fn show(&self, heading: &str, body: &str, action: &str) {
-        self.heading.set_text(heading);
-        self.body.set_text(body);
-        self.button.set_label(action);
-    }
-}
-
-impl Welcome {
-    fn new() -> Self {
+        let line = VoiceLine::new(64, 480, 52, 0.16);
+        line.widget().set_hexpand(true);
         let title = gtk::Label::builder().wrap(true).xalign(0.0).build();
         title.add_css_class("headline");
-        // A text caret blinking after the headline: the moment speech becomes typing.
-        let caret = gtk::Box::builder()
-            .valign(gtk::Align::Center)
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build();
-        caret.add_css_class("caret");
-        let headline = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        headline.append(&title);
-        headline.append(&caret);
         let body = gtk::Label::builder()
             .wrap(true)
             .xalign(0.0)
-            .max_width_chars(52)
+            .max_width_chars(60)
             .halign(gtk::Align::Start)
             .build();
         body.add_css_class("body");
         let button = gtk::Button::builder().halign(gtk::Align::Start).build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        widget.add_css_class("welcome");
-        widget.append(&headline);
+        widget.add_css_class("desk");
+        widget.append(line.widget());
+        widget.append(&title);
         widget.append(&body);
         widget.append(&button);
         Self {
             widget,
+            line,
             title,
             body,
             button,
         }
     }
 
-    fn show(&self, title: &str, body: &str, action: &str, target: &str, primary: bool) {
+    /// Shows `title` and `body` over the line in `mode`, and the button
+    /// `(label, action, primary)` if there is something to do.
+    fn show(&self, mode: Mode, title: &str, body: &str, action: Option<(&str, &str, bool)>) {
+        self.line.set_mode(mode);
+        for mood in ["listening", "writing", "off"] {
+            self.widget.remove_css_class(mood);
+        }
+        match mode {
+            Mode::Listening => self.widget.add_css_class("listening"),
+            Mode::Writing => self.widget.add_css_class("writing"),
+            Mode::Off => self.widget.add_css_class("off"),
+            Mode::Resting | Mode::Done => {}
+        }
         self.title.set_text(title);
         self.body.set_text(body);
-        self.button.set_label(action);
+        self.button.set_visible(action.is_some());
+        let Some((label, target, primary)) = action else {
+            return;
+        };
+        self.button.set_label(label);
         self.button.set_action_name(Some(target));
         let (on, off) = if primary {
             ("ink", "line")
@@ -641,25 +611,22 @@ impl Welcome {
     }
 }
 
-/// The title bar: the name and what yawp is doing on the left; search, the
-/// star filter and the menu on the right.
-fn header(search_bar: &gtk::SearchBar) -> (adw::HeaderBar, gtk::Label, gtk::ToggleButton) {
+/// The title bar: the app's mark and name on the left; search, the star
+/// filter and the menu on the right.
+fn header(search_bar: &gtk::SearchBar) -> (adw::HeaderBar, gtk::ToggleButton) {
     let header = adw::HeaderBar::builder()
         .title_widget(&gtk::Box::new(gtk::Orientation::Horizontal, 0))
         .build();
-    let wordmark = gtk::Label::builder()
-        .label("yawp")
-        .valign(gtk::Align::Baseline)
+    let mark = gtk::Image::builder()
+        .icon_name(crate::app::APP_ID)
+        .pixel_size(20)
+        .accessible_role(gtk::AccessibleRole::Presentation)
         .build();
+    let wordmark = gtk::Label::new(Some("yawp"));
     wordmark.add_css_class("wordmark");
-    let status = gtk::Label::builder()
-        .xalign(0.0)
-        .valign(gtk::Align::Baseline)
-        .build();
-    status.add_css_class("status");
-    let name = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let name = gtk::Box::new(gtk::Orientation::Horizontal, 9);
+    name.append(&mark);
     name.append(&wordmark);
-    name.append(&status);
     header.pack_start(&name);
 
     let menu = gio::Menu::new();
@@ -700,20 +667,21 @@ fn header(search_bar: &gtk::SearchBar) -> (adw::HeaderBar, gtk::Label, gtk::Togg
         .bidirectional()
         .build();
     header.pack_end(&search_toggle);
-    (header, status, starred_only)
+    (header, starred_only)
 }
 
 /// A day's heading: its name set large, the date beside it in small type.
 fn day_row(at: i64) -> gtk::ListBoxRow {
     let (title, date) = day_heading(at);
     let name = gtk::Label::builder()
-        .label(&title)
+        .label(title.to_uppercase())
         .xalign(0.0)
         .valign(gtk::Align::Baseline)
         .build();
     name.add_css_class("name");
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     line.add_css_class("day");
+    line.update_property(&[gtk::accessible::Property::Label(&title)]);
     line.append(&name);
     if !date.is_empty() {
         let date = gtk::Label::builder()
@@ -730,6 +698,35 @@ fn day_row(at: i64) -> gtk::ListBoxRow {
         .selectable(false)
         .focusable(false)
         .build()
+}
+
+/// Shows `rest` normally and `active` in its place while the pointer or
+/// keyboard focus is on `row`: the time gives way to the row's buttons.
+fn swap_on_hover(row: &gtk::ListBoxRow, rest: &gtk::Box, active: &gtk::Box) -> gtk::Stack {
+    let slot = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(120)
+        .valign(gtk::Align::Start)
+        .build();
+    slot.add_named(rest, Some("rest"));
+    slot.add_named(active, Some("active"));
+    let hover = gtk::EventControllerMotion::new();
+    let shown = slot.clone();
+    hover.connect_enter(move |_, _, _| shown.set_visible_child_name("active"));
+    let shown = slot.clone();
+    hover.connect_leave(move |_| shown.set_visible_child_name("rest"));
+    row.add_controller(hover);
+    let focus = gtk::EventControllerFocus::new();
+    let shown = slot.clone();
+    focus.connect_contains_focus_notify(move |focus| {
+        shown.set_visible_child_name(if focus.contains_focus() {
+            "active"
+        } else {
+            "rest"
+        });
+    });
+    row.add_controller(focus);
+    slot
 }
 
 fn icon_button(icon: &str, label: &str) -> gtk::Button {
