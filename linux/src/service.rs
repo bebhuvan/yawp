@@ -24,7 +24,9 @@ use std::{
 };
 
 use cpal::Stream;
-use yawp_core::{Engine, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, for_typing};
+use yawp_core::{
+    Engine, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, for_typing, replace_words,
+};
 
 use crate::{
     capture,
@@ -100,6 +102,8 @@ enum Job {
     /// Finish the dictation and send back its text, length in samples and model.
     End(Sender<Result<(String, usize, String), String>>),
     Abort,
+    /// Words to replace in every finished dictation from now on.
+    Words(Vec<(String, String)>),
 }
 
 /// Whether dictation can start: `Err` holds why not (no model, or still loading).
@@ -159,6 +163,13 @@ impl Service {
             })?;
         eprintln!("yawp: listening on {}", path.display());
         Ok(Self { jobs, _lock: lock })
+    }
+
+    /// Replaces these words in every dictation that finishes from now on.
+    pub fn set_words(&self, words: Vec<(String, String)>) {
+        if self.jobs.send(Job::Words(words)).is_err() {
+            eprintln!("yawp: {TRANSCRIBER_GONE}");
+        }
     }
 
     /// Loads a different model or settings once the current dictation, if any, ends.
@@ -535,6 +546,7 @@ fn transcribe(
     let mut fault = None;
     // A change that arrives mid-dictation waits for it to end, so it is not lost.
     let mut pending: Option<Config> = None;
+    let mut words = Vec::new();
     for job in inbox {
         match job {
             Job::Configure(config) => {
@@ -578,7 +590,13 @@ fn transcribe(
                         let samples = dictation.samples();
                         dictation
                             .finish(&l.engine, &mut l.detector)
-                            .map(|text| (text, samples, l.config.model.clone()))
+                            .map(|text| {
+                                (
+                                    replace_words(&text, &words),
+                                    samples,
+                                    l.config.model.clone(),
+                                )
+                            })
                             .map_err(|e| e.to_string())
                     }
                     // Recording only starts with a model loaded, and a reload waits
@@ -589,6 +607,7 @@ fn transcribe(
                 drop(reply.send(result));
             }
             Job::Abort => live = None,
+            Job::Words(new) => words = new,
         }
         if live.is_none()
             && let Some(config) = pending.take()

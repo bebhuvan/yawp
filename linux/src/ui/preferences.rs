@@ -40,6 +40,7 @@ impl Preferences {
         dialog.add(&general(app));
         let (page, models) = models_page(app);
         dialog.add(&page);
+        dialog.add(&super::words::page(app));
         dialog.add(&shortcut_page());
         let preferences = Self {
             app: Rc::downgrade(app),
@@ -451,6 +452,7 @@ fn shortcut_page() -> adw::PreferencesPage {
         ("Stop and type", "yawp stop"),
         ("Start or stop with one key", "yawp toggle"),
         ("Throw the recording away", "yawp cancel"),
+        ("Record a note into history, or stop it", "yawp note"),
         ("Open this window", "yawp"),
     ] {
         commands.add(&command_row(title, command));

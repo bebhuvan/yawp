@@ -5,6 +5,7 @@ pub mod about;
 pub mod indicator;
 pub mod preferences;
 pub mod window;
+pub mod words;
 
 use gtk::{gdk, glib, prelude::*};
 use pango::prelude::FontMapExt;

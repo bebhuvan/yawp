@@ -145,6 +145,7 @@ pub fn run(show: bool) -> io::Result<()> {
     };
     let (events, inbox) = async_channel::unbounded();
     let service = Service::start(config(&settings), events)?;
+    service.set_words(words(&settings));
 
     let gtk = adw::Application::builder()
         .application_id(APP_ID)
@@ -194,6 +195,14 @@ fn show_appearance(appearance: Appearance) {
         Appearance::Light => adw::ColorScheme::ForceLight,
         Appearance::Dark => adw::ColorScheme::ForceDark,
     });
+}
+
+fn words(settings: &Settings) -> Vec<(String, String)> {
+    settings
+        .replacements
+        .iter()
+        .map(|r| (r.from.clone(), r.to.clone()))
+        .collect()
 }
 
 fn config(settings: &Settings) -> Config {
@@ -370,6 +379,9 @@ impl App {
         }
         if after.keep != before.keep {
             self.prune_history();
+        }
+        if after.replacements != before.replacements {
+            self.service.set_words(words(&after));
         }
         if after.appearance != before.appearance {
             show_appearance(after.appearance);
