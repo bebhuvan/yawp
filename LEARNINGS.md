@@ -42,3 +42,6 @@ Things that were not obvious and cost time. Add to it when something surprises y
 - **Voice detection decides where to cut, not what to keep.** Decoding only the detector's speech
   segments raised the word error rate by a quarter; quiet words fall below its threshold. Decoding
   contiguous chunks cut at its pauses recovered almost all of it (DECISIONS.md D15).
+- **The fastest app is mostly the one that does less after the key is released.** Other apps
+  spend 60 to 600 ms on fixed sleeps, clipboard settling, file writes and database writes before
+  any text appears (DECISIONS.md D17). Measure the whole path, not just the model.

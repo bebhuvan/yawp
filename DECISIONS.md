@@ -160,3 +160,35 @@ decoder threads: 2 gave 4x real time, 4 gave 10x, 6 and 8 only 11x and 12x, 12 f
 (efficiency cores and contention). These figures were taken on mains power, balanced power
 profile, with other heavy work running (load average 5 to 30); they are to be re-measured on a
 quiet machine for publication.
+
+## D17. What three other dictation apps taught us (code read 2026-12-13, not run)
+
+Read-only study of Handy (cjpais/Handy 0.10.3), Hex (anomalyco/hex) and Muesli (Muesli-HQ).
+Their numbers come from their own repos and issues and were not reproduced here.
+
+| | Handy | Hex | Muesli (Android) | yawp |
+| --- | --- | --- | --- | --- |
+| Code / crates | 66k lines, 855 crates, webview | 610k lines Rust, 880 crates | 14k Kotlin, prebuilt .so files | 1k lines, 33 runtime crates |
+| Decoding | after key release unless the model streams | streaming model, chunks at 650 ms pauses | whole recording after stop; partials re-decode all audio every 4 s | chunks at 0.4 s pauses while speaking |
+| Fixed delays after release | 60 ms paste sleep, WAV write and re-read, database write | 40-600 ms release tail, 250 ms modifier grace, 100 ms paste settle | full decode | none |
+| Text insertion | clipboard + Shift+Insert, restored after 500 ms | clipboard + Ctrl+V, restored after 500 ms | IME commit | wtype types directly; clipboard untouched |
+| Model idle unload | after 5 min by default | optional | no | never |
+| `unsafe` in own code | 57 | about 1,100, lint allowed | n/a | 0, forbidden |
+| Network | update check on by default | update check hourly | telemetry on by default | none |
+
+Adopted or noted:
+- Keep typing directly and leave the clipboard alone: both desktop apps paste through the clipboard
+  and fight races, clipboard managers recording transcripts (Handy #2072), and restore delays.
+- Hyprland merges modifiers still held from the hotkey into virtual-keyboard input (Hex waits for
+  their release). yawp's README already advises a key without modifiers; a release wait may be
+  needed if users bind chords.
+- Hex keeps the microphone open for 450 ms of pre-roll. Not adopted: yawp opens the microphone only
+  while recording, and an always-on microphone is a privacy cost the user did not choose.
+- Both use the GPU (Vulkan); yawp is CPU only. To be measured, not assumed: Handy reports Vulkan
+  about 30 % slower than CPU on some machines (#1884) and a 19x slower CPU fallback after a GPU hang
+  (Hex #856). Hex #3698 reports a pure-Rust wgpu Parakeet 3.2x faster than ggml on the same model.
+- Android (Muesli): one preloaded recognizer per process, memory checked before loading, a cap on
+  recording length, audio kept in chunks rather than one growing buffer. Avoid re-decoding all
+  audio for partial text.
+- A pure-Rust engine (parakeet-rs on burn) would remove ONNX Runtime's C++ from yawp. It needs fp32
+  models (about 4x the memory of int8); to be benchmarked against the current engine before choosing.
