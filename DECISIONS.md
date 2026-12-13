@@ -372,3 +372,21 @@ starred, because starred items survive every history setting (a note exists nowh
 while a hotkey dictation is running, the button stops it and keeps it as a note, for the same
 reason. The pill says "Saved". Rejected: a button that types after a delay (guesswork about
 focus), and notes outside history (a second store to search and export).
+
+## D30. Text is pasted, not typed (amends D8 and D24)
+
+On the owner's Hyprland desktop, typing a dictation key by key with `wtype` lost letters: every
+"g" and "f" of one 209-character dictation went missing, while history held the right text. It
+also took 1.2 s, the largest part of the wait after speaking, which D8 named as the reason to
+replace it. Now yawp saves what the clipboard and primary selection hold, puts the text on
+both, presses Shift+Insert once with `wtype`, waits 250 ms, and puts the old contents back.
+Shift+Insert pastes in GTK, Qt, browsers and Electron apps, and in terminals (from the primary
+selection), which answers D8's objection that terminals paste with Ctrl+Shift+V. Checked in a
+sandbox with Chromium and foot, including the restore.
+
+Costs: `wl-clipboard` becomes a runtime dependency (packaged everywhere; without it yawp falls
+back to typing); a clipboard manager may record dictations (they are already in yawp's history on
+the same machine); a selection over 32 MiB is not restored. Rejected: finding which keys
+Hyprland swallows (it varies with each dictation's letters, so a fix would be fragile), a
+native virtual-keyboard client (same protocol, same risk), and `ydotool` (needs a root daemon).
+Handy pastes the same way by default.

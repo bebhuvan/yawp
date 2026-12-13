@@ -39,15 +39,15 @@ How these were chosen, and what was measured and rejected, is in
 
 ## Install (Linux)
 
-Needs a Wayland desktop, PipeWire, `wtype` and Pango 1.56 or newer (Debian 13, Arch). To build:
+Needs a Wayland desktop, PipeWire, `wtype`, `wl-clipboard` and Pango 1.56 or newer (Debian 13, Arch). To build:
 Rust, `clang`, and the PipeWire, GTK 4, libadwaita and gtk4-layer-shell development files.
 
 ```bash
 # Arch
-sudo pacman -S --needed rust clang pipewire wtype gtk4 libadwaita gtk4-layer-shell
+sudo pacman -S --needed rust clang pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
 # Debian 13 / Ubuntu 25.10+
 sudo apt install rustup clang libclang-dev pkg-config libpipewire-0.3-dev libasound2-dev \
-  libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype
+  libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype wl-clipboard
 ```
 
 ```bash
