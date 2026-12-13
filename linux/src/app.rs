@@ -19,14 +19,29 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use crate::{
+    control::{self, Command},
     history::History,
     models, paths, save,
-    service::{Config, Event, Service},
+    service::{Config, Event, Outcome, Service},
     settings::Settings,
     ui,
 };
 
 pub const APP_ID: &str = "io.github.bebhuvan.Yawp";
+
+/// The window's record button. It goes through the control socket like a
+/// hotkey, so the one thread that owns the microphone decides; waiting for the
+/// text happens off the main thread. Failures the user must see arrive as events.
+fn record_note() {
+    let sent = std::thread::Builder::new().name("note".into()).spawn(|| {
+        if let Err(e) = control::send(Command::Note) {
+            eprintln!("yawp: note: {e}");
+        }
+    });
+    if let Err(e) = sent {
+        eprintln!("yawp: note: {e}");
+    }
+}
 
 /// What the speech engine is doing, as the window shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +255,7 @@ impl App {
         action("models", |app| app.show_preferences(Some("models")));
         action("shortcut", |app| app.show_preferences(Some("shortcut")));
         action("about", ui::about::show);
+        action("note", |_| record_note());
         action("quit", |app| app.gtk.quit());
         self.gtk
             .set_accels_for_action("app.preferences", &["<Control>comma"]);
@@ -436,40 +452,12 @@ impl App {
                     indicator.transcribing();
                 }
             }
-            Event::Typed {
+            Event::Finished {
                 text,
                 seconds,
                 model,
-                typing_error,
-            } => {
-                self.set_status(self.engine.borrow().clone());
-                let kept = !text.is_empty()
-                    && self.settings.borrow().keep.max_age() != Some(0)
-                    && self
-                        .change_history(|history| history.add(now(), seconds, &model, &text))
-                        .is_some();
-                if kept {
-                    self.refresh_window();
-                }
-                match typing_error {
-                    None => {
-                        if let Some(indicator) = indicator {
-                            indicator.done(!text.is_empty());
-                        }
-                    }
-                    Some(error) => {
-                        if let Some(indicator) = indicator {
-                            indicator.failed();
-                        }
-                        let saved = if kept {
-                            "It is saved in yawp's history."
-                        } else {
-                            "History is off, so it was not kept."
-                        };
-                        self.toast(&format!("Could not type the text ({error}). {saved}"));
-                    }
-                }
-            }
+                outcome,
+            } => self.finished(&text, seconds, &model, outcome, indicator),
             Event::Cancelled => {
                 self.set_status(self.engine.borrow().clone());
                 if let Some(indicator) = indicator {
@@ -484,6 +472,62 @@ impl App {
                 self.toast(&message);
             }
             Event::Show => self.show_window(),
+        }
+    }
+
+    /// Keeps a finished dictation in history and says what became of it.
+    fn finished(
+        self: &Rc<Self>,
+        text: &str,
+        seconds: f32,
+        model: &str,
+        outcome: Outcome,
+        indicator: Option<&ui::indicator::Indicator>,
+    ) {
+        self.set_status(self.engine.borrow().clone());
+        let note = outcome == Outcome::Note;
+        // A note exists only in history, so it is starred: starred dictations
+        // are kept whatever the history setting is.
+        let kept = !text.is_empty()
+            && (note || self.settings.borrow().keep.max_age() != Some(0))
+            && self
+                .change_history(|history| {
+                    let item = history.add(now(), seconds, model, text)?;
+                    if note {
+                        history.set_starred(item.id, true)?;
+                    }
+                    Ok(item)
+                })
+                .is_some();
+        if kept {
+            self.refresh_window();
+        }
+        match outcome {
+            Outcome::Typed => {
+                if let Some(indicator) = indicator {
+                    indicator.done(!text.is_empty());
+                }
+            }
+            Outcome::Note => {
+                if let Some(indicator) = indicator {
+                    if kept {
+                        indicator.saved();
+                    } else {
+                        indicator.done(false);
+                    }
+                }
+            }
+            Outcome::NotTyped(error) => {
+                if let Some(indicator) = indicator {
+                    indicator.failed();
+                }
+                let saved = if kept {
+                    "It is saved in yawp's history."
+                } else {
+                    "History is off, so it was not kept."
+                };
+                self.toast(&format!("Could not type the text ({error}). {saved}"));
+            }
         }
     }
 

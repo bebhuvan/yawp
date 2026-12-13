@@ -332,3 +332,6 @@ window.indicator { background: none; }
 .indicator .pill.quiet .wave, .indicator .pill.quiet .label { color: #a39f97; }
 .indicator .note { color: #a39f97; font-weight: 500; }
 .indicator .pill.bad .label { color: #ffa48a; }
+
+/* The record button turns coral only while it is recording. */
+headerbar button.tool.record.live { color: @yawp_coral; }

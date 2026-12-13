@@ -156,6 +156,13 @@ impl Indicator {
         self.hide_after(Duration::from_millis(900));
     }
 
+    /// A note went into history; nothing was typed.
+    pub fn saved(&self) {
+        self.wave.borrow_mut().mode = Mode::Resting;
+        self.show(Some("ok"), Some("Saved"), None);
+        self.hide_after(Duration::from_millis(900));
+    }
+
     pub fn failed(&self) {
         self.show(
             Some("bad"),

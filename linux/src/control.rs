@@ -20,16 +20,20 @@ pub enum Command {
     Toggle,
     /// Stop and throw the recording away.
     Cancel,
+    /// Start a note if idle, otherwise stop; a note is kept in history and
+    /// never typed (the window's record button).
+    Note,
     /// Open the window (what running `yawp` alone does when the app is already running).
     Show,
 }
 
 impl Command {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Start,
         Self::Stop,
         Self::Toggle,
         Self::Cancel,
+        Self::Note,
         Self::Show,
     ];
 
@@ -39,6 +43,7 @@ impl Command {
             Self::Stop => "stop",
             Self::Toggle => "toggle",
             Self::Cancel => "cancel",
+            Self::Note => "note",
             Self::Show => "show",
         }
     }

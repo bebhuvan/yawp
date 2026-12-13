@@ -81,6 +81,9 @@ bindr = , F9, exec, yawp stop
 ```
 
 Or one key that toggles: `bind = , F9, exec, yawp toggle`. `yawp cancel` throws a recording away.
+Toggling suits hands-free dictation: tap, walk away (Bluetooth earbuds work as the microphone),
+tap again. A recording stops itself after 10 minutes. The text is typed into whatever window is
+in front when it stops; it is always in history too.
 Prefer a key without modifiers: text typed while a modifier is still held could trigger shortcuts.
 
 ## Use
@@ -90,12 +93,14 @@ Prefer a key without modifiers: text typed while a modifier is still held could 
 | `yawp` | Open the window, starting yawp if it is not running |
 | `yawp daemon` | Run in the background, waiting for the shortcut (what the login service runs) |
 | `yawp start` / `stop` / `toggle` / `cancel` | Control the running yawp |
+| `yawp note` | Start a note, or stop and save it: kept (starred) in history, never typed |
 | `yawp fetch [NAME...]` | List models, or download and verify them |
 | `yawp transcribe FILE.wav...` | Print the text of 16 kHz WAV files |
 | `yawp bench [--live [--pause S]] DIR` | Accuracy and speed over `DIR/*.wav` with `.txt` references |
 
-In the window: type to search (every word must match), click a dictation to copy it, star the ones
-to keep, and export what is shown as Markdown, plain text, JSON or CSV from the menu.
+In the window, the record button (top right) records a **note**: nothing is typed, the text goes
+straight into history, starred so the history setting never removes it. Type to search (every word must match), click a
+dictation to copy it, star the ones to keep, and export what is shown as Markdown, plain text, JSON or CSV from the menu.
 
 | File | Holds |
 | --- | --- |

@@ -53,18 +53,34 @@ pub enum Event {
     Level(f32),
     Transcribing,
     /// A dictation finished (the text may be empty when nothing was said).
-    /// When typing it failed, `typing_error` says why; the text is still here,
-    /// so the app can keep it.
-    Typed {
+    /// The text is here whatever became of it, so the app can keep it.
+    Finished {
         text: String,
         seconds: f32,
         model: String,
-        typing_error: Option<String>,
+        outcome: Outcome,
     },
     Cancelled,
     Failed(String),
     /// A client asked to open the window.
     Show,
+}
+
+/// What became of a finished dictation's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    Typed,
+    /// Typing failed, for this reason.
+    NotTyped(String),
+    /// A note: kept in history, never typed.
+    Note,
+}
+
+/// The open microphone, and whether what it records is a note.
+struct OpenMic {
+    /// Only held: dropping it closes the microphone.
+    _stream: Stream,
+    note: bool,
 }
 
 /// Which model to run and how.
@@ -189,7 +205,7 @@ impl Failure {
 
 fn serve(
     connection: &UnixStream,
-    microphone: &mut Option<Stream>,
+    microphone: &mut Option<OpenMic>,
     jobs: &Sender<Job>,
     events: &async_channel::Sender<Event>,
     availability: &Availability,
@@ -240,8 +256,14 @@ const TRANSCRIBER_GONE: &str = "the transcriber has stopped; restart yawp";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Show,
-    Record,
-    Finish,
+    Record {
+        note: bool,
+    },
+    /// `note` makes the recording a note even if it began as a dictation: the
+    /// record button is in yawp's own window, where typing would land.
+    Finish {
+        note: bool,
+    },
     Cancel,
     Nothing,
 }
@@ -251,14 +273,17 @@ enum Step {
 fn decide(command: Command, recording: bool, ready: Result<(), String>) -> Result<Step, Failure> {
     match (command, recording) {
         (Command::Show, _) => Ok(Step::Show),
-        (Command::Start | Command::Toggle, false) => match ready {
-            Ok(()) => Ok(Step::Record),
+        (Command::Start | Command::Toggle | Command::Note, false) => match ready {
+            Ok(()) => Ok(Step::Record {
+                note: command == Command::Note,
+            }),
             // Opening the mic now would record audio no model can turn into text.
             Err(why) => Err(Failure::Shown(why)),
         },
         // A key held down repeats; the recording already running is the right one.
         (Command::Start, true) => Err(Failure::Quiet("already recording".into())),
-        (Command::Stop | Command::Toggle, true) => Ok(Step::Finish),
+        (Command::Stop | Command::Toggle, true) => Ok(Step::Finish { note: false }),
+        (Command::Note, true) => Ok(Step::Finish { note: true }),
         (Command::Stop, false) => Err(Failure::Quiet("not recording".into())),
         (Command::Cancel, true) => Ok(Step::Cancel),
         (Command::Cancel, false) => Ok(Step::Nothing),
@@ -267,7 +292,7 @@ fn decide(command: Command, recording: bool, ready: Result<(), String>) -> Resul
 
 fn carry_out(
     step: Step,
-    microphone: &mut Option<Stream>,
+    microphone: &mut Option<OpenMic>,
     jobs: &Sender<Job>,
     events: &async_channel::Sender<Event>,
 ) -> Result<&'static str, Failure> {
@@ -280,7 +305,7 @@ fn carry_out(
             emit(events, Event::Show);
             Ok("shown")
         }
-        Step::Record => {
+        Step::Record { note } => {
             send(Job::Begin)?;
             // A failed send means the transcriber is gone; `End` reports that to the user.
             let audio = jobs.clone();
@@ -295,7 +320,10 @@ fn carry_out(
             );
             match stream {
                 Ok(stream) => {
-                    *microphone = Some(stream);
+                    *microphone = Some(OpenMic {
+                        _stream: stream,
+                        note,
+                    });
                     emit(events, Event::Recording);
                     Ok("recording")
                 }
@@ -307,37 +335,7 @@ fn carry_out(
                 }
             }
         }
-        Step::Finish => {
-            let stopped = Instant::now();
-            // Dropping waits for the audio thread, so no audio can follow `End`.
-            drop(microphone.take());
-            emit(events, Event::Transcribing);
-            let (reply, result) = mpsc::channel();
-            send(Job::End(reply))?;
-            let (text, samples, model) = result
-                .recv()
-                .map_err(|_| TRANSCRIBER_GONE.to_owned())
-                .and_then(|result| result)
-                .map_err(Failure::Shown)?;
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "sample counts are far below 2^52"
-            )]
-            let seconds = samples as f32 / SAMPLE_RATE as f32;
-            let waited = stopped.elapsed();
-            deliver(&for_typing(&text), seconds, model, events, |text| {
-                let typing = Instant::now();
-                let typed = typing::type_text(text);
-                // Durations and sizes only: the text itself may be private and is never logged.
-                eprintln!(
-                    "yawp: {seconds:.1} s audio, wait {} ms, type {} ms, {} chars",
-                    waited.as_millis(),
-                    typing.elapsed().as_millis(),
-                    text.chars().count()
-                );
-                typed
-            })
-        }
+        Step::Finish { note } => finish(note, microphone, jobs, events),
         Step::Cancel => {
             drop(microphone.take());
             send(Job::Abort)?;
@@ -346,6 +344,61 @@ fn carry_out(
         }
         Step::Nothing => Ok("cancelled"),
     }
+}
+
+/// Stops the microphone, waits for the text and hands it on: typed, or kept
+/// as a note.
+fn finish(
+    note: bool,
+    microphone: &mut Option<OpenMic>,
+    jobs: &Sender<Job>,
+    events: &async_channel::Sender<Event>,
+) -> Result<&'static str, Failure> {
+    let send = |job| {
+        jobs.send(job)
+            .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))
+    };
+    let stopped = Instant::now();
+    // Dropping waits for the audio thread, so no audio can follow `End`.
+    let note = microphone.take().is_some_and(|live| live.note) || note;
+    emit(events, Event::Transcribing);
+    let (reply, result) = mpsc::channel();
+    send(Job::End(reply))?;
+    let (text, samples, model) = result
+        .recv()
+        .map_err(|_| TRANSCRIBER_GONE.to_owned())
+        .and_then(|result| result)
+        .map_err(Failure::Shown)?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample counts are far below 2^52"
+    )]
+    let seconds = samples as f32 / SAMPLE_RATE as f32;
+    let waited = stopped.elapsed();
+    if note {
+        emit(
+            events,
+            Event::Finished {
+                text: text.trim().to_owned(),
+                seconds,
+                model,
+                outcome: Outcome::Note,
+            },
+        );
+        return Ok("saved");
+    }
+    deliver(&for_typing(&text), seconds, model, events, |text| {
+        let typing = Instant::now();
+        let typed = typing::type_text(text);
+        // Durations and sizes only: the text itself may be private and is never logged.
+        eprintln!(
+            "yawp: {seconds:.1} s audio, wait {} ms, type {} ms, {} chars",
+            waited.as_millis(),
+            typing.elapsed().as_millis(),
+            text.chars().count()
+        );
+        typed
+    })
 }
 
 /// Types a finished dictation and hands it to the app either way: text that
@@ -360,11 +413,13 @@ fn deliver(
     let typed = type_text(text).map_err(|e| e.to_string());
     emit(
         events,
-        Event::Typed {
+        Event::Finished {
             text: text.trim_end().to_owned(),
             seconds,
             model,
-            typing_error: typed.clone().err(),
+            outcome: typed
+                .clone()
+                .map_or_else(Outcome::NotTyped, |()| Outcome::Typed),
         },
     );
     // The app shows the typing failure itself, with what became of the text.
@@ -547,7 +602,7 @@ fn transcribe(
 mod tests {
     use std::io;
 
-    use super::{Event, Failure, Step, decide, deliver, loudness};
+    use super::{Event, Failure, Outcome, Step, decide, deliver, loudness};
     use crate::control::Command;
 
     const READY: Result<(), String> = Ok(());
@@ -558,14 +613,20 @@ mod tests {
 
     #[test]
     fn starting_without_a_model_is_shown_and_never_opens_the_mic() {
-        for command in [Command::Start, Command::Toggle] {
+        for command in [Command::Start, Command::Toggle, Command::Note] {
             assert_eq!(
                 decide(command, false, no_model()),
                 Err(Failure::Shown("no model".into()))
             );
         }
-        assert_eq!(decide(Command::Start, false, READY), Ok(Step::Record));
-        assert_eq!(decide(Command::Toggle, false, READY), Ok(Step::Record));
+        assert_eq!(
+            decide(Command::Start, false, READY),
+            Ok(Step::Record { note: false })
+        );
+        assert_eq!(
+            decide(Command::Toggle, false, READY),
+            Ok(Step::Record { note: false })
+        );
     }
 
     #[test]
@@ -584,16 +645,39 @@ mod tests {
     #[test]
     fn a_recording_ends_whether_or_not_a_model_is_still_loaded() {
         for ready in [READY, no_model()] {
-            assert_eq!(decide(Command::Stop, true, ready.clone()), Ok(Step::Finish));
+            assert_eq!(
+                decide(Command::Stop, true, ready.clone()),
+                Ok(Step::Finish { note: false })
+            );
             assert_eq!(
                 decide(Command::Toggle, true, ready.clone()),
-                Ok(Step::Finish)
+                Ok(Step::Finish { note: false })
             );
             assert_eq!(
                 decide(Command::Cancel, true, ready.clone()),
                 Ok(Step::Cancel)
             );
             assert_eq!(decide(Command::Show, true, ready), Ok(Step::Show));
+        }
+    }
+
+    #[test]
+    fn the_record_button_starts_a_note() {
+        assert_eq!(
+            decide(Command::Note, false, READY),
+            Ok(Step::Record { note: true })
+        );
+    }
+
+    #[test]
+    fn the_record_button_never_types_into_yawps_own_window() {
+        // Even a dictation started by the shortcut ends as a note when the
+        // button stops it, and a model unloading meanwhile does not matter.
+        for ready in [READY, no_model()] {
+            assert_eq!(
+                decide(Command::Note, true, ready),
+                Ok(Step::Finish { note: true })
+            );
         }
     }
 
@@ -606,11 +690,11 @@ mod tests {
         assert!(matches!(outcome, Err(Failure::Quiet(_))));
         assert_eq!(
             inbox.try_recv(),
-            Ok(Event::Typed {
+            Ok(Event::Finished {
                 text: "hello".into(),
                 seconds: 1.5,
                 model: "m".into(),
-                typing_error: Some("wtype is not installed".into()),
+                outcome: Outcome::NotTyped("wtype is not installed".into()),
             })
         );
     }
@@ -624,8 +708,8 @@ mod tests {
         );
         assert!(matches!(
             inbox.try_recv(),
-            Ok(Event::Typed {
-                typing_error: None,
+            Ok(Event::Finished {
+                outcome: Outcome::Typed,
                 ..
             })
         ));

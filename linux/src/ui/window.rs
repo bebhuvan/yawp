@@ -35,6 +35,7 @@ struct Inner {
     more: gtk::Button,
     limit: Cell<usize>,
     status: gtk::Label,
+    record: gtk::Button,
     notice: Notice,
     welcome: Welcome,
 }
@@ -83,7 +84,7 @@ impl Window {
             .build();
         search_bar.connect_entry(&search);
 
-        let (header, status, starred_only) = header(&search_bar);
+        let top = header(&search_bar);
 
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -135,7 +136,7 @@ impl Window {
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&scrolled));
         let view = adw::ToolbarView::new();
-        view.add_top_bar(&header);
+        view.add_top_bar(&top.bar);
         view.add_top_bar(&search_bar);
         view.set_content(Some(&toasts));
         window.set_content(Some(&view));
@@ -146,11 +147,12 @@ impl Window {
             toasts,
             list,
             search,
-            starred_only,
+            starred_only: top.starred_only,
             results,
             more,
             limit: Cell::new(PAGE),
-            status,
+            status: top.status,
+            record: top.record,
             notice,
             welcome,
         });
@@ -284,6 +286,27 @@ impl Inner {
     }
 
     /// The status beside the name, and what the first run or a missing model asks for.
+    /// The record button starts a note, and stops whatever is recording.
+    fn show_record(&self, status: &Status) {
+        let recording = *status == Status::Recording;
+        let (icon, label) = if recording {
+            ("media-playback-stop-symbolic", "Stop and save the note")
+        } else {
+            ("media-record-symbolic", "Record a note")
+        };
+        self.record.set_icon_name(icon);
+        self.record.set_tooltip_text(Some(label));
+        self.record
+            .update_property(&[gtk::accessible::Property::Label(label)]);
+        self.record
+            .set_sensitive(matches!(status, Status::Ready(_) | Status::Recording));
+        if recording {
+            self.record.add_css_class("live");
+        } else {
+            self.record.remove_css_class("live");
+        }
+    }
+
     fn refresh_status(&self) {
         let Some(app) = self.app.upgrade() else {
             return;
@@ -293,7 +316,9 @@ impl Inner {
             self.status.remove_css_class(mood);
         }
         let mut missing = None;
-        match app.status() {
+        let status = app.status();
+        self.show_record(&status);
+        match status {
             Status::Loading(model) => {
                 self.status.set_text(&format!("Loading {}", title(&model)));
             }
@@ -643,7 +668,14 @@ impl Welcome {
 
 /// The title bar: the name and what yawp is doing on the left; search, the
 /// star filter and the menu on the right.
-fn header(search_bar: &gtk::SearchBar) -> (adw::HeaderBar, gtk::Label, gtk::ToggleButton) {
+struct Header {
+    bar: adw::HeaderBar,
+    status: gtk::Label,
+    record: gtk::Button,
+    starred_only: gtk::ToggleButton,
+}
+
+fn header(search_bar: &gtk::SearchBar) -> Header {
     let header = adw::HeaderBar::builder()
         .title_widget(&gtk::Box::new(gtk::Orientation::Horizontal, 0))
         .build();
@@ -700,7 +732,23 @@ fn header(search_bar: &gtk::SearchBar) -> (adw::HeaderBar, gtk::Label, gtk::Togg
         .bidirectional()
         .build();
     header.pack_end(&search_toggle);
-    (header, status, starred_only)
+    // A note is spoken into history, not typed: the shortcut is for typing.
+    let record = gtk::Button::builder()
+        .icon_name("media-record-symbolic")
+        .tooltip_text("Record a note")
+        .action_name("app.note")
+        .build();
+    record.add_css_class("flat");
+    record.add_css_class("tool");
+    record.add_css_class("record");
+    record.update_property(&[gtk::accessible::Property::Label("Record a note")]);
+    header.pack_end(&record);
+    Header {
+        bar: header,
+        status,
+        record,
+        starred_only,
+    }
 }
 
 /// A day's heading: its name set large, the date beside it in small type.
