@@ -350,3 +350,13 @@ Rejected: shipping our own symbolic icon set (it would need resources compiled a
 the platform's icons, coloured as quiet ink, are consistent), a second UI typeface (more
 download and more to keep in step, for less gain than the reading serif), and rounded "pill"
 buttons (soft and generic; buttons are 8 px squares of ink or hairline).
+
+## D28. A soft coral, never blue (amends D27)
+
+The owner asked for no blue anywhere and for "bright but soft" colour: coral, soft orange or soft
+red, lovely without being loud. Vermilion (D27) is replaced by a coral family: `#ec6a4c` for stars
+and the text caret on white (3.1:1), `#b84a33` for the few words that must be read on white
+(5.2:1), `#ff8a6b` for the voice line on the ink pill and for everything coral in dark mode
+(7.9:1), and a pale peach `#ffe6dc` behind search matches. Nothing in yawp's own styling is blue;
+on/off controls stay ink. Rejected: a softer coral for text (fails 4.5:1 on white), and a second
+accent colour for errors (an error is said in words; colour alone should not carry it).
