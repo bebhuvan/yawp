@@ -265,8 +265,7 @@ class YawpInputMethodService :
             clearComposingPreview()
             coordinator.stopDictation()
         }
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        lifecycleRegistry.pauseAndStopIfActive()
     }
 
     override fun onDestroy() {

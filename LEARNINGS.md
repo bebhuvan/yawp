@@ -75,6 +75,11 @@ Things that were not obvious and cost time. Add to it when something surprises y
   `InputMethodService`, `onFinishInputView` must emit both `ON_PAUSE` and `ON_STOP` (and the IME
   `ComposeView` should use `DisposeOnDetachedFromWindow`), otherwise a resting `withFrameNanos`
   animation keeps waking `Choreographer` while the keyboard is hidden.
+- **`InputMethodService.onDestroy` calls `onFinishInputView` after you destroyed the lifecycle.**
+  Emitting `ON_PAUSE` on a `DESTROYED` `LifecycleRegistry` throws, so every switch away from the
+  yawp keyboard crashed the whole process, and Android then left the floating mic's accessibility
+  service marked as crashed and unresponsive. Step the lifecycle down only while it is active
+  (`pauseAndStopIfActive`).
 - **Keying `pointerInput` on changing UI state aborts hold-to-talk mid-gesture.** When pressing a
   button transitions `Ready -> Recording`, `pointerInput(status)` cancels `waitForUpOrCancellation`
   before release; key `pointerInput(Unit)` and read callbacks through `rememberUpdatedState`.

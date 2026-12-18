@@ -410,7 +410,10 @@ class YawpAccessibilityService :
         }
         when (val status = coordinator.state.value.status) {
             is EngineStatus.Ready -> startCapsuleRecording()
-            is EngineStatus.Recording -> Unit
+            // A tap must always answer: these two used to do nothing, which looked broken.
+            is EngineStatus.Recording -> {
+                if (!capsuleHolding.value) showTransientNotice("Already listening in yawp", delayMs = 1800L)
+            }
             is EngineStatus.Unavailable -> {
                 if (coordinator.state.value.installedModels.isEmpty()) {
                     showTransientNotice("Download a model in yawp", delayMs = 2400L)
@@ -425,7 +428,7 @@ class YawpAccessibilityService :
                 showTransientNotice("Loading ${ModelCatalog.displayTitle(status.model)}…", delayMs = 1800L)
             }
 
-            EngineStatus.Transcribing -> Unit
+            EngineStatus.Transcribing -> showTransientNotice("Still writing the last one…", delayMs = 1600L)
         }
     }
 
