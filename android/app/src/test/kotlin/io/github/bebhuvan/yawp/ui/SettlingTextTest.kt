@@ -1,5 +1,7 @@
 package io.github.bebhuvan.yawp.ui
 
+import io.github.bebhuvan.yawp.ui.screens.RECORDING_LIMIT_SECONDS
+import io.github.bebhuvan.yawp.ui.screens.listeningCaption
 import io.github.bebhuvan.yawp.ui.screens.settlingText
 import io.github.bebhuvan.yawp.ui.theme.LightYawpColors
 import org.junit.Assert.assertEquals
@@ -17,12 +19,30 @@ class SettlingTextTest {
 
     @Test
     fun newestWordsAreCoralAndOlderOnesCoolToInk() {
-        val text = "one two three four five six seven"
-        assertEquals(colors.heardVoice, colorOf(text, "seven"))
-        assertEquals(colors.heardVoice, colorOf(text, "six"))
-        assertEquals(colors.settledMid, colorOf(text, "five"))
-        assertEquals(colors.settledOld, colorOf(text, "three"))
-        assertEquals(null, colorOf(text, "two"))
+        val text = "one two three four five six seven eight nine ten"
+        assertEquals(colors.heardVoice, colorOf(text, "ten"))
+        assertEquals(colors.heardVoice, colorOf(text, "nine"))
+        assertEquals(colors.settledMid, colorOf(text, "eight"))
+        assertEquals(colors.settledOld, colorOf(text, "six"))
+        assertEquals(null, colorOf(text, "five"))
+    }
+
+    @Test
+    fun aShortPhraseIsNotAllCoral() {
+        // Seen on the phone: "Are understand?" came out entirely coral and read as an error.
+        val text = "Are understand?"
+        assertEquals(null, colorOf(text, "Are"))
+        assertEquals(colors.heardVoice, colorOf(text, "understand?"))
+        assertTrue(settlingText("Hello", colors, settled = false).spanStyles.isEmpty())
+    }
+
+    @Test
+    fun theCaptionSaysWhatATapDoesThenCountsDownTheLastMinute() {
+        assertEquals("Tap to finish", listeningCaption(10, writing = false))
+        assertEquals("Tap to finish", listeningCaption(RECORDING_LIMIT_SECONDS - 61L, writing = false))
+        assertEquals("Stops in 1:00", listeningCaption(RECORDING_LIMIT_SECONDS - 60L, writing = false))
+        assertEquals("Stops in 0:05", listeningCaption(RECORDING_LIMIT_SECONDS - 5L, writing = false))
+        assertEquals("Writing it down", listeningCaption(30, writing = true))
     }
 
     @Test

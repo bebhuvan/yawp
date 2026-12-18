@@ -357,10 +357,7 @@ private fun YawpRoot(
                     onShowImePicker = onShowImePicker,
                     onOpenPages = { navigate(YawpRoute.PAGES) },
                     onOpenModels = { navigate(YawpRoute.MODELS) },
-                    onOpenWords = { navigate(YawpRoute.WORDS) },
-                    onOpenPolish = { navigate(YawpRoute.POLISH) },
-                    onOpenPreferences = { navigate(YawpRoute.PREFERENCES) },
-                    onOpenAbout = { navigate(YawpRoute.ABOUT) },
+                    onOpenSettings = { navigate(YawpRoute.PREFERENCES) },
                     onCopyDictation = { item ->
                         onCopyText(item.text)
                         showToast("Copied")
@@ -412,6 +409,11 @@ private fun YawpRoot(
                     onOpenModels = { navigate(YawpRoute.MODELS) },
                     onOpenWords = { navigate(YawpRoute.WORDS) },
                     onOpenPolish = { navigate(YawpRoute.POLISH) },
+                    onOpenAbout = { navigate(YawpRoute.ABOUT) },
+                    onExport = { items, format ->
+                        pendingExport = items to format
+                        exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
+                    },
                     onUpdateSettings = coordinator::updateSettings,
                     onClearHistory = coordinator::clearHistory,
                     onRetryUnfinished = coordinator::retryUnfinished,
@@ -457,6 +459,11 @@ private fun YawpRoot(
 
         val noteInProgress = state.recordingIsNote &&
             (state.status is EngineStatus.Recording || state.status is EngineStatus.Transcribing)
+        // Back while a note records finishes it and keeps the words; closing the app instead
+        // would leave the microphone running unseen (DECISIONS.md D42).
+        BackHandler(enabled = currentRoute == YawpRoute.DESK && noteInProgress) {
+            if (state.status is EngineStatus.Recording) toggleNoteRecording()
+        }
         if (currentRoute == YawpRoute.DESK && noteInProgress) {
             ListeningScreen(
                 writing = state.status is EngineStatus.Transcribing,
@@ -473,10 +480,12 @@ private fun YawpRoot(
                 message = toast.message,
                 actionLabel = toast.actionLabel,
                 onAction = toast.onAction,
+                // On the home screen it sits above the speak button and its caption.
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = if (currentRoute == YawpRoute.DESK) 150.dp else 20.dp),
             )
         }
     }

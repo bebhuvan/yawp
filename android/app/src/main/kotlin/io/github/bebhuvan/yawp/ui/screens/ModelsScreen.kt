@@ -29,7 +29,7 @@ import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.engine.DownloadProgress
 import io.github.bebhuvan.yawp.engine.YawpUiState
-import io.github.bebhuvan.yawp.ui.components.YawpHairline
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
@@ -56,8 +56,6 @@ fun ModelsScreen(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        SubpageTopBar(title = "Speech models", onBack = onBack)
-
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier.fillMaxSize(),
@@ -67,18 +65,14 @@ fun ModelsScreen(
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(bottom = 40.dp),
             ) {
-                YawpSectionTitle("Speech models")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Everything runs on this device; nothing you say leaves it. Downloads are checked against a recorded SHA-256 fingerprint before use.",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = colors.dim,
+                YawpPageHeader(
+                    title = "Speech models",
+                    onBack = onBack,
+                    intro = "They run on this phone; nothing you say leaves it. Each download is checked against its known fingerprint before use.",
                 )
-                Spacer(Modifier.height(14.dp))
-                YawpHairline()
+                Spacer(Modifier.height(18.dp))
 
                 for (model in ModelCatalog.MODELS) {
                     val installed = model.name in state.installedModels
@@ -103,29 +97,28 @@ fun ModelsScreen(
                         onCancel = { onCancelDownload(model.name) },
                         onRemove = { onRemoveModel(model.name) },
                     )
-                    YawpHairline()
                 }
 
                 Spacer(Modifier.height(28.dp))
 
-                YawpSectionTitle("Custom & Indic models")
-                Spacer(Modifier.height(4.dp))
+                YawpSectionTitle("Your own models", modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    text = "Import any compatible sherpa-onnx directory (with a kind file naming parakeet, nemo_ctc for IndicConformer, canary for Indic-Transcribe, cohere_transcribe, whisper, moonshine, sense_voice, or qwen3_asr).",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    text = "Import a sherpa-onnx model folder: Indian languages with IndicConformer or Indic-Transcribe, or Whisper, Moonshine, SenseVoice and others.",
+                    fontSize = 14.sp,
+                    lineHeight = 21.sp,
                     color = colors.dim,
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp),
                 )
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 YawpSoftButton(
-                    text = "Import model folder…",
+                    text = "Import a folder",
                     leadingIconRes = R.drawable.ic_folder,
                     onClick = onImportFolder,
+                    modifier = Modifier.padding(horizontal = 24.dp),
                 )
 
                 if (state.customModels.isNotEmpty()) {
                     Spacer(Modifier.height(16.dp))
-                    YawpHairline()
                     for (custom in state.customModels) {
                         val selected = state.settings.model == custom.name
                         val sizeText = Formatters.size(state.modelSizes[custom.name] ?: 0L)
@@ -134,12 +127,12 @@ fun ModelsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectModel(custom.name) }
-                                .padding(vertical = 13.dp),
+                                .padding(horizontal = 24.dp, vertical = 13.dp),
                         ) {
                             RadioMark(selected = selected, enabled = true)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(custom.name, fontSize = 15.sp, color = colors.ink)
+                                Text(custom.name, fontSize = 16.sp, color = colors.ink)
                                 Text(
                                     text = "Custom · ${custom.family}",
                                     fontSize = 12.5.sp,
@@ -162,7 +155,6 @@ fun ModelsScreen(
                                 onClick = { onRemoveModel(custom.name) },
                             )
                         }
-                        YawpHairline()
                     }
                 }
 
@@ -194,30 +186,29 @@ private fun CuratedModelRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = installed, onClick = onSelect)
-            .padding(vertical = 14.dp),
+            .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
         RadioMark(selected = selected, enabled = installed)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
             Text(
                 text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
                 color = colors.ink,
             )
             Spacer(Modifier.height(2.dp))
             if (error != null) {
                 Text(
                     text = "Download failed. $error",
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
                     color = colors.coralText,
                 )
             } else {
                 Text(
                     text = summary,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
                     color = colors.dim,
                 )
             }

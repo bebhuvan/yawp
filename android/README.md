@@ -34,7 +34,8 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `theme/YawpTheme.kt` (light `#ffffff`/`#111111` and near-black dark `#0e0e0e`/`#f2f2f2`, coral `#ec6a4c`/`#b3452d`/`#ff8a6b`, the faint coral `heard` page tint, zero blue, `Newsreader` serif + system sans)
   - `components/VoiceLine.kt` (Catmull-Rom mirrored voice ribbon: even breathing rest line, swells that quieten toward older speech, round end caps, gradient fade, writing swell and completion tick; D39)
   - `components/SpeakButton.kt` (the round speak button; tap to keep going, hold to talk)
-  - `screens/` (`DeskHistoryScreen`, `ListeningScreen`, `PreferencesScreen`, `ModelsScreen`, `WordsScreen`, `AboutScreen`)
+  - `components/SettingsRows.kt` (the settings language from D42: page header, link, switch, stepper and choice rows)
+  - `screens/` (`DeskHistoryScreen` with the star filter, `ListeningScreen` on the white page, `PreferencesScreen` as the one Settings page, `ModelsScreen`, `WordsScreen`, `PolishScreen`, `PagesScreen`, `AboutScreen`)
 
 ## Build & Verify
 

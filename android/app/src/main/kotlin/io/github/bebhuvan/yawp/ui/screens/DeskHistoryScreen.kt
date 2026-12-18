@@ -33,8 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -97,10 +95,7 @@ fun DeskHistoryScreen(
     onShowImePicker: () -> Unit,
     onOpenPages: () -> Unit,
     onOpenModels: () -> Unit,
-    onOpenWords: () -> Unit,
-    onOpenPolish: () -> Unit,
-    onOpenPreferences: () -> Unit,
-    onOpenAbout: () -> Unit,
+    onOpenSettings: () -> Unit,
     onCopyDictation: (Dictation) -> Unit,
     onToggleStar: (Dictation) -> Unit,
     onDeleteDictation: (Dictation) -> Unit,
@@ -113,7 +108,6 @@ fun DeskHistoryScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var starredOnly by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
     var exportDialogOpen by remember { mutableStateOf(false) }
     var visibleLimit by remember { mutableIntStateOf(PAGE_SIZE) }
 
@@ -191,80 +185,23 @@ fun DeskHistoryScreen(
                     }
                 },
             )
-            Box {
-                YawpToolIconButton(
-                    iconRes = R.drawable.ic_menu,
-                    description = "Menu",
-                    tint = colors.ink,
-                    onClick = { menuOpen = true },
-                )
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    modifier = Modifier
-                        .background(if (colors.isDark) colors.field else colors.paper)
-                        .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (starredOnly) "Show all dictations" else "Show starred only",
-                                color = colors.ink,
-                                fontSize = 14.sp,
-                            )
-                        },
-                        onClick = {
-                            menuOpen = false
-                            starredOnly = !starredOnly
-                            visibleLimit = PAGE_SIZE
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Export…", color = colors.ink, fontSize = 14.sp) },
-                        onClick = {
-                            menuOpen = false
-                            exportDialogOpen = true
-                        },
-                    )
-                    YawpHairline(Modifier.padding(horizontal = 8.dp))
-                    DropdownMenuItem(
-                        text = { Text("Speech models", color = colors.ink, fontSize = 14.sp) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenModels()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Words", color = colors.ink, fontSize = 14.sp) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenWords()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Pages & Polish", color = colors.ink, fontSize = 14.sp) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenPolish()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Preferences", color = colors.ink, fontSize = 14.sp) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenPreferences()
-                        },
-                    )
-                    YawpHairline(Modifier.padding(horizontal = 8.dp))
-                    DropdownMenuItem(
-                        text = { Text("About yawp", color = colors.ink, fontSize = 14.sp) },
-                        onClick = {
-                            menuOpen = false
-                            onOpenAbout()
-                        },
-                    )
-                }
-            }
+            // Starred is a filter you can see; the lines open Settings (DECISIONS.md D42).
+            YawpToolIconButton(
+                iconRes = if (starredOnly) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
+                description = if (starredOnly) "Show all dictations" else "Show starred only",
+                activeBackground = starredOnly,
+                tint = if (starredOnly) colors.coral else colors.ink,
+                onClick = {
+                    starredOnly = !starredOnly
+                    visibleLimit = PAGE_SIZE
+                },
+            )
+            YawpToolIconButton(
+                iconRes = R.drawable.ic_menu,
+                description = "Settings",
+                tint = colors.ink,
+                onClick = onOpenSettings,
+            )
         }
 
         AnimatedVisibility(visible = searchOpen) {
@@ -309,6 +246,29 @@ fun DeskHistoryScreen(
                                 onRetry = onRetryUnfinished,
                                 onDelete = onDeleteUnfinished,
                             )
+                        }
+                    }
+                }
+
+                if (!showDesk && selected.isNotEmpty()) {
+                    item(key = "filtered") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        ) {
+                            Text(
+                                text = if (starredOnly && query.isEmpty) {
+                                    "${selected.size} starred"
+                                } else {
+                                    "${selected.size} found"
+                                },
+                                fontSize = 13.5.sp,
+                                color = colors.dim,
+                                modifier = Modifier.weight(1f),
+                            )
+                            YawpTextButton(text = "Export these", onClick = { exportDialogOpen = true }, fontSize = 13.5.sp)
                         }
                     }
                 }
@@ -768,7 +728,7 @@ private fun DictationRow(
     }
 
     var actionsOpen by remember { mutableStateOf(false) }
-    Box {
+    Column {
         Column(
             verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
@@ -805,40 +765,32 @@ private fun DictationRow(
                 color = colors.ink,
             )
         }
-        DropdownMenu(
-            expanded = actionsOpen,
-            onDismissRequest = { actionsOpen = false },
-            modifier = Modifier
-                .background(if (colors.isDark) colors.field else colors.paper)
-                .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
-        ) {
-            DropdownMenuItem(
-                text = { Text("Copy", color = colors.ink, fontSize = 14.sp) },
-                onClick = {
-                    actionsOpen = false
-                    onCopy()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text(if (item.starred) "Unstar" else "Star", color = colors.ink, fontSize = 14.sp) },
-                onClick = {
-                    actionsOpen = false
-                    onToggleStar()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("Delete", color = colors.coralText, fontSize = 14.sp) },
-                onClick = {
-                    actionsOpen = false
-                    onDelete()
-                },
-            )
+        // A long press shows the entry's actions as words under it, not a floating menu.
+        AnimatedVisibility(visible = actionsOpen) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                YawpTextButton(text = "Copy", onClick = { actionsOpen = false; onCopy() })
+                YawpTextButton(
+                    text = if (item.starred) "Unstar" else "Star",
+                    onClick = { actionsOpen = false; onToggleStar() },
+                )
+                YawpTextButton(
+                    text = "Delete",
+                    color = colors.coralText,
+                    onClick = { actionsOpen = false; onDelete() },
+                )
+                Spacer(Modifier.weight(1f))
+                YawpTextButton(text = "Close", color = colors.dim, onClick = { actionsOpen = false })
+            }
         }
     }
 }
 
 @Composable
-private fun ExportFormatDialog(
+internal fun ExportFormatDialog(
     itemCount: Int,
     onSelect: (ExportFormat) -> Unit,
     onDismiss: () -> Unit,

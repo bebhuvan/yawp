@@ -1,5 +1,11 @@
 package io.github.bebhuvan.yawp.ui.screens
 
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
+import io.github.bebhuvan.yawp.ui.components.YawpInkButton
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.WordReplacement
 import io.github.bebhuvan.yawp.data.Settings
-import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
@@ -63,8 +68,6 @@ fun WordsScreen(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        SubpageTopBar(title = "Words", onBack = onBack)
-
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier.fillMaxSize(),
@@ -74,60 +77,71 @@ fun WordsScreen(
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(bottom = 40.dp),
             ) {
-                YawpSectionTitle("Words")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "When yawp hears the words on the left, it writes the ones on the right. Case and punctuation around them don't matter. Leave the right empty to drop a word.",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = colors.dim,
+                YawpPageHeader(
+                    title = "Words",
+                    onBack = onBack,
+                    intro = "Teach yawp names and terms it gets wrong. When it hears the first, it writes the second. Leave the second empty to drop a word.",
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(22.dp))
+                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
 
                 HairlineField(
-                    label = "Heard as",
+                    label = "When yawp hears",
                     value = heardAs,
                     placeholder = "e.g. bhuvan",
                     onValueChange = { heardAs = it },
                 )
                 Spacer(Modifier.height(12.dp))
                 HairlineField(
-                    label = "Write instead",
+                    label = "Write",
                     value = writeInstead,
-                    placeholder = "e.g. Bhuvanesh (or empty to drop)",
+                    placeholder = "e.g. Bhuvanesh",
                     onValueChange = { writeInstead = it },
                 )
-                Spacer(Modifier.height(14.dp))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    YawpSoftButton(
-                        text = "Add",
-                        enabled = heardAs.trim().isNotEmpty(),
-                        onClick = ::submit,
-                    )
+                Spacer(Modifier.height(16.dp))
+                YawpInkButton(
+                    text = "Add word",
+                    enabled = heardAs.trim().isNotEmpty(),
+                    onClick = ::submit,
+                )
                 }
 
-                if (replacements.isNotEmpty()) {
-                    Spacer(Modifier.height(28.dp))
-                    YawpSectionTitle("Your words")
-                    Spacer(Modifier.height(10.dp))
-                    YawpHairline()
+                YawpSectionTitle(
+                    "Taught",
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 34.dp, bottom = 4.dp),
+                )
+                if (replacements.isEmpty()) {
+                    Text(
+                        text = "Nothing yet.",
+                        fontSize = 15.sp,
+                        color = colors.dim,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                    )
+                } else {
                     for (rule in replacements.asReversed()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
+                                .padding(start = 24.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(rule.from, fontSize = 15.sp, color = colors.ink)
-                                Text(
-                                    text = rule.to.ifEmpty { "(removed)" },
-                                    fontSize = 13.sp,
-                                    color = colors.dim,
-                                )
-                            }
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(color = colors.dim)) { append(rule.from) }
+                                    withStyle(SpanStyle(color = colors.dim)) { append("  →  ") }
+                                    if (rule.to.isEmpty()) {
+                                        withStyle(SpanStyle(color = colors.dim)) { append("left out") }
+                                    } else {
+                                        append(rule.to)
+                                    }
+                                },
+                                fontFamily = NewsreaderFontFamily,
+                                fontSize = 19.sp,
+                                color = colors.ink,
+                                modifier = Modifier.weight(1f),
+                            )
                             YawpToolIconButton(
                                 iconRes = R.drawable.ic_delete,
                                 description = "Remove ${rule.from}",
@@ -142,7 +156,6 @@ fun WordsScreen(
                                 },
                             )
                         }
-                        YawpHairline()
                     }
                 }
                 Spacer(Modifier.height(28.dp))
@@ -178,7 +191,7 @@ private fun HairlineField(
                 onValueChange = onValueChange,
                 singleLine = true,
                 cursorBrush = SolidColor(colors.coral),
-                textStyle = TextStyle(fontSize = 15.sp, color = colors.ink),
+                textStyle = TextStyle(fontSize = 16.sp, color = colors.ink),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused },

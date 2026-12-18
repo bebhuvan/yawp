@@ -629,3 +629,31 @@ speech sounds. The desktop keeps RMS × 8 until it is seen with a real voice.
 
 Rejected: an automatic gain that learns each microphone's range (more moving parts than a fixed
 decibel window needs, and it would make the ribbon swell in silence).
+
+## D42. One design across the phone app: Settings, the recording screen, no stock menus (amends D38)
+
+The owner asked to carry the design across the whole app after finding the header menu and the
+recording screen weak. An audit of every screen found the same faults everywhere: each page named
+twice (a bar title, then the same words as a heading), a grey button at the end of most rows,
+heavy stock switches and menus, and plumbing in the labels ("BYOK", "Accessibility service",
+"parakeet-110m").
+
+- **Settings.** The header's lines open one Settings page; the dropdown is gone. Rows are the thing
+  you tap and say what they are set to ("Parakeet Fast, on this phone"); groups are small capitals
+  like the days in the list; no rules between rows; a small ink switch; choices as pills.
+  `components/SettingsRows.kt` holds these, and every page uses `YawpPageHeader` (back, then the
+  name once in the serif).
+- **Starred** is a star in the header that fills coral, so a filtered list is always visible.
+  Export lives where you choose what to export: "Export these" on a starred or searched list,
+  "Export all" in Settings.
+- **Recording a note** stays on the white page. Words arrive at the top in the serif, at most half
+  of them coral (a two-word phrase was all coral and read as an error); the finish button takes the
+  exact place of the speak button, with the ribbon above it and Discard and the timer beside it.
+  The 10-minute limit is shown only in its last minute. Back finishes the note and keeps the words:
+  before, Back closed the app and left the recording running unseen.
+- **Pages** shares the home screen's "Said Pages" tabs. A long press on a dictation shows Copy,
+  Star and Delete as words under it, not a floating menu.
+
+Rejected: a bottom sheet for Settings (too many settings for a sheet; a page scrolls and is
+reached the same way), and keeping the coral page while recording (the tint coloured everything,
+so it meant nothing).

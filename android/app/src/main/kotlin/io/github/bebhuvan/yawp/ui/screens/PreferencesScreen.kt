@@ -3,7 +3,6 @@ package io.github.bebhuvan.yawp.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,28 +29,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.bebhuvan.yawp.R
+import io.github.bebhuvan.yawp.BuildConfig
+import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.data.Appearance
+import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.data.Keep
 import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.YawpUiState
+import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
+import io.github.bebhuvan.yawp.ui.components.YawpChoiceRow
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
-import io.github.bebhuvan.yawp.ui.components.YawpHairline
-import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
+import io.github.bebhuvan.yawp.ui.components.YawpLinkRow
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
-import io.github.bebhuvan.yawp.ui.components.YawpSwitch
-import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
+import io.github.bebhuvan.yawp.ui.components.YawpStepperRow
+import io.github.bebhuvan.yawp.ui.components.YawpSwitchRow
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Settings: the one page behind the lines in the header (DECISIONS.md D42). Every row says what
+ * it is set to, so you can see how yawp is set up without opening anything.
+ */
 @Composable
 fun PreferencesScreen(
     state: YawpUiState,
@@ -69,6 +74,8 @@ fun PreferencesScreen(
     onOpenModels: () -> Unit,
     onOpenWords: () -> Unit,
     onOpenPolish: () -> Unit,
+    onOpenAbout: () -> Unit,
+    onExport: (List<Dictation>, ExportFormat) -> Unit,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     onClearHistory: () -> Unit,
     onRetryUnfinished: (UnfinishedRecording) -> Unit,
@@ -76,330 +83,236 @@ fun PreferencesScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
+    val settings = state.settings
     var confirmClear by remember { mutableStateOf(false) }
+    var exportOpen by remember { mutableStateOf(false) }
     var testFieldVisible by remember { mutableStateOf(false) }
     var testDraft by remember { mutableStateOf("") }
 
-    Column(
+    Box(
+        contentAlignment = Alignment.TopCenter,
         modifier = modifier
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        SubpageTopBar(title = "Preferences", onBack = onBack)
-
-        Box(
-            contentAlignment = Alignment.TopCenter,
-            modifier = Modifier.fillMaxSize(),
+        Column(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 40.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 680.dp)
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-            ) {
-                if (state.unfinished.isNotEmpty()) {
-                    YawpSectionTitle("Unfinished recordings")
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Dictations that failed, kept so they are not lost. Trying again uses the model chosen now; the text goes to history.",
-                        fontSize = 13.sp,
-                        color = colors.dim,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    YawpHairline()
-                    for (rec in state.unfinished) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = Formatters.unfinishedTime(rec.at),
-                                    fontSize = 15.sp,
-                                    color = colors.ink,
-                                )
-                                Text(
-                                    text = Formatters.duration(rec.seconds),
-                                    fontSize = 12.5.sp,
-                                    color = colors.dim,
-                                )
-                            }
-                            YawpSoftButton(
-                                text = "Try again",
-                                onClick = { onRetryUnfinished(rec) },
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            YawpToolIconButton(
-                                iconRes = R.drawable.ic_delete,
-                                description = "Delete recording",
-                                onClick = { onDeleteUnfinished(rec) },
-                            )
+            YawpPageHeader(title = "Settings", onBack = onBack)
+
+            if (state.unfinished.isNotEmpty()) {
+                Group("Unfinished")
+                for (rec in state.unfinished) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 4.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(Formatters.unfinishedTime(rec.at), fontSize = 16.sp, color = colors.ink)
+                            Text(Formatters.duration(rec.seconds), fontSize = 13.5.sp, color = colors.dim)
                         }
-                        YawpHairline()
+                        YawpTextButton(text = "Transcribe", onClick = { onRetryUnfinished(rec) })
+                        YawpTextButton(text = "Delete", onClick = { onDeleteUnfinished(rec) }, color = colors.dim)
                     }
-                    Spacer(Modifier.height(28.dp))
                 }
+            }
 
-                // Floating mic over Gboard (opt-in)
-                YawpSectionTitle("Floating mic (over Gboard)")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Shows a small draggable mic capsule above Gboard whenever a text field is open — tap or hold to dictate without switching keyboards.",
-                    fontSize = 13.sp,
-                    color = colors.dim,
-                )
-                Spacer(Modifier.height(10.dp))
-                YawpHairline()
-                SwitchSettingRow(
-                    title = "Floating mic capsule",
-                    subtitle = if (state.settings.floatingCapsule && isAccessibilityEnabled) {
-                        "Active — appears automatically when typing"
-                    } else if (state.settings.floatingCapsule) {
-                        "Turn on yawp Floating Mic in Accessibility settings below"
-                    } else {
-                        "Off — enable for 1-tap dictation over Gboard"
-                    },
-                    checked = state.settings.floatingCapsule,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(floatingCapsule = checked) }
-                        if (checked && !isAccessibilityEnabled) {
-                            onOpenAccessibilitySettings()
-                        }
-                    },
-                )
-                ActionSettingRow(
-                    title = "Accessibility service",
-                    subtitle = if (isAccessibilityEnabled) {
-                        "Enabled (yawp Floating Mic)"
-                    } else {
-                        "Enable yawp Floating Mic in Accessibility. On sideloaded APKs, first open App info → ⋮ → Allow restricted settings."
-                    },
-                    buttonText = if (isAccessibilityEnabled) "Settings" else "Enable",
-                    onClick = onOpenAccessibilitySettings,
-                )
-                if (!isAccessibilityEnabled) {
-                    ActionSettingRow(
-                        title = "Allow restricted settings",
-                        subtitle = "One-time Android 14+ step for APK installs: open App info, tap ⋮ at top right, then Allow restricted settings",
-                        buttonText = "App info",
-                        onClick = onOpenAppDetailsSettings,
-                    )
-                }
+            Group("Voice")
+            YawpLinkRow(
+                title = "Speech model",
+                value = "${ModelCatalog.displayTitle(settings.model)}, on this phone",
+                onClick = onOpenModels,
+            )
+            YawpLinkRow(
+                title = "Words",
+                value = when (val n = settings.replacements.size) {
+                    0 -> "None yet. Teach yawp names and terms it mishears"
+                    else -> Formatters.plural(n, "word") + " taught"
+                },
+                onClick = onOpenWords,
+            )
+            YawpSwitchRow(
+                title = "Spoken commands",
+                detail = "Say \"new paragraph\", \"new line\" or \"scratch that\"",
+                checked = settings.spokenCommands,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(spokenCommands = on) } },
+            )
+            YawpSwitchRow(
+                title = "Leave out filler words",
+                detail = "Um, uh, er and hmm",
+                checked = settings.dropFillers,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(dropFillers = on) } },
+            )
+            YawpStepperRow(
+                title = "Pause that ends a phrase",
+                detail = "Shorter shows words sooner; longer keeps sentences whole",
+                valueLabel = String.format(Locale.US, "%.1f s", settings.pauseSeconds),
+                canDecrease = settings.pauseSeconds > Settings.PAUSE_MIN + 0.01f,
+                canIncrease = settings.pauseSeconds < Settings.PAUSE_MAX - 0.01f,
+                onDecrease = { onUpdateSettings { it.copy(pauseSeconds = stepPause(it.pauseSeconds, -1)) } },
+                onIncrease = { onUpdateSettings { it.copy(pauseSeconds = stepPause(it.pauseSeconds, +1)) } },
+            )
 
-                Spacer(Modifier.height(28.dp))
-
-                // Keyboard setup
-                YawpSectionTitle("Voice keyboard")
-                Spacer(Modifier.height(10.dp))
-                YawpHairline()
-                ActionSettingRow(
-                    title = "Microphone access",
-                    subtitle = if (hasMicPermission) "Allowed" else "Needed before voice typing can listen",
-                    buttonText = if (hasMicPermission) "Allowed" else "Allow",
-                    buttonEnabled = !hasMicPermission,
+            Group("In other apps")
+            if (!hasMicPermission) {
+                YawpLinkRow(
+                    title = "Microphone",
+                    value = "Not allowed yet. Tap to allow",
+                    valueColor = colors.coralText,
                     onClick = onRequestMicPermission,
                 )
-                ActionSettingRow(
-                    title = "yawp Voice keyboard",
-                    subtitle = if (isImeEnabled) {
-                        if (isImeSelected) {
-                            "Enabled and active (keep Gboard as default and switch to yawp when dictating)"
-                        } else {
-                            "Enabled in Android settings — switch to it via the nav-bar keyboard icon"
-                        }
-                    } else {
-                        "Not yet enabled in Android keyboard settings"
-                    },
-                    buttonText = "Settings",
-                    onClick = onOpenImeSettings,
-                )
-                SwitchSettingRow(
-                    title = "Auto-start listening",
-                    subtitle = "Start listening the moment yawp Voice opens (skipped on passwords)",
-                    checked = state.settings.autoStartListening,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(autoStartListening = checked) }
-                    },
-                )
-                SwitchSettingRow(
-                    title = "Auto-return to keyboard",
-                    subtitle = "Switch straight back to Gboard after tapping Done or Cancel",
-                    checked = state.settings.autoReturnKeyboard,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(autoReturnKeyboard = checked) }
-                    },
-                )
-                ActionSettingRow(
-                    title = "Switch keyboard",
-                    subtitle = "Open Android's keyboard picker",
-                    buttonText = "Choose",
-                    onClick = onShowImePicker,
-                )
-                ActionSettingRow(
-                    title = "Try voice typing",
-                    subtitle = "Open a test line right here to test yawp Voice or the floating mic",
-                    buttonText = if (testFieldVisible) "Hide" else "Try",
-                    onClick = { testFieldVisible = !testFieldVisible },
-                )
-                AnimatedVisibility(visible = testFieldVisible) {
-                    Column(modifier = Modifier.padding(vertical = 12.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.field, YawpButtonShape)
-                                .border(1.dp, colors.line, YawpButtonShape)
-                                .padding(12.dp),
-                        ) {
-                            if (testDraft.isEmpty()) {
-                                Text(
-                                    text = "Tap here, switch to yawp Voice, and speak…",
-                                    fontSize = 14.5.sp,
-                                    color = colors.dim,
-                                )
-                            }
-                            BasicTextField(
-                                value = testDraft,
-                                onValueChange = { testDraft = it },
-                                cursorBrush = SolidColor(colors.coral),
-                                textStyle = TextStyle(fontSize = 15.sp, color = colors.ink),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                        YawpHairline(Modifier.padding(top = 12.dp))
-                    }
-                }
-
-                Spacer(Modifier.height(28.dp))
-
-                // Dictation
-                YawpSectionTitle("Dictation")
-                Spacer(Modifier.height(10.dp))
-                YawpHairline()
-                ActionSettingRow(
-                    title = "Speech models",
-                    subtitle = "Current: ${state.settings.model}",
-                    buttonText = "Manage",
-                    onClick = onOpenModels,
-                )
-                ActionSettingRow(
-                    title = "Words",
-                    subtitle = "${state.settings.replacements.size} custom replacements",
-                    buttonText = "Edit",
-                    onClick = onOpenWords,
-                )
-                ActionSettingRow(
-                    title = "Pages & AI Polish",
-                    subtitle = "Plain-Markdown folder and on-demand BYOK editing",
-                    buttonText = "Configure",
-                    onClick = onOpenPolish,
-                )
-                SwitchSettingRow(
-                    title = "Spoken commands",
-                    subtitle = "Say \"new paragraph\", \"new line\", or \"scratch that\"",
-                    checked = state.settings.spokenCommands,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(spokenCommands = checked) }
-                    },
-                )
-                SwitchSettingRow(
-                    title = "Drop filler words",
-                    subtitle = "Remove um, uh, er, and hmm automatically",
-                    checked = state.settings.dropFillers,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(dropFillers = checked) }
-                    },
-                )
-                StepperRow(
-                    title = "Pause that ends a phrase",
-                    subtitle = "Seconds. Shorter shows text sooner; longer keeps sentences whole",
-                    valueLabel = String.format(Locale.US, "%.1f s", state.settings.pauseSeconds),
-                    canDecrease = state.settings.pauseSeconds > Settings.PAUSE_MIN + 0.01f,
-                    canIncrease = state.settings.pauseSeconds < Settings.PAUSE_MAX - 0.01f,
-                    onDecrease = {
-                        val next = ((state.settings.pauseSeconds - 0.1f) * 10f).roundToInt() / 10f
-                        onUpdateSettings {
-                            it.copy(pauseSeconds = next.coerceIn(Settings.PAUSE_MIN, Settings.PAUSE_MAX))
-                        }
-                    },
-                    onIncrease = {
-                        val next = ((state.settings.pauseSeconds + 0.1f) * 10f).roundToInt() / 10f
-                        onUpdateSettings {
-                            it.copy(pauseSeconds = next.coerceIn(Settings.PAUSE_MIN, Settings.PAUSE_MAX))
-                        }
-                    },
-                )
-                SwitchSettingRow(
-                    title = "Sounds",
-                    subtitle = "A soft chime when recording starts and stops",
-                    checked = state.settings.sounds,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(sounds = checked) }
-                    },
-                )
-                StepperRow(
-                    title = "Processor threads",
-                    subtitle = "4 is fastest on most devices",
-                    valueLabel = state.settings.threads.toString(),
-                    canDecrease = state.settings.threads > Settings.THREADS_MIN,
-                    canIncrease = state.settings.threads < Settings.THREADS_MAX,
-                    onDecrease = {
-                        onUpdateSettings {
-                            it.copy(threads = (it.threads - 1).coerceIn(Settings.THREADS_MIN, Settings.THREADS_MAX))
-                        }
-                    },
-                    onIncrease = {
-                        onUpdateSettings {
-                            it.copy(threads = (it.threads + 1).coerceIn(Settings.THREADS_MIN, Settings.THREADS_MAX))
-                        }
-                    },
-                )
-
-                Spacer(Modifier.height(28.dp))
-
-                // History
-                YawpSectionTitle("History")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Kept privately on this device only",
-                    fontSize = 13.sp,
-                    color = colors.dim,
-                )
-                Spacer(Modifier.height(10.dp))
-                YawpHairline()
-                ChoiceGroupRow(
-                    title = "Keep dictations",
-                    subtitle = "Starred dictations are always kept",
-                    options = Keep.entries.map { it to it.label },
-                    selected = state.settings.keep,
-                    onSelect = { keep -> onUpdateSettings { it.copy(keep = keep) } },
-                )
-                ActionSettingRow(
-                    title = "Delete all dictations",
-                    subtitle = "Starred ones too. This cannot be undone",
-                    buttonText = "Delete all…",
-                    destructive = true,
-                    onClick = { confirmClear = true },
-                )
-
-                Spacer(Modifier.height(28.dp))
-
-                // Appearance
-                YawpSectionTitle("Appearance")
-                Spacer(Modifier.height(10.dp))
-                YawpHairline()
-                ChoiceGroupRow(
-                    title = "Theme",
-                    subtitle = "Light, dark, or match the system",
-                    options = Appearance.entries.map { it to it.label },
-                    selected = state.settings.appearance,
-                    onSelect = { appearance -> onUpdateSettings { it.copy(appearance = appearance) } },
-                )
-                Spacer(Modifier.height(28.dp))
             }
+            YawpSwitchRow(
+                title = "Floating mic",
+                detail = when {
+                    settings.floatingCapsule && !isAccessibilityEnabled -> "Needs Accessibility access, below"
+                    settings.floatingCapsule -> "A small button over any keyboard while you type"
+                    else -> "Off. A small button over any keyboard, to talk without switching"
+                },
+                detailColor = if (settings.floatingCapsule && !isAccessibilityEnabled) colors.coralText else null,
+                checked = settings.floatingCapsule,
+                onCheckedChange = { on ->
+                    onUpdateSettings { it.copy(floatingCapsule = on) }
+                    if (on && !isAccessibilityEnabled) onOpenAccessibilitySettings()
+                },
+            )
+            if (settings.floatingCapsule && !isAccessibilityEnabled) {
+                YawpLinkRow(
+                    title = "Allow Accessibility access",
+                    value = "Turn on \"yawp Floating Mic\" in Android's Accessibility settings",
+                    onClick = onOpenAccessibilitySettings,
+                )
+                YawpLinkRow(
+                    title = "Greyed out there?",
+                    value = "Installed from a file, Android asks once: App info, ⋮, Allow restricted settings",
+                    onClick = onOpenAppDetailsSettings,
+                )
+            }
+            YawpLinkRow(
+                title = "yawp keyboard",
+                value = when {
+                    isImeEnabled && isImeSelected -> "On, and in use"
+                    isImeEnabled -> "On. Switch to it with the keyboard button"
+                    else -> "Not set up yet"
+                },
+                onClick = onOpenImeSettings,
+            )
+            YawpLinkRow(title = "Choose keyboard", value = null, onClick = onShowImePicker)
+            YawpSwitchRow(
+                title = "Listen as soon as it opens",
+                detail = "The yawp keyboard starts listening right away, never in password fields",
+                checked = settings.autoStartListening,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(autoStartListening = on) } },
+            )
+            YawpSwitchRow(
+                title = "Back to your keyboard after",
+                detail = "Returns to your usual keyboard after Done or Cancel",
+                checked = settings.autoReturnKeyboard,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(autoReturnKeyboard = on) } },
+            )
+            YawpLinkRow(
+                title = if (testFieldVisible) "Hide the test line" else "Try it here",
+                value = if (testFieldVisible) null else "A line to talk into, right on this page",
+                chevron = false,
+                onClick = { testFieldVisible = !testFieldVisible },
+            )
+            AnimatedVisibility(visible = testFieldVisible) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 6.dp)
+                        .clip(YawpButtonShape)
+                        .background(colors.field)
+                        .padding(14.dp),
+                ) {
+                    if (testDraft.isEmpty()) {
+                        Text("Tap here, then talk", fontSize = 16.sp, color = colors.dim)
+                    }
+                    BasicTextField(
+                        value = testDraft,
+                        onValueChange = { testDraft = it },
+                        cursorBrush = SolidColor(colors.coral),
+                        textStyle = TextStyle(fontSize = 16.sp, color = colors.ink),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            Group("Pages")
+            YawpLinkRow(
+                title = "Pages and Polish",
+                value = if (settings.pagesTreeUri == null) "Saved on this phone" else "Saved in your folder",
+                onClick = onOpenPolish,
+            )
+
+            Group("History")
+            YawpChoiceRow(
+                title = "Keep dictations",
+                detail = "Starred ones are always kept",
+                options = Keep.entries.map { it to it.label },
+                selected = settings.keep,
+                onSelect = { keep -> onUpdateSettings { it.copy(keep = keep) } },
+            )
+            YawpLinkRow(
+                title = "Export all",
+                value = Formatters.plural(state.history.size, "dictation"),
+                onClick = { exportOpen = true },
+            )
+            YawpLinkRow(
+                title = "Delete all dictations",
+                value = "Starred ones too. This can't be undone",
+                destructive = true,
+                chevron = false,
+                onClick = { confirmClear = true },
+            )
+
+            Group("Look and sound")
+            YawpChoiceRow(
+                title = "Theme",
+                detail = null,
+                options = Appearance.entries.map { it to it.label },
+                selected = settings.appearance,
+                onSelect = { appearance -> onUpdateSettings { it.copy(appearance = appearance) } },
+            )
+            YawpSwitchRow(
+                title = "Sounds",
+                detail = "A soft chime when listening starts and stops",
+                checked = settings.sounds,
+                onCheckedChange = { on -> onUpdateSettings { it.copy(sounds = on) } },
+            )
+
+            Group("Advanced")
+            YawpStepperRow(
+                title = "Processor threads",
+                detail = "4 is fastest on most phones",
+                valueLabel = settings.threads.toString(),
+                canDecrease = settings.threads > Settings.THREADS_MIN,
+                canIncrease = settings.threads < Settings.THREADS_MAX,
+                onDecrease = { onUpdateSettings { it.copy(threads = (it.threads - 1).coerceIn(Settings.THREADS_MIN, Settings.THREADS_MAX)) } },
+                onIncrease = { onUpdateSettings { it.copy(threads = (it.threads + 1).coerceIn(Settings.THREADS_MIN, Settings.THREADS_MAX)) } },
+            )
+
+            Spacer(Modifier.height(18.dp))
+            YawpLinkRow(title = "About yawp", value = "Version ${BuildConfig.VERSION_NAME}", onClick = onOpenAbout)
         }
+    }
+
+    if (exportOpen) {
+        ExportFormatDialog(
+            itemCount = state.history.size,
+            onSelect = { format ->
+                exportOpen = false
+                onExport(state.history, format)
+            },
+            onDismiss = { exportOpen = false },
+        )
     }
 
     if (confirmClear) {
@@ -417,207 +330,15 @@ fun PreferencesScreen(
     }
 }
 
-@Composable
-fun SubpageTopBar(
-    title: String,
-    onBack: () -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 12.dp),
-        ) {
-            YawpToolIconButton(
-                iconRes = R.drawable.ic_arrow_back,
-                description = "Back",
-                tint = colors.ink,
-                onClick = onBack,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = title,
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-            )
-        }
-        YawpHairline()
-    }
+/** The pause setting moves in tenths of a second and stays inside its range. */
+internal fun stepPause(current: Float, direction: Int): Float {
+    val next = ((current + 0.1f * direction) * 10f).roundToInt() / 10f
+    return next.coerceIn(Settings.PAUSE_MIN, Settings.PAUSE_MAX)
 }
 
 @Composable
-private fun ActionSettingRow(
-    title: String,
-    subtitle: String,
-    buttonText: String,
-    buttonEnabled: Boolean = true,
-    destructive: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 13.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, fontSize = 15.sp, color = colors.ink)
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, fontSize = 12.5.sp, color = colors.dim, lineHeight = 18.sp)
-            }
-            YawpSoftButton(
-                text = buttonText,
-                enabled = buttonEnabled,
-                destructive = destructive,
-                onClick = onClick,
-            )
-        }
-        YawpHairline()
-    }
-}
-
-@Composable
-private fun SwitchSettingRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onCheckedChange(!checked) }
-                .padding(vertical = 13.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, fontSize = 15.sp, color = colors.ink)
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, fontSize = 12.5.sp, color = colors.dim, lineHeight = 18.sp)
-            }
-            YawpSwitch(checked = checked, onCheckedChange = onCheckedChange)
-        }
-        YawpHairline()
-    }
-}
-
-@Composable
-private fun StepperRow(
-    title: String,
-    subtitle: String,
-    valueLabel: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 13.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(title, fontSize = 15.sp, color = colors.ink)
-                Spacer(Modifier.height(2.dp))
-                Text(subtitle, fontSize = 12.5.sp, color = colors.dim, lineHeight = 18.sp)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StepButton("−", enabled = canDecrease, onClick = onDecrease)
-                Text(
-                    text = valueLabel,
-                    style = TextStyle(
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.ink,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    modifier = Modifier.widthIn(min = 40.dp),
-                )
-                StepButton("+", enabled = canIncrease, onClick = onIncrease)
-            }
-        }
-        YawpHairline()
-    }
-}
-
-@Composable
-private fun StepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    val colors = LocalYawpColors.current
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(32.dp)
-            .clip(YawpButtonShape)
-            .border(1.dp, colors.line, YawpButtonShape)
-            .clickable(enabled = enabled, onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (enabled) colors.ink else colors.dim.copy(alpha = 0.4f),
-        )
-    }
-}
-
-@Composable
-private fun <T> ChoiceGroupRow(
-    title: String,
-    subtitle: String,
-    options: List<Pair<T, String>>,
-    selected: T,
-    onSelect: (T) -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 13.dp),
-    ) {
-        Text(title, fontSize = 15.sp, color = colors.ink)
-        Spacer(Modifier.height(2.dp))
-        Text(subtitle, fontSize = 12.5.sp, color = colors.dim)
-        Spacer(Modifier.height(10.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            for ((value, label) in options) {
-                val active = value == selected
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(YawpButtonShape)
-                        .background(if (active) colors.field else colors.paper)
-                        .clickable { onSelect(value) }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                ) {
-                    RadioMark(selected = active, enabled = true)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = label,
-                        fontSize = 14.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = colors.ink,
-                    )
-                }
-            }
-        }
-    }
-    YawpHairline()
+private fun Group(name: String) {
+    YawpSectionTitle(name, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 30.dp, bottom = 4.dp))
 }
 
 @Composable

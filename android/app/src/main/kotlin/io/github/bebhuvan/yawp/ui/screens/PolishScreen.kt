@@ -1,5 +1,8 @@
 package io.github.bebhuvan.yawp.ui.screens
 
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
+import io.github.bebhuvan.yawp.ui.components.YawpInkButton
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,7 +46,6 @@ import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.data.TextTransformer
 import io.github.bebhuvan.yawp.data.TransformPreset
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
-import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
@@ -98,8 +100,6 @@ fun PolishScreen(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        SubpageTopBar(title = "Pages & Polish", onBack = onBack)
-
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier.fillMaxSize(),
@@ -109,49 +109,48 @@ fun PolishScreen(
                     .widthIn(max = 680.dp)
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(bottom = 40.dp),
             ) {
-                // Pages folder
-                YawpSectionTitle("Pages folder")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Long-form pages are stored as plain Markdown (.md) files. Point this at an Obsidian vault or Syncthing folder to sync with desktop yawp.",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = colors.dim,
+                YawpPageHeader(
+                    title = "Pages and Polish",
+                    onBack = onBack,
+                    intro = "Pages are longer pieces you write by talking, kept as plain Markdown files. Polish asks an AI model of your choice to tidy one, only when you tap it.",
                 )
-                Spacer(Modifier.height(10.dp))
+                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                YawpSectionTitle("Where pages are kept", modifier = Modifier.padding(top = 30.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = pagesLocation,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 16.sp,
                     color = colors.ink,
+                )
+                Text(
+                    text = "Choose an Obsidian vault or a synced folder to see them on the desktop too.",
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    color = colors.dim,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     YawpSoftButton(
-                        text = "Choose folder…",
+                        text = "Choose a folder",
                         leadingIconRes = R.drawable.ic_folder,
                         onClick = onPickPagesFolder,
                     )
                     if (settings.pagesTreeUri != null) {
                         YawpSoftButton(
-                            text = "Reset to default",
+                            text = "Use this phone",
                             onClick = onResetPagesFolder,
                         )
                     }
                 }
 
-                Spacer(Modifier.height(28.dp))
-                YawpHairline()
-                Spacer(Modifier.height(24.dp))
-
-                // AI Polish (BYOK)
-                YawpSectionTitle("AI Polish (BYOK)")
-                Spacer(Modifier.height(4.dp))
+                YawpSectionTitle("Polish", modifier = Modifier.padding(top = 34.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Runs only when you tap Polish on a Page. Never used on the hot path of live voice typing. Works with OpenRouter, Gemini, OpenAI, or local Ollama.",
-                    fontSize = 13.sp,
+                    text = "Uses your own account with one of these, or Ollama on your network. Never used while you dictate.",
+                    fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     color = colors.dim,
                 )
@@ -239,7 +238,7 @@ fun PolishScreen(
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         PolishField(
-                            label = "API key (stored privately on device; optional for localhost)",
+                            label = "API key, kept on this phone (not needed for Ollama)",
                             value = apiKeyDraft,
                             placeholder = "sk-…",
                             masked = !showApiKey,
@@ -259,25 +258,23 @@ fun PolishScreen(
                     )
                 }
 
-                Spacer(Modifier.height(28.dp))
-                YawpHairline()
-                Spacer(Modifier.height(24.dp))
-
                 // Presets
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 26.dp),
                 ) {
-                    YawpSectionTitle("Polish presets", modifier = Modifier.weight(1f))
-                    YawpSoftButton(
-                        text = "Restore defaults",
+                    YawpSectionTitle("Ways to polish", modifier = Modifier.weight(1f))
+                    YawpTextButton(
+                        text = "Restore the defaults",
+                        color = colors.dim,
                         onClick = {
                             onUpdateSettings { it.copy(presets = TextTransformer.defaultPresets()) }
                         },
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                YawpHairline()
                 for (preset in settings.presets) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -286,12 +283,12 @@ fun PolishScreen(
                             .padding(vertical = 12.dp),
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text(preset.name, fontSize = 15.sp, color = colors.ink)
+                            Text(preset.name, fontSize = 16.sp, color = colors.ink)
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = preset.instruction,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
                                 color = colors.dim,
                             )
                         }
@@ -305,28 +302,27 @@ fun PolishScreen(
                             },
                         )
                     }
-                    YawpHairline()
                 }
 
                 Spacer(Modifier.height(18.dp))
                 PolishField(
-                    label = "New preset name",
+                    label = "A new way to polish",
                     value = newPresetName,
                     placeholder = "e.g. Executive summary",
                     onValueChange = { newPresetName = it },
                 )
                 Spacer(Modifier.height(10.dp))
                 PolishField(
-                    label = "Instruction",
+                    label = "What to do",
                     value = newPresetInstruction,
                     placeholder = "Summarize the key points in 3 bullets…",
                     singleLine = false,
                     onValueChange = { newPresetInstruction = it },
                 )
                 Spacer(Modifier.height(12.dp))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    YawpSoftButton(
-                        text = "Add preset",
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    YawpInkButton(
+                        text = "Add",
                         enabled = newPresetName.trim().isNotEmpty() && newPresetInstruction.trim().isNotEmpty(),
                         onClick = {
                             val name = newPresetName.trim()
@@ -340,7 +336,7 @@ fun PolishScreen(
                         },
                     )
                 }
-                Spacer(Modifier.height(28.dp))
+                }
             }
         }
     }

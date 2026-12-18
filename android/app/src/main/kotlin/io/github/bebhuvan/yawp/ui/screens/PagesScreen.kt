@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.ui.screens
 
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -400,36 +401,36 @@ private fun PagesLibraryView(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        // Header
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+        // The same pair of serif tabs as the home screen, with Pages in ink (DECISIONS.md D42).
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(start = 16.dp, end = 16.dp),
+        ) {
+            Text(
+                text = "Said",
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 24.sp,
+                letterSpacing = (-0.01).sp,
+                color = colors.dim,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .padding(horizontal = 12.dp),
-            ) {
-                YawpToolIconButton(
-                    iconRes = R.drawable.ic_arrow_back,
-                    description = "Back",
-                    tint = colors.ink,
-                    onClick = onBack,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "Pages",
-                    fontFamily = NewsreaderFontFamily,
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.ink,
-                    modifier = Modifier.weight(1f),
-                )
-                YawpSoftButton(
-                    text = "New page",
-                    onClick = { newPageDialogOpen = true },
-                )
-            }
-            YawpHairline()
+                    .clip(YawpButtonShape)
+                    .clickable(onClick = onBack)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "Pages",
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 24.sp,
+                letterSpacing = (-0.01).sp,
+                color = colors.ink,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            YawpTextButton(text = "New page", onClick = { newPageDialogOpen = true }, fontSize = 15.sp)
         }
 
         Box(
@@ -437,7 +438,7 @@ private fun PagesLibraryView(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxSize(),
@@ -449,25 +450,15 @@ private fun PagesLibraryView(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            YawpInkButton(
+                            YawpSoftButton(
                                 text = "Today's journal",
                                 onClick = onOpenTodayJournal,
                             )
-                            Text(
-                                text = "Folder settings",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colors.dim,
-                                modifier = Modifier
-                                    .clip(YawpButtonShape)
-                                    .clickable(onClick = onOpenPolishSettings)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                            )
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = locationLabel,
-                            fontSize = 12.5.sp,
+                            fontSize = 13.5.sp,
                             color = colors.dim,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -494,8 +485,12 @@ private fun PagesLibraryView(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
-                        YawpHairline()
+                        YawpTextButton(
+                            text = "Where pages are kept",
+                            onClick = onOpenPolishSettings,
+                            color = colors.dim,
+                            fontSize = 13.5.sp,
+                        )
                     }
                 }
 
@@ -503,14 +498,14 @@ private fun PagesLibraryView(
                     item(key = "empty_pages") {
                         Column(modifier = Modifier.padding(top = 36.dp)) {
                             Text(
-                                text = "No pages yet",
+                                text = "No pages yet.",
                                 fontFamily = NewsreaderFontFamily,
-                                fontSize = 24.sp,
+                                fontSize = 28.sp,
                                 color = colors.ink,
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Open Today's journal or create a page for a blog post, essay, or book chapter. Saved as plain Markdown files.",
+                                text = "A page is for something longer: a post, an essay, a chapter. Start one, or open today's journal, and talk. Kept as plain Markdown files.",
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp,
                                 color = colors.dim,

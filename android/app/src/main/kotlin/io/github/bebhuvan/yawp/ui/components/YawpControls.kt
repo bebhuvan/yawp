@@ -1,5 +1,8 @@
 package io.github.bebhuvan.yawp.ui.components
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
@@ -19,8 +22,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -129,7 +130,9 @@ fun YawpTextButton(
         color = color,
         fontSize = fontSize,
         fontWeight = FontWeight.Medium,
+        // Shifted back by its padding, so the word lines up with the text around it.
         modifier = modifier
+            .offset(x = (-6).dp)
             .clip(YawpButtonShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 10.dp)
@@ -192,6 +195,7 @@ fun YawpToolIconButton(
     }
 }
 
+/** A small, quiet switch (DECISIONS.md D42): ink when on, a light line when off. */
 @Composable
 fun YawpSwitch(
     checked: Boolean,
@@ -199,21 +203,33 @@ fun YawpSwitch(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
-    Switch(
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        modifier = modifier,
-        colors = SwitchDefaults.colors(
-            checkedThumbColor = colors.paper,
-            checkedTrackColor = colors.ink,
-            checkedBorderColor = Color.Transparent,
-            uncheckedThumbColor = if (colors.isDark) Color(0xFF8C887F) else colors.paper,
-            uncheckedTrackColor = colors.line,
-            uncheckedBorderColor = Color.Transparent,
-        ),
+    val travel by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (checked) 16.dp else 0.dp,
+        label = "switchThumb",
     )
+    val track by androidx.compose.animation.animateColorAsState(
+        targetValue = if (checked) colors.ink else colors.line,
+        label = "switchTrack",
+    )
+    Box(
+        modifier = modifier
+            .size(width = 40.dp, height = 24.dp)
+            .clip(YawpPillShape)
+            .background(track)
+            .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange)
+            .padding(3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(start = travel)
+                .size(18.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (checked) colors.paper else Color.White),
+        )
+    }
 }
 
+/** A group's name, in small capitals like the days in the list (DECISIONS.md D42). */
 @Composable
 fun YawpSectionTitle(
     title: String,
@@ -221,11 +237,11 @@ fun YawpSectionTitle(
 ) {
     val colors = LocalYawpColors.current
     Text(
-        text = title,
-        fontFamily = NewsreaderFontFamily,
-        fontSize = 21.sp,
-        fontWeight = FontWeight.Medium,
-        color = colors.ink,
+        text = title.uppercase(),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.8.sp,
+        color = colors.dim,
         modifier = modifier,
     )
 }
