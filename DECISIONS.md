@@ -596,3 +596,23 @@ the ribbon ("a little cool and a little whimsical") but refine it. Both apps cha
 
 Rejected: replacing the ribbon with a listening cursor (round 2; the owner preferred the ribbon),
 bars of any kind (D27), and a coloured or haloed speak button (too loud beside reading text).
+
+## D40. The floating capsule becomes a small ribbon pill (amends D38, D39)
+
+On a real phone the floating listening bar was 312 by 80 dp: a "Listening" label, a cancel button
+and a large coral "Done" over a 24 dp hairline of ribbon, covering the app being typed into. The
+owner asked whether it was too big, comparing it with Wispr Flow's bubble. Now:
+
+- **Waiting:** the yawp mark on a 44 dp ink circle at the screen edge (was a microphone glyph).
+- **Listening:** a 44 dp-tall ink pill, mostly ribbon (108 dp wide). Tapping the pill finishes;
+  a small × on its left discards. No label (the user just started it, and Android shows its own
+  microphone indicator) and no Done button.
+- **Writing and done:** the ribbon turns white and swells, then settles and draws its tick.
+- **Notices** ("Didn't catch that", "Copied — tap paste") take the ribbon's place in the pill.
+- The pill grows from where the bubble sits, toward the middle of the screen, so it never jumps
+  and never runs off an edge (`capsulePlacement`, a pure function with tests). It keeps the
+  bubble's row because both are 44 dp tall.
+
+Rejected: the live transcript in the pill (it doubled the pill's height for words that arrive in the
+field moments later) and a light pill in light apps (the ink pill reads as yawp's in any app, as on
+the desktop).

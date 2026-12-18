@@ -1,5 +1,7 @@
 package io.github.bebhuvan.yawp.overlay
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.Image
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
@@ -274,7 +276,7 @@ class YawpAccessibilityService :
         val metrics = resources.displayMetrics
         val density = metrics.density
         val defaultX = (metrics.widthPixels - (58f * density)).roundToInt().coerceAtLeast(0)
-        val defaultY = computeDefaultY(expanded = false)
+        val defaultY = computeDefaultY()
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -304,7 +306,6 @@ class YawpAccessibilityService :
                     FloatingCapsuleContent(
                         status = state.status,
                         level = state.level,
-                        livePreview = state.livePreview,
                         notice = notice,
                         showDoneTick = doneMode,
                         expanded = expanded,
@@ -332,10 +333,10 @@ class YawpAccessibilityService :
         runCatching { windowManager.removeView(view) }
     }
 
-    private fun computeDefaultY(expanded: Boolean): Int {
+    private fun computeDefaultY(): Int {
         val metrics = resources.displayMetrics
         val density = metrics.density
-        val capsuleHeightPx = ((if (expanded) 92f else 48f) * density).roundToInt()
+        val capsuleHeightPx = (BUBBLE_DP * density).roundToInt()
         val marginPx = (12f * density).roundToInt()
         val imeTop = imeTopPx
         val rawY = if (imeTop != null && imeTop > capsuleHeightPx + marginPx * 2) {
@@ -353,22 +354,21 @@ class YawpAccessibilityService :
         val params = overlayParams ?: return
         val metrics = resources.displayMetrics
         val density = metrics.density
+        val bubbleX = userCustomX ?: (metrics.widthPixels - (58f * density)).roundToInt().coerceAtLeast(0)
+        val placement = capsulePlacement(
+            bubbleX = bubbleX,
+            bubbleWidth = (BUBBLE_DP * density).roundToInt(),
+            screenWidth = metrics.widthPixels,
+            expanded = expanded,
+        )
+        // The pill is as tall as the bubble, so it stays on the bubble's row.
+        val targetY = userCustomY ?: computeDefaultY()
+        val targetGravity = Gravity.TOP or (if (placement.anchorEnd) Gravity.END else Gravity.START)
 
-        val targetX = if (expanded) {
-            val estWidth = (296f * density).roundToInt()
-            ((metrics.widthPixels - estWidth) / 2).coerceAtLeast((12f * density).roundToInt())
-        } else {
-            userCustomX ?: (metrics.widthPixels - (58f * density)).roundToInt().coerceAtLeast(0)
-        }
-        val targetY = if (expanded) {
-            computeDefaultY(expanded = true)
-        } else {
-            userCustomY ?: computeDefaultY(expanded = false)
-        }
-
-        if (params.x != targetX || params.y != targetY) {
-            params.x = targetX
+        if (params.x != placement.x || params.y != targetY || params.gravity != targetGravity) {
+            params.x = placement.x
             params.y = targetY
+            params.gravity = targetGravity
             runCatching { windowManager.updateViewLayout(view, params) }
         }
     }
@@ -378,7 +378,7 @@ class YawpAccessibilityService :
         val params = overlayParams ?: return
         val metrics = resources.displayMetrics
         val density = metrics.density
-        val maxX = (metrics.widthPixels - (56f * density).roundToInt()).coerceAtLeast(0)
+        val maxX = (metrics.widthPixels - (BUBBLE_DP * density).roundToInt()).coerceAtLeast(0)
         val minY = (48f * density).roundToInt()
         val maxY = (metrics.heightPixels - (72f * density).roundToInt()).coerceAtLeast(minY)
         params.x = (params.x + dx.roundToInt()).coerceIn(0, maxX)
@@ -699,11 +699,13 @@ class YawpAccessibilityService :
     }
 }
 
+/** The waiting bubble and the pill share one height, so the pill grows in place. */
+private const val BUBBLE_DP = 44f
+
 @Composable
 private fun FloatingCapsuleContent(
     status: EngineStatus,
     level: Float,
-    livePreview: String,
     notice: String?,
     showDoneTick: Boolean,
     expanded: Boolean,
@@ -719,15 +721,15 @@ private fun FloatingCapsuleContent(
     val latestOnDragBy by rememberUpdatedState(onDragBy)
 
     if (!expanded) {
-        // Resting compact floating pill tucked above Gboard (D27/D28/D32 ink capsule).
+        // Waiting: the yawp mark on a small ink circle at the edge (DECISIONS.md D40).
         // Tap = hands-free listening, Hold (>= 320ms still) = push-to-talk, Drag = reposition.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(23.dp))
+                .size(BUBBLE_DP.dp)
+                .clip(CircleShape)
                 .background(colors.capsuleBg)
-                .border(1.dp, colors.capsuleDim.copy(alpha = 0.28f), RoundedCornerShape(23.dp))
+                .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape)
                 .pointerInput(Unit) {
                     val slop = viewConfiguration.touchSlop
                     awaitEachGesture {
@@ -773,11 +775,10 @@ private fun FloatingCapsuleContent(
                     }
                 },
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_mic),
+            Image(
+                painter = painterResource(R.drawable.ic_speak_mark),
                 contentDescription = "Dictate with yawp",
-                tint = colors.capsuleVoice,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(29.dp),
             )
         }
         return
@@ -791,102 +792,54 @@ private fun FloatingCapsuleContent(
         showDoneTick -> VoiceMode.DONE
         else -> VoiceMode.RESTING
     }
-    val label = when {
-        isListening -> "Listening"
-        isWriting -> "Writing"
-        notice != null -> notice
-        else -> "Ready"
-    }
-
-    Column(
+    // One small ink pill, mostly ribbon (DECISIONS.md D40): × discards, a tap on the pill
+    // finishes, and a notice takes the ribbon's place when there is something to say.
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .widthIn(min = 250.dp, max = 312.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(BUBBLE_DP.dp)
+            .widthIn(max = 300.dp)
+            .clip(CircleShape)
             .background(colors.capsuleBg)
-            .border(1.dp, colors.capsuleDim.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape)
+            .clickable(enabled = isListening, onClickLabel = "Finish", onClick = onFinish)
+            .padding(start = if (isListening) 4.dp else 18.dp, end = 18.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        if (isListening) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onCancel),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = "Discard",
+                    tint = colors.capsuleDim,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+        }
+        if (isListening || isWriting || showDoneTick || notice == null) {
+            VoiceLine(
+                mode = voiceMode,
+                level = level,
+                height = 30.dp,
+                points = 40,
+                breath = 0.14,
+                customColor = if (isListening) colors.capsuleVoice else colors.capsuleFg,
+                modifier = Modifier.width(108.dp),
+            )
+        } else {
             Text(
-                text = label,
+                text = notice,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isListening) colors.capsuleVoice else colors.capsuleFg,
+                fontWeight = FontWeight.Medium,
+                color = colors.capsuleFg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (isListening || isWriting) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.capsuleFg.copy(alpha = 0.1f))
-                        .clickable(onClick = onCancel),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_close),
-                        contentDescription = "Cancel",
-                        tint = colors.capsuleFg,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            }
-            if (isListening) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.capsuleVoice)
-                        .clickable(onClick = onFinish)
-                        .padding(horizontal = 10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_check),
-                            contentDescription = "Done",
-                            tint = colors.capsuleBg,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = "Done",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.capsuleBg,
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(6.dp))
-
-        VoiceLine(
-            mode = voiceMode,
-            level = level,
-            height = 24.dp,
-            points = 36,
-            breath = 0.14,
-            customColor = if (isListening || showDoneTick) colors.capsuleVoice else colors.capsuleFg,
-        )
-
-        if (livePreview.isNotEmpty() && (isListening || isWriting)) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = livePreview,
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 14.5.sp,
-                color = colors.capsuleFg,
-                maxLines = 2,
-                overflow = TextOverflow.StartEllipsis,
             )
         }
     }
