@@ -1,5 +1,11 @@
 package io.github.bebhuvan.yawp.ime
 
+import io.github.bebhuvan.yawp.ui.components.HOLD_TO_TALK_MS
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -15,9 +21,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -76,7 +80,6 @@ import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
-import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
@@ -699,118 +702,101 @@ private fun YawpImeKeyboard(
     }
 
     Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.paper)
-            .navigationBarsPadding(),
+            .background(colors.tray)
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 8.dp),
     ) {
-        YawpHairline()
-
-        Column(
+        // Status on the left in words; quiet actions on the right (DECISIONS.md D38).
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .height(40.dp)
+                .padding(start = 8.dp),
         ) {
-            // Top bar: mark + status + compact action controls
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_yawp_mark),
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+            if (isListening) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .background(colors.coral, CircleShape),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    text = statusText,
-                    fontSize = 13.5.sp,
-                    fontWeight = if (isListening) FontWeight.SemiBold else FontWeight.Medium,
-                    color = statusColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = statusText,
+                fontSize = 13.sp,
+                fontWeight = if (isListening) FontWeight.SemiBold else FontWeight.Medium,
+                color = statusColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
 
-                if (isCompactSingleShot) {
-                    ImeSmallIconButton(
-                        iconRes = R.drawable.ic_pin,
-                        description = "Keep voice bar open",
-                        active = pinnedOpen,
-                        onClick = onTogglePin,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    ImeSmallIconButton(
-                        iconRes = R.drawable.ic_close,
-                        description = "Cancel recording",
-                        active = false,
-                        onClick = onCancel,
-                    )
-                    if (isListening) {
-                        Spacer(Modifier.width(6.dp))
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(YawpButtonShape)
-                                .background(colors.coral)
-                                .clickable(onClick = onFinish)
-                                .padding(horizontal = 12.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_check),
-                                    contentDescription = "Finish and type",
-                                    tint = colors.paper,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "Done",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.paper,
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    if (canUndo && status is EngineStatus.Ready) {
-                        ImeChipButton(label = "Undo", onClick = onUndo)
-                        Spacer(Modifier.width(6.dp))
-                    } else if (!lastDictationText.isNullOrBlank() && status is EngineStatus.Ready) {
-                        ImeChipButton(label = "Last", onClick = onInsertLast)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    ImeSmallIconButton(
-                        iconRes = R.drawable.ic_pin,
-                        description = if (pinnedOpen) "Unpin voice bar" else "Keep voice bar open",
-                        active = pinnedOpen,
-                        onClick = onTogglePin,
-                    )
-                    if (status is EngineStatus.Unavailable || !hasMicPermission) {
-                        Spacer(Modifier.width(6.dp))
-                        ImeChipButton(label = "Set up", emphasized = true, onClick = onOpenApp)
+            if (isCompactSingleShot) {
+                ImeSmallIconButton(
+                    iconRes = R.drawable.ic_pin,
+                    description = "Keep voice bar open",
+                    active = pinnedOpen,
+                    onClick = onTogglePin,
+                )
+                ImeSmallIconButton(
+                    iconRes = R.drawable.ic_close,
+                    description = "Cancel recording",
+                    active = false,
+                    onClick = onCancel,
+                )
+                if (isListening) {
+                    Spacer(Modifier.width(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.ink)
+                            .clickable(onClickLabel = "Finish and type", onClick = onFinish)
+                            .padding(horizontal = 14.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            tint = colors.paper,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(text = "Done", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.paper)
                     }
                 }
+            } else {
+                if (canUndo && status is EngineStatus.Ready) {
+                    ImeChipButton(label = "Undo", onClick = onUndo)
+                } else if (!lastDictationText.isNullOrBlank() && status is EngineStatus.Ready) {
+                    ImeChipButton(label = "Paste last", onClick = onInsertLast)
+                }
+                if (status is EngineStatus.Unavailable || !hasMicPermission) {
+                    ImeChipButton(label = "Set up", emphasized = true, onClick = onOpenApp)
+                }
+                ImeSmallIconButton(
+                    iconRes = R.drawable.ic_pin,
+                    description = if (pinnedOpen) "Unpin voice bar" else "Keep voice bar open",
+                    active = pinnedOpen,
+                    onClick = onTogglePin,
+                )
             }
+        }
 
-            Spacer(Modifier.height(8.dp))
-
-            // Voice line + optional live composing phrase preview
+        if (isCompactSingleShot) {
             VoiceLine(
                 mode = mode,
                 level = level,
                 height = 30.dp,
                 points = 44,
                 breath = 0.14,
+                modifier = Modifier.padding(horizontal = 8.dp),
             )
-
-            if (livePreview.isNotEmpty() && (isListening || isWriting)) {
-                Spacer(Modifier.height(5.dp))
+            if (livePreview.isNotEmpty()) {
                 Text(
                     text = livePreview,
                     fontFamily = NewsreaderFontFamily,
@@ -818,56 +804,46 @@ private fun YawpImeKeyboard(
                     color = colors.ink,
                     maxLines = 1,
                     overflow = TextOverflow.StartEllipsis,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
+        } else {
+            ImeVoiceZone(
+                status = status,
+                mode = mode,
+                level = level,
+                livePreview = livePreview,
+                hasMicPermission = hasMicPermission,
+                onPressDown = onPressDown,
+                onPressUp = onPressUp,
+            )
 
-            if (!isCompactSingleShot) {
-                Spacer(Modifier.height(10.dp))
-                // Full editing/pinned controls: Switch | Speak | Cancel/Space | Backspace | Enter
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    ImeIconKey(
-                        iconRes = R.drawable.ic_keyboard_switch,
-                        description = "Switch keyboard",
-                        onClick = onSwitchKeyboard,
-                    )
-
-                    ImeDictateButton(
-                        status = status,
-                        hasMicPermission = hasMicPermission,
-                        onPressDown = onPressDown,
-                        onPressUp = onPressUp,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    if (isListening) {
-                        ImeIconKey(
-                            iconRes = R.drawable.ic_close,
-                            description = "Cancel recording",
-                            onClick = onCancel,
-                        )
-                    } else {
-                        ImeLabelKey(
-                            label = "Space",
-                            onClick = onSpace,
-                        )
-                    }
-
-                    ImeRepeatableIconKey(
-                        iconRes = R.drawable.ic_backspace,
-                        description = "Backspace",
-                        onTrigger = onBackspace,
-                    )
-
-                    ImeIconKey(
-                        iconRes = R.drawable.ic_return,
-                        description = "Enter",
-                        onClick = onEnter,
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ImeIconKey(
+                    iconRes = R.drawable.ic_keyboard_switch,
+                    description = "Switch keyboard",
+                    onClick = onSwitchKeyboard,
+                )
+                if (isListening) {
+                    ImeLabelKey(label = "Cancel", onClick = onCancel, modifier = Modifier.weight(1f))
+                } else {
+                    ImeLabelKey(label = "space", onClick = onSpace, modifier = Modifier.weight(1f))
                 }
+                ImeRepeatableIconKey(
+                    iconRes = R.drawable.ic_backspace,
+                    description = "Backspace",
+                    onTrigger = onBackspace,
+                )
+                ImeIconKey(
+                    iconRes = R.drawable.ic_return,
+                    description = "Enter",
+                    onClick = onEnter,
+                    strong = true,
+                )
             }
         }
     }
@@ -880,17 +856,21 @@ private fun ImeChipButton(
     onClick: () -> Unit,
 ) {
     val colors = LocalYawpColors.current
-    Text(
-        text = label,
-        fontSize = 12.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = if (emphasized) colors.ink else colors.dim,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .clip(YawpButtonShape)
-            .border(1.dp, colors.line, YawpButtonShape)
+            .height(40.dp)
+            .clip(CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-    )
+            .padding(horizontal = 12.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (emphasized) colors.coralText else colors.ink,
+        )
+    }
 }
 
 @Composable
@@ -904,71 +884,64 @@ private fun ImeSmallIconButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(34.dp)
-            .clip(YawpButtonShape)
-            .background(if (active) colors.ink else colors.field)
-            .border(1.dp, if (active) colors.ink else colors.line, YawpButtonShape)
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (active) colors.ink else Color.Transparent)
             .clickable(onClick = onClick),
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = description,
             tint = if (active) colors.paper else colors.ink,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(17.dp),
         )
     }
 }
 
+/**
+ * The big area of the keyboard is the speak control: tap to start and keep going, hold to
+ * talk until release. It turns faintly coral while listening, like the app's own page.
+ */
 @Composable
-private fun ImeDictateButton(
+private fun ImeVoiceZone(
     status: EngineStatus,
+    mode: VoiceMode,
+    level: Float,
+    livePreview: String,
     hasMicPermission: Boolean,
     onPressDown: () -> Unit,
     onPressUp: (wasLongHold: Boolean) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
     val isListening = status is EngineStatus.Recording
-    val isBusy = status is EngineStatus.Transcribing
-    val isReady = status is EngineStatus.Ready
-
-    val container = when {
-        isListening -> colors.coral
-        !hasMicPermission || status is EngineStatus.Unavailable -> colors.field
-        else -> colors.ink
-    }
-    val content = when {
-        isListening -> colors.paper
-        !hasMicPermission || status is EngineStatus.Unavailable -> colors.ink
-        else -> colors.paper
-    }
     val label = when {
-        !hasMicPermission -> "Allow microphone"
-        status is EngineStatus.Unavailable -> "Get a model"
-        status is EngineStatus.Loading -> "Loading…"
-        isListening -> "Done"
-        isBusy -> "Writing…"
-        isReady -> "Speak"
-        else -> "Speak"
+        !hasMicPermission -> "Allow the microphone in yawp"
+        status is EngineStatus.Unavailable -> "Choose a speech model in yawp"
+        status is EngineStatus.Loading -> "Getting ready…"
+        status is EngineStatus.Transcribing -> "Writing…"
+        isListening -> "Tap to finish"
+        else -> "Tap to speak · hold to talk"
     }
 
     var pressed by remember { mutableStateOf(false) }
     val latestOnPressDown by rememberUpdatedState(onPressDown)
     val latestOnPressUp by rememberUpdatedState(onPressUp)
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .height(44.dp)
-            .clip(YawpButtonShape)
-            .background(if (pressed && !isListening) colors.ink.copy(alpha = 0.85f) else container)
-            .then(
-                if (!hasMicPermission || status is EngineStatus.Unavailable) {
-                    Modifier.border(1.dp, colors.line, YawpButtonShape)
-                } else {
-                    Modifier
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(136.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                when {
+                    isListening -> colors.heard
+                    pressed -> colors.field
+                    else -> colors.key
                 },
             )
+            .semantics { contentDescription = label }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -977,30 +950,34 @@ private fun ImeDictateButton(
                     latestOnPressDown()
                     waitForUpOrCancellation()
                     pressed = false
-                    val elapsed = System.currentTimeMillis() - downTime
-                    latestOnPressUp(elapsed >= 350L)
+                    latestOnPressUp(System.currentTimeMillis() - downTime >= HOLD_TO_TALK_MS)
                 }
-            },
+            }
+            .padding(horizontal = 14.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                painter = painterResource(
-                    if (isListening) R.drawable.ic_check else R.drawable.ic_mic,
-                ),
-                contentDescription = null,
-                tint = content,
-                modifier = Modifier.size(18.dp),
+        VoiceLine(
+            mode = mode,
+            level = level,
+            height = 40.dp,
+            points = 56,
+            breath = 0.14,
+        )
+        Spacer(Modifier.height(10.dp))
+        if (livePreview.isNotEmpty() && isListening) {
+            Text(
+                text = livePreview,
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 16.sp,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.StartEllipsis,
             )
+        } else {
             Text(
                 text = label,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isListening) colors.heardDim else colors.dim,
             )
         }
     }
@@ -1011,22 +988,22 @@ private fun ImeIconKey(
     iconRes: Int,
     description: String,
     onClick: () -> Unit,
+    strong: Boolean = false,
 ) {
     val colors = LocalYawpColors.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(44.dp, 44.dp)
-            .clip(YawpButtonShape)
-            .background(colors.field)
-            .border(1.dp, colors.line, YawpButtonShape)
+            .size(if (strong) 60.dp else 52.dp, 50.dp)
+            .clip(ImeKeyShape)
+            .background(if (strong) colors.ink else colors.key)
             .clickable(onClick = onClick),
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = description,
-            tint = colors.ink,
-            modifier = Modifier.size(18.dp),
+            tint = if (strong) colors.paper else colors.ink,
+            modifier = Modifier.size(19.dp),
         )
     }
 }
@@ -1035,26 +1012,26 @@ private fun ImeIconKey(
 private fun ImeLabelKey(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .height(44.dp)
-            .clip(YawpButtonShape)
-            .background(colors.field)
-            .border(1.dp, colors.line, YawpButtonShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+        modifier = modifier
+            .height(50.dp)
+            .clip(ImeKeyShape)
+            .background(colors.key)
+            .clickable(onClick = onClick),
     ) {
         Text(
             text = label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
             color = colors.dim,
         )
     }
 }
+
+private val ImeKeyShape = RoundedCornerShape(10.dp)
 
 @Composable
 private fun ImeRepeatableIconKey(
@@ -1079,10 +1056,10 @@ private fun ImeRepeatableIconKey(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(44.dp, 44.dp)
-            .clip(YawpButtonShape)
-            .background(if (held) colors.line else colors.field)
-            .border(1.dp, colors.line, YawpButtonShape)
+            .size(52.dp, 50.dp)
+            .clip(ImeKeyShape)
+            .background(if (held) colors.field else colors.key)
+            .semantics { contentDescription = description }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -1094,9 +1071,9 @@ private fun ImeRepeatableIconKey(
     ) {
         Icon(
             painter = painterResource(iconRes),
-            contentDescription = description,
+            contentDescription = null,
             tint = colors.ink,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }

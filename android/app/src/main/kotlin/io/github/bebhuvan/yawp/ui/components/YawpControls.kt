@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 
-val YawpButtonShape = RoundedCornerShape(8.dp)
+val YawpButtonShape = RoundedCornerShape(12.dp)
 
 @Composable
 fun YawpHairline(modifier: Modifier = Modifier) {
@@ -50,7 +50,7 @@ fun YawpHairline(modifier: Modifier = Modifier) {
 }
 
 /**
- * Primary action button: solid ink on paper, 8 dp corners (DECISIONS.md D27).
+ * Primary action button: solid ink, 12 dp corners, 46 dp tall (DECISIONS.md D38).
  */
 @Composable
 fun YawpInkButton(
@@ -71,10 +71,10 @@ fun YawpInkButton(
             disabledContainerColor = colors.line,
             disabledContentColor = colors.dim,
         ),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        modifier = modifier.defaultMinSize(minHeight = 38.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        modifier = modifier.defaultMinSize(minHeight = 46.dp),
     ) {
-        ButtonContent(text = text, fontSize = 14.sp, leadingIconRes = leadingIconRes)
+        ButtonContent(text = text, fontSize = 15.sp, leadingIconRes = leadingIconRes)
     }
 }
 
@@ -102,10 +102,10 @@ fun YawpLineButton(
             contentColor = fg,
             disabledContentColor = colors.dim,
         ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-        modifier = modifier.defaultMinSize(minHeight = 36.dp),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
+        modifier = modifier.defaultMinSize(minHeight = 42.dp),
     ) {
-        ButtonContent(text = text, fontSize = 13.5.sp, leadingIconRes = leadingIconRes)
+        ButtonContent(text = text, fontSize = 14.sp, leadingIconRes = leadingIconRes)
     }
 }
 
@@ -126,7 +126,7 @@ private fun ButtonContent(
     Text(
         text = text,
         fontSize = fontSize,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
     )
 }
 

@@ -57,6 +57,7 @@ import io.github.bebhuvan.yawp.ui.screens.AboutScreen
 import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
 import io.github.bebhuvan.yawp.ui.screens.ModelsScreen
 import io.github.bebhuvan.yawp.ui.screens.PagesScreen
+import io.github.bebhuvan.yawp.ui.screens.ListeningScreen
 import io.github.bebhuvan.yawp.ui.screens.PolishScreen
 import io.github.bebhuvan.yawp.ui.screens.PreferencesScreen
 import io.github.bebhuvan.yawp.ui.screens.WordsScreen
@@ -341,116 +342,129 @@ private fun YawpRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.paper)
-            .systemBarsPadding(),
+            .background(colors.paper),
     ) {
-        when (currentRoute) {
-            YawpRoute.DESK -> DeskHistoryScreen(
-                state = state,
-                hasMicPermission = hasMicPermission,
-                isImeEnabled = imeStatus.first,
-                isImeSelected = imeStatus.second,
-                onToggleNote = ::toggleNoteRecording,
-                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                onOpenImeSettings = onOpenImeSettings,
-                onShowImePicker = onShowImePicker,
-                onOpenPages = { navigate(YawpRoute.PAGES) },
-                onOpenModels = { navigate(YawpRoute.MODELS) },
-                onOpenWords = { navigate(YawpRoute.WORDS) },
-                onOpenPolish = { navigate(YawpRoute.POLISH) },
-                onOpenPreferences = { navigate(YawpRoute.PREFERENCES) },
-                onOpenAbout = { navigate(YawpRoute.ABOUT) },
-                onCopyDictation = { item ->
-                    onCopyText(item.text)
-                    showToast("Copied")
-                },
-                onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
-                onDeleteDictation = { item ->
-                    val removed = coordinator.removeHistory(item.id)
-                    if (removed != null) {
-                        showToast(
-                            message = "Dictation deleted",
-                            actionLabel = "Undo",
-                            onAction = {
-                                coordinator.restoreHistory(removed)
-                                activeToast = null
-                            },
-                        )
-                    }
-                },
-                onExport = { items, format ->
-                    pendingExport = items to format
-                    exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
-                },
-                onRetryUnfinished = { coordinator.retryUnfinished(it) },
-                onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
-            )
+        Box(Modifier.fillMaxSize().systemBarsPadding()) {
+            when (currentRoute) {
+                YawpRoute.DESK -> DeskHistoryScreen(
+                    state = state,
+                    hasMicPermission = hasMicPermission,
+                    isImeEnabled = imeStatus.first,
+                    isImeSelected = imeStatus.second,
+                    onToggleNote = ::toggleNoteRecording,
+                    onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onOpenImeSettings = onOpenImeSettings,
+                    onShowImePicker = onShowImePicker,
+                    onOpenPages = { navigate(YawpRoute.PAGES) },
+                    onOpenModels = { navigate(YawpRoute.MODELS) },
+                    onOpenWords = { navigate(YawpRoute.WORDS) },
+                    onOpenPolish = { navigate(YawpRoute.POLISH) },
+                    onOpenPreferences = { navigate(YawpRoute.PREFERENCES) },
+                    onOpenAbout = { navigate(YawpRoute.ABOUT) },
+                    onCopyDictation = { item ->
+                        onCopyText(item.text)
+                        showToast("Copied")
+                    },
+                    onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
+                    onDeleteDictation = { item ->
+                        val removed = coordinator.removeHistory(item.id)
+                        if (removed != null) {
+                            showToast(
+                                message = "Dictation deleted",
+                                actionLabel = "Undo",
+                                onAction = {
+                                    coordinator.restoreHistory(removed)
+                                    activeToast = null
+                                },
+                            )
+                        }
+                    },
+                    onExport = { items, format ->
+                        pendingExport = items to format
+                        exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
+                    },
+                    onRetryUnfinished = { coordinator.retryUnfinished(it) },
+                    onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
+                )
 
-            YawpRoute.PAGES -> PagesScreen(
-                state = state,
-                coordinator = coordinator,
-                hasMicPermission = hasMicPermission,
-                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                onOpenPolishSettings = { navigate(YawpRoute.POLISH) },
-                onShowToast = { showToast(it) },
-                onBack = ::popBack,
-            )
+                YawpRoute.PAGES -> PagesScreen(
+                    state = state,
+                    coordinator = coordinator,
+                    hasMicPermission = hasMicPermission,
+                    onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onOpenPolishSettings = { navigate(YawpRoute.POLISH) },
+                    onShowToast = { showToast(it) },
+                    onBack = ::popBack,
+                )
 
-            YawpRoute.PREFERENCES -> PreferencesScreen(
-                state = state,
-                hasMicPermission = hasMicPermission,
-                isImeEnabled = imeStatus.first,
-                isImeSelected = imeStatus.second,
-                isAccessibilityEnabled = isAccessibilityEnabled,
-                onBack = ::popBack,
-                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                onOpenImeSettings = onOpenImeSettings,
-                onShowImePicker = onShowImePicker,
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                onOpenAppDetailsSettings = onOpenAppDetailsSettings,
-                onOpenModels = { navigate(YawpRoute.MODELS) },
-                onOpenWords = { navigate(YawpRoute.WORDS) },
-                onOpenPolish = { navigate(YawpRoute.POLISH) },
-                onUpdateSettings = coordinator::updateSettings,
-                onClearHistory = coordinator::clearHistory,
-                onRetryUnfinished = coordinator::retryUnfinished,
-                onDeleteUnfinished = coordinator::deleteUnfinished,
-            )
+                YawpRoute.PREFERENCES -> PreferencesScreen(
+                    state = state,
+                    hasMicPermission = hasMicPermission,
+                    isImeEnabled = imeStatus.first,
+                    isImeSelected = imeStatus.second,
+                    isAccessibilityEnabled = isAccessibilityEnabled,
+                    onBack = ::popBack,
+                    onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onOpenImeSettings = onOpenImeSettings,
+                    onShowImePicker = onShowImePicker,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenAppDetailsSettings = onOpenAppDetailsSettings,
+                    onOpenModels = { navigate(YawpRoute.MODELS) },
+                    onOpenWords = { navigate(YawpRoute.WORDS) },
+                    onOpenPolish = { navigate(YawpRoute.POLISH) },
+                    onUpdateSettings = coordinator::updateSettings,
+                    onClearHistory = coordinator::clearHistory,
+                    onRetryUnfinished = coordinator::retryUnfinished,
+                    onDeleteUnfinished = coordinator::deleteUnfinished,
+                )
 
-            YawpRoute.POLISH -> PolishScreen(
-                settings = state.settings,
-                pagesLocation = remember(state.settings.pagesTreeUri) {
-                    coordinator.pagesRepository().displayLocation()
-                },
-                onBack = ::popBack,
-                onPickPagesFolder = { pagesFolderLauncher.launch(null) },
-                onResetPagesFolder = { coordinator.setPagesTreeUri(null) },
-                onUpdateSettings = coordinator::updateSettings,
-            )
+                YawpRoute.POLISH -> PolishScreen(
+                    settings = state.settings,
+                    pagesLocation = remember(state.settings.pagesTreeUri) {
+                        coordinator.pagesRepository().displayLocation()
+                    },
+                    onBack = ::popBack,
+                    onPickPagesFolder = { pagesFolderLauncher.launch(null) },
+                    onResetPagesFolder = { coordinator.setPagesTreeUri(null) },
+                    onUpdateSettings = coordinator::updateSettings,
+                )
 
-            YawpRoute.MODELS -> ModelsScreen(
-                state = state,
-                onBack = ::popBack,
-                onSelectModel = { modelName ->
-                    if (modelName == state.settings.model && state.status is EngineStatus.Unavailable) {
-                        coordinator.ensureLoaded()
-                    } else {
-                        coordinator.updateSettings { it.copy(model = modelName) }
-                    }
-                },
-                onDownloadModel = coordinator::downloadModel,
-                onCancelDownload = coordinator::cancelDownload,
-                onRemoveModel = coordinator::removeModel,
-                onImportFolder = { importModelLauncher.launch(null) },
-            )
+                YawpRoute.MODELS -> ModelsScreen(
+                    state = state,
+                    onBack = ::popBack,
+                    onSelectModel = { modelName ->
+                        if (modelName == state.settings.model && state.status is EngineStatus.Unavailable) {
+                            coordinator.ensureLoaded()
+                        } else {
+                            coordinator.updateSettings { it.copy(model = modelName) }
+                        }
+                    },
+                    onDownloadModel = coordinator::downloadModel,
+                    onCancelDownload = coordinator::cancelDownload,
+                    onRemoveModel = coordinator::removeModel,
+                    onImportFolder = { importModelLauncher.launch(null) },
+                )
 
-            YawpRoute.WORDS -> WordsScreen(
-                replacements = state.settings.replacements,
-                onBack = ::popBack,
-                onUpdateSettings = coordinator::updateSettings,
-            )
+                YawpRoute.WORDS -> WordsScreen(
+                    replacements = state.settings.replacements,
+                    onBack = ::popBack,
+                    onUpdateSettings = coordinator::updateSettings,
+                )
 
-            YawpRoute.ABOUT -> AboutScreen(onBack = ::popBack)
+                YawpRoute.ABOUT -> AboutScreen(onBack = ::popBack)
+            }
+        }
+
+        val noteInProgress = state.recordingIsNote &&
+            (state.status is EngineStatus.Recording || state.status is EngineStatus.Transcribing)
+        if (currentRoute == YawpRoute.DESK && noteInProgress) {
+            ListeningScreen(
+                writing = state.status is EngineStatus.Transcribing,
+                livePreview = state.livePreview,
+                level = state.level,
+                onDone = ::toggleNoteRecording,
+                onDiscard = coordinator::cancelDictation,
+            )
         }
 
         val toast = activeToast
@@ -461,6 +475,7 @@ private fun YawpRoot(
                 onAction = toast.onAction,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .systemBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 20.dp),
             )
         }

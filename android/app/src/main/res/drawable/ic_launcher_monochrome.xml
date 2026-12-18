@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The yawp mark: a text cursor leaning back mid-shout (DECISIONS.md D38). Generated from the design canvas geometry; edit the geometry, not this file by hand. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.74" android:scaleY="0.74" android:translateX="14.04" android:translateY="20.33">
+        <group android:translateX="41" android:translateY="51" android:rotation="-11">
+            <path android:pathData="M-9.5,-26.5 C-3.6,-26.5 0,-23.4 0,-17.5" android:strokeColor="#000000" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M9.5,-26.5 C3.6,-26.5 0,-23.4 0,-17.5" android:strokeColor="#000000" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M-9.5,26.5 C-3.6,26.5 0,23.4 0,17.5" android:strokeColor="#000000" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M9.5,26.5 C3.6,26.5 0,23.4 0,17.5" android:strokeColor="#000000" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M0,-18.5 V18.5" android:strokeColor="#000000" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+        </group>
+        <path android:pathData="M55.83,31.11 L66.83,17.94 A2.90,2.90 0 0 0 61.91,14.87 L54.89,30.53 A0.55,0.55 0 0 0 55.83,31.11 Z" android:fillColor="#000000"/>
+        <path android:pathData="M61.40,37.07 L81.07,32.63 A3.10,3.10 0 0 0 78.95,26.80 L61.03,36.04 A0.55,0.55 0 0 0 61.40,37.07 Z" android:fillColor="#000000"/>
+        <path android:pathData="M60.24,45.23 L74.76,52.32 A2.80,2.80 0 0 0 76.49,46.99 L60.58,44.19 A0.55,0.55 0 0 0 60.24,45.23 Z" android:fillColor="#000000"/>
+    </group>
+</vector>

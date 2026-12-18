@@ -1,21 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="128"
-    android:viewportHeight="128">
-    <!-- Keycap base shadow & body (matches dist/io.github.bebhuvan.Yawp.svg, D32) -->
-    <path
-        android:fillColor="#DDD5CB"
-        android:pathData="M40,34 L88,34 A12,12 0 0 1 100,46 L100,86 A12,12 0 0 1 88,98 L40,98 A12,12 0 0 1 28,86 L28,46 A12,12 0 0 1 40,34 Z" />
-    <path
-        android:fillColor="#ECE5DC"
-        android:pathData="M40,32 L88,32 A12,12 0 0 1 100,44 L100,82 A12,12 0 0 1 88,94 L40,94 A12,12 0 0 1 28,82 L28,44 A12,12 0 0 1 40,32 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M42,34 L86,34 A9,9 0 0 1 95,43 L95,79 A9,9 0 0 1 86,88 L42,88 A9,9 0 0 1 33,79 L33,43 A9,9 0 0 1 42,34 Z" />
-    <!-- Mirrored coral voice line on the key face -->
-    <path
-        android:fillColor="#EC6A4C"
-        android:pathData="M38.5,61 C44,61 46,56.5 50.5,56.5 C53.5,56.5 55.5,58.5 57.5,58.5 C60,58.5 62,48 64.5,48 C67,48 69,56 71.5,56 C73.5,56 75.5,51.5 78,51.5 C81,51.5 83,61 89.5,61 C83,61 81,70.5 78,70.5 C75.5,70.5 73.5,66 71.5,66 C69,66 67,74 64.5,74 C62,74 60,63.5 57.5,63.5 C55.5,63.5 53.5,65.5 50.5,65.5 C46,65.5 44,61 38.5,61 Z" />
+<!-- The yawp mark: a text cursor leaning back mid-shout (DECISIONS.md D38). Generated from the design canvas geometry; edit the geometry, not this file by hand. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.74" android:scaleY="0.74" android:translateX="14.04" android:translateY="20.33">
+        <group android:translateX="41" android:translateY="51" android:rotation="-11">
+            <path android:pathData="M-9.5,-26.5 C-3.6,-26.5 0,-23.4 0,-17.5" android:strokeColor="#111111" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M9.5,-26.5 C3.6,-26.5 0,-23.4 0,-17.5" android:strokeColor="#111111" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M-9.5,26.5 C-3.6,26.5 0,23.4 0,17.5" android:strokeColor="#111111" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M9.5,26.5 C3.6,26.5 0,23.4 0,17.5" android:strokeColor="#111111" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+            <path android:pathData="M0,-18.5 V18.5" android:strokeColor="#111111" android:strokeWidth="5.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+        </group>
+        <path android:pathData="M55.83,31.11 L66.83,17.94 A2.90,2.90 0 0 0 61.91,14.87 L54.89,30.53 A0.55,0.55 0 0 0 55.83,31.11 Z" android:fillColor="#EC6A4C"/>
+        <path android:pathData="M61.40,37.07 L81.07,32.63 A3.10,3.10 0 0 0 78.95,26.80 L61.03,36.04 A0.55,0.55 0 0 0 61.40,37.07 Z" android:fillColor="#EC6A4C"/>
+        <path android:pathData="M60.24,45.23 L74.76,52.32 A2.80,2.80 0 0 0 76.49,46.99 L60.58,44.19 A0.55,0.55 0 0 0 60.24,45.23 Z" android:fillColor="#EC6A4C"/>
+    </group>
 </vector>

@@ -18,8 +18,8 @@ import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.data.Appearance
 
 /**
- * Editorial ink-on-paper palette matching `linux/src/ui/style.css` and `dark.css`
- * (DECISIONS.md D27, D28, D32). Zero blue anywhere.
+ * White and neutral greys with one colour, coral, which only ever means a voice is being
+ * heard (DECISIONS.md D38). Matches `linux/src/ui/style.css` and `dark.css`. No blue.
  */
 @Immutable
 data class YawpColors(
@@ -33,6 +33,14 @@ data class YawpColors(
     val coralText: Color,
     val coral: Color,
     val matchHighlight: Color,
+    val heard: Color,
+    val heardEdge: Color,
+    val heardDim: Color,
+    val tray: Color,
+    val key: Color,
+    val halo: Color,
+    val settledOld: Color,
+    val settledMid: Color,
     val capsuleBg: Color,
     val capsuleFg: Color,
     val capsuleVoice: Color,
@@ -43,37 +51,53 @@ data class YawpColors(
 val LightYawpColors = YawpColors(
     isDark = false,
     paper = Color(0xFFFFFFFF),
-    ink = Color(0xFF1B1A18),
-    dim = Color(0xFF6B6760),
-    line = Color(0xFFEBE9E5),
-    field = Color(0xFFF5F4F1),
-    hover = Color(0xFFF8F7F5),
-    coralText = Color(0xFFB84A33),
+    ink = Color(0xFF111111),
+    dim = Color(0xFF6B6B6B),
+    line = Color(0xFFE8E8E8),
+    field = Color(0xFFF4F4F4),
+    hover = Color(0xFFF7F7F7),
+    coralText = Color(0xFFB3452D),
     coral = Color(0xFFEC6A4C),
     matchHighlight = Color(0xFFFFE6DC),
-    capsuleBg = Color(0xFF161514),
-    capsuleFg = Color(0xFFF4F2EE),
+    heard = Color(0xFFFFF1EB),
+    heardEdge = Color(0xFFF2D2C4),
+    heardDim = Color(0xFF6B5A54),
+    tray = Color(0xFFF2F2F2),
+    key = Color(0xFFFFFFFF),
+    halo = Color(0xFFF0F0F0),
+    settledOld = Color(0xFF5E3A30),
+    settledMid = Color(0xFFA84C37),
+    capsuleBg = Color(0xFF141414),
+    capsuleFg = Color(0xFFF2F2F2),
     capsuleVoice = Color(0xFFFF8A6B),
-    capsuleDim = Color(0xFFA39F97),
-    capsuleBad = Color(0xFFFFA48A),
+    capsuleDim = Color(0xFFA0A0A0),
+    capsuleBad = Color(0xFFFFB29C),
 )
 
 val DarkYawpColors = YawpColors(
     isDark = true,
-    paper = Color(0xFF121110),
-    ink = Color(0xFFECEBE7),
-    dim = Color(0xFF9A968E),
-    line = Color(0xFF262522),
-    field = Color(0xFF1D1C1A),
-    hover = Color(0xFF181715),
+    paper = Color(0xFF0E0E0E),
+    ink = Color(0xFFF2F2F2),
+    dim = Color(0xFF999999),
+    line = Color(0xFF262626),
+    field = Color(0xFF1A1A1A),
+    hover = Color(0xFF151515),
     coralText = Color(0xFFFF8A6B),
     coral = Color(0xFFFF8A6B),
     matchHighlight = Color(0xFF4D2A20),
-    capsuleBg = Color(0xFF1C1B19),
-    capsuleFg = Color(0xFFF4F2EE),
+    heard = Color(0xFF1C1310),
+    heardEdge = Color(0xFF3A2520),
+    heardDim = Color(0xFFB8A29A),
+    tray = Color(0xFF161616),
+    key = Color(0xFF262626),
+    halo = Color(0xFF1F1F1F),
+    settledOld = Color(0xFFEBD9D1),
+    settledMid = Color(0xFFF2B49F),
+    capsuleBg = Color(0xFF1C1C1C),
+    capsuleFg = Color(0xFFF2F2F2),
     capsuleVoice = Color(0xFFFF8A6B),
-    capsuleDim = Color(0xFFA39F97),
-    capsuleBad = Color(0xFFFFA48A),
+    capsuleDim = Color(0xFFA0A0A0),
+    capsuleBad = Color(0xFFFFB29C),
 )
 
 val LocalYawpColors = staticCompositionLocalOf { LightYawpColors }

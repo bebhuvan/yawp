@@ -1,7 +1,18 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package io.github.bebhuvan.yawp.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
+import io.github.bebhuvan.yawp.ui.components.YawpRoundButton
+import io.github.bebhuvan.yawp.ui.components.VoiceGlyph
+import io.github.bebhuvan.yawp.ui.components.SpeakAction
+import io.github.bebhuvan.yawp.ui.components.speakActionOnPress
+import io.github.bebhuvan.yawp.ui.components.speakActionOnRelease
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,7 +66,6 @@ import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.YawpUiState
-import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
@@ -114,6 +124,8 @@ fun DeskHistoryScreen(
         }
     }
     val showDesk = query.isEmpty && !starredOnly
+    val showSpeak = showDesk && !searchOpen
+    val latestState by rememberUpdatedState(state)
 
     val groupedRows = remember(selected, visibleLimit) {
         val list = ArrayList<HistoryListItem>()
@@ -136,55 +148,39 @@ fun DeskHistoryScreen(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        // Header bar matching linux/src/ui/window.rs
+        // Two destinations named in the reading serif; tools on the right (DECISIONS.md D38).
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .padding(horizontal = 16.dp),
+                .height(64.dp)
+                .padding(start = 24.dp, end = 12.dp),
         ) {
-            Image(
-                painter = painterResource(R.drawable.ic_yawp_mark),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(Modifier.width(9.dp))
             Text(
-                text = "yawp",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = "Said",
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Medium,
                 letterSpacing = (-0.01).sp,
                 color = colors.ink,
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(18.dp))
             Text(
                 text = "Pages",
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 24.sp,
+                letterSpacing = (-0.01).sp,
                 color = colors.dim,
                 modifier = Modifier
                     .clip(YawpButtonShape)
-                    .clickable(onClick = onOpenPages)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .clickable(onClick = onOpenPages),
             )
             Spacer(Modifier.weight(1f))
-
-            val isRecording = state.status is EngineStatus.Recording
-            val canRecordNote = state.status is EngineStatus.Ready || isRecording
-            YawpToolIconButton(
-                iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_record,
-                description = if (isRecording) "Stop and save the note" else "Record a note",
-                tint = if (isRecording) colors.coral else null,
-                enabled = canRecordNote && hasMicPermission,
-                onClick = onToggleNote,
-            )
-            Spacer(Modifier.width(4.dp))
             YawpToolIconButton(
                 iconRes = R.drawable.ic_search,
                 description = "Search dictations",
                 activeBackground = searchOpen,
-                tint = if (searchOpen) colors.ink else null,
+                tint = colors.ink,
                 onClick = {
                     searchOpen = !searchOpen
                     if (!searchOpen) {
@@ -193,22 +189,11 @@ fun DeskHistoryScreen(
                     }
                 },
             )
-            Spacer(Modifier.width(4.dp))
-            YawpToolIconButton(
-                iconRes = if (starredOnly) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-                description = "Show starred only",
-                activeBackground = starredOnly,
-                tint = if (starredOnly) colors.coral else null,
-                onClick = {
-                    starredOnly = !starredOnly
-                    visibleLimit = PAGE_SIZE
-                },
-            )
-            Spacer(Modifier.width(4.dp))
             Box {
                 YawpToolIconButton(
                     iconRes = R.drawable.ic_more_vert,
                     description = "Menu",
+                    tint = colors.ink,
                     onClick = { menuOpen = true },
                 )
                 DropdownMenu(
@@ -216,13 +201,20 @@ fun DeskHistoryScreen(
                     onDismissRequest = { menuOpen = false },
                     modifier = Modifier
                         .background(if (colors.isDark) colors.field else colors.paper)
-                        .border(1.dp, colors.line, RoundedCornerShape(8.dp)),
+                        .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Pages", color = colors.ink, fontSize = 14.sp) },
+                        text = {
+                            Text(
+                                if (starredOnly) "Show all dictations" else "Show starred only",
+                                color = colors.ink,
+                                fontSize = 14.sp,
+                            )
+                        },
                         onClick = {
                             menuOpen = false
-                            onOpenPages()
+                            starredOnly = !starredOnly
+                            visibleLimit = PAGE_SIZE
                         },
                     )
                     DropdownMenuItem(
@@ -288,7 +280,7 @@ fun DeskHistoryScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 40.dp),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = if (showSpeak) 190.dp else 40.dp),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxSize(),
@@ -394,6 +386,20 @@ fun DeskHistoryScreen(
                         }
                     }
                 }
+            }
+
+            if (showSpeak) {
+                SpeakDock(
+                    enabled = state.status is EngineStatus.Ready,
+                    onTap = { if (latestState.status is EngineStatus.Ready) onToggleNote() },
+                    onPressDown = {
+                        if (speakActionOnPress(latestState.status) == SpeakAction.START) onToggleNote()
+                    },
+                    onPressUp = { heldMs ->
+                        if (speakActionOnRelease(latestState.status, heldMs) == SpeakAction.STOP) onToggleNote()
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
         }
     }
@@ -529,7 +535,7 @@ private fun DeskSection(
         is EngineStatus.Transcribing -> DeskCopy(
             mode = VoiceMode.WRITING,
             headline = "Writing.",
-            body = "Turning what you said into text, on this device.",
+            body = "Turning what you said into text, on this phone.",
         )
 
         is EngineStatus.Unavailable -> {
@@ -569,7 +575,7 @@ private fun DeskSection(
                 !isImeEnabled -> DeskCopy(
                     mode = VoiceMode.RESTING,
                     headline = "Enable the keyboard.",
-                    body = "Turn on yawp Voice in Android keyboard settings to dictate directly into any app. $modelTitle, on this device.",
+                    body = "Turn on yawp Voice in Android keyboard settings to dictate directly into any app. $modelTitle, on this phone.",
                     actionLabel = "Keyboard settings",
                     primaryAction = true,
                     onAction = onOpenImeSettings,
@@ -579,16 +585,16 @@ private fun DeskSection(
                     mode = VoiceMode.RESTING,
                     headline = "Ready when you are.",
                     body = if (state.settings.floatingCapsule) {
-                        "Tap the floating mic above your keyboard in any app, or record a note here. $modelTitle, on this device."
+                        "Hold the button below to talk, or tap the floating mic in any app. $modelTitle, on this phone."
                     } else {
-                        "Switch to yawp Voice in any text field (it starts listening and returns automatically), or turn on the floating mic in Preferences. $modelTitle, on this device."
+                        "Hold the button below to talk, or switch to the yawp keyboard in any app. $modelTitle, on this phone."
                     },
                 )
 
                 else -> DeskCopy(
                     mode = VoiceMode.RESTING,
                     headline = "Ready when you are.",
-                    body = "yawp Voice starts listening automatically when opened and returns to your keyboard on Done. $modelTitle, on this device.",
+                    body = "Hold the button below to talk. In other apps, the yawp keyboard listens as soon as it opens. $modelTitle, on this phone.",
                 )
             }
         }
@@ -597,42 +603,81 @@ private fun DeskSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp, bottom = 24.dp),
+            .padding(top = 28.dp, bottom = 12.dp),
     ) {
-        VoiceLine(
-            mode = desk.mode,
-            level = state.level,
-            height = 48.dp,
-            points = 60,
-            breath = 0.16,
-        )
-        Spacer(Modifier.height(18.dp))
         Text(
             text = desk.headline,
             fontFamily = NewsreaderFontFamily,
-            fontSize = 31.sp,
-            lineHeight = 36.sp,
+            fontSize = 34.sp,
+            lineHeight = 38.sp,
             fontWeight = FontWeight.Normal,
-            letterSpacing = (-0.015).sp,
+            letterSpacing = (-0.02).sp,
             color = if (desk.mode == VoiceMode.LISTENING) colors.coralText else colors.ink,
         )
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(10.dp))
         Text(
             text = desk.body,
-            fontSize = 13.5.sp,
-            lineHeight = 20.sp,
+            fontSize = 14.sp,
+            lineHeight = 21.sp,
             color = colors.dim,
         )
         if (desk.actionLabel != null && desk.onAction != null) {
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
             if (desk.primaryAction) {
                 YawpInkButton(text = desk.actionLabel, onClick = desk.onAction)
             } else {
                 YawpLineButton(text = desk.actionLabel, onClick = desk.onAction)
             }
         }
-        Spacer(Modifier.height(24.dp))
-        YawpHairline()
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/**
+ * The speak button in the thumb's reach, with the list fading out behind it. A tap starts
+ * a note and keeps listening; a long hold talks until released (DECISIONS.md D38).
+ */
+@Composable
+private fun SpeakDock(
+    enabled: Boolean,
+    onTap: () -> Unit,
+    onPressDown: () -> Unit,
+    onPressUp: (heldMs: Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalYawpColors.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Bottom,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(180.dp)
+            .background(
+                Brush.verticalGradient(
+                    0f to colors.paper.copy(alpha = 0f),
+                    0.38f to colors.paper,
+                ),
+            )
+            .padding(bottom = 22.dp),
+    ) {
+        YawpRoundButton(
+            description = "Speak a note",
+            onClick = onTap,
+            enabled = enabled,
+            container = colors.ink,
+            onPressDown = onPressDown,
+            onPressUp = onPressUp,
+        ) {
+            VoiceGlyph(color = if (colors.isDark) colors.coralText else colors.capsuleVoice)
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) { append("Hold to speak") }
+                withStyle(SpanStyle(color = colors.dim)) { append(" · tap to keep going") }
+            },
+            fontSize = 13.sp,
+        )
     }
 }
 
@@ -691,7 +736,7 @@ private fun DayHeadingRow(title: String, subtitle: String) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 26.dp, bottom = 6.dp),
+            .padding(top = 30.dp, bottom = 4.dp),
     ) {
         Text(
             text = title,
@@ -739,66 +784,73 @@ private fun DictationRow(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onCopy),
-    ) {
+    var actionsOpen by remember { mutableStateOf(false) }
+    Box {
         Column(
+            verticalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 14.dp),
+                .clip(YawpButtonShape)
+                .combinedClickable(
+                    onClickLabel = "Copy",
+                    onClick = onCopy,
+                    onLongClickLabel = "More actions",
+                    onLongClick = { actionsOpen = true },
+                )
+                .padding(vertical = 12.dp),
         ) {
-            if (annotated != null) {
-                Text(
-                    text = annotated,
-                    fontSize = 15.sp,
-                    lineHeight = 22.5.sp,
-                    color = colors.ink,
-                )
-            } else {
-                Text(
-                    text = item.text,
-                    fontSize = 15.sp,
-                    lineHeight = 22.5.sp,
-                    color = colors.ink,
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "${Formatters.clock(item.at)} · ${Formatters.duration(item.seconds)}",
-                    style = TextStyle(
-                        fontSize = 12.5.sp,
-                        color = colors.dim,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    modifier = Modifier.weight(1f),
+                    style = TextStyle(fontSize = 12.sp, color = colors.dim, fontFeatureSettings = "tnum"),
                 )
-                YawpToolIconButton(
-                    iconRes = R.drawable.ic_copy,
-                    description = "Copy",
-                    onClick = onCopy,
-                )
-                YawpToolIconButton(
-                    iconRes = if (item.starred) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-                    description = if (item.starred) "Unstar" else "Star",
-                    tint = if (item.starred) colors.coral else colors.dim,
-                    onClick = onToggleStar,
-                )
-                YawpToolIconButton(
-                    iconRes = R.drawable.ic_delete,
-                    description = "Delete",
-                    onClick = onDelete,
-                )
+                if (item.starred) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_star_filled),
+                        contentDescription = "Starred",
+                        tint = colors.coral,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
             }
+            Text(
+                text = annotated ?: AnnotatedString(item.text),
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 18.sp,
+                lineHeight = 27.sp,
+                color = colors.ink,
+            )
         }
-        YawpHairline()
+        DropdownMenu(
+            expanded = actionsOpen,
+            onDismissRequest = { actionsOpen = false },
+            modifier = Modifier
+                .background(if (colors.isDark) colors.field else colors.paper)
+                .border(1.dp, colors.line, RoundedCornerShape(12.dp)),
+        ) {
+            DropdownMenuItem(
+                text = { Text("Copy", color = colors.ink, fontSize = 14.sp) },
+                onClick = {
+                    actionsOpen = false
+                    onCopy()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(if (item.starred) "Unstar" else "Star", color = colors.ink, fontSize = 14.sp) },
+                onClick = {
+                    actionsOpen = false
+                    onToggleStar()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete", color = colors.coralText, fontSize = 14.sp) },
+                onClick = {
+                    actionsOpen = false
+                    onDelete()
+                },
+            )
+        }
     }
 }
 
