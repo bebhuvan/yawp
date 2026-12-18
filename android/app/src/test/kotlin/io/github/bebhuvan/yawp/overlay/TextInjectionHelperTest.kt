@@ -1,0 +1,110 @@
+package io.github.bebhuvan.yawp.overlay
+
+import io.github.bebhuvan.yawp.data.Settings
+import io.github.bebhuvan.yawp.data.SettingsStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import kotlin.io.path.createTempDirectory
+
+class TextInjectionHelperTest {
+
+    @Test
+    fun spliceIntoEmptyAndHintFieldReplacesHint() {
+        val fromEmpty = TextInjectionHelper.splice(
+            existing = "",
+            isHintText = false,
+            selectionStart = 0,
+            selectionEnd = 0,
+            insert = "Hello world ",
+        )
+        assertEquals("Hello world ", fromEmpty.text)
+        assertEquals(12, fromEmpty.cursor)
+
+        val fromHint = TextInjectionHelper.splice(
+            existing = "Type a message",
+            isHintText = true,
+            selectionStart = 0,
+            selectionEnd = 0,
+            insert = "On my way ",
+        )
+        assertEquals("On my way ", fromHint.text)
+        assertEquals(10, fromHint.cursor)
+    }
+
+    @Test
+    fun spliceInsertsAtCursorAndAddsLeadingSpaceWhenNeeded() {
+        val mid = TextInjectionHelper.splice(
+            existing = "Meet at noon",
+            isHintText = false,
+            selectionStart = 4,
+            selectionEnd = 4,
+            insert = "me ",
+        )
+        assertEquals("Meet me  at noon", mid.text)
+        assertEquals(8, mid.cursor)
+
+        val afterSpace = TextInjectionHelper.splice(
+            existing = "Meet ",
+            isHintText = false,
+            selectionStart = 5,
+            selectionEnd = 5,
+            insert = "at five ",
+        )
+        assertEquals("Meet at five ", afterSpace.text)
+        assertEquals(13, afterSpace.cursor)
+    }
+
+    @Test
+    fun spliceReplacesSelectedRangeAndHandlesReversedSelection() {
+        val replaced = TextInjectionHelper.splice(
+            existing = "Hello bad world",
+            isHintText = false,
+            selectionStart = 9,
+            selectionEnd = 6,
+            insert = "good",
+        )
+        assertEquals("Hello good world", replaced.text)
+        assertEquals(10, replaced.cursor)
+    }
+
+    @Test
+    fun spliceAppendsWhenSelectionUnknown() {
+        val appended = TextInjectionHelper.splice(
+            existing = "First sentence.",
+            isHintText = false,
+            selectionStart = -1,
+            selectionEnd = -1,
+            insert = "Second sentence. ",
+        )
+        assertEquals("First sentence. Second sentence. ", appended.text)
+        assertEquals(appended.text.length, appended.cursor)
+    }
+
+    @Test
+    fun settingsStorePersistsNewVoiceUxDefaultsAndOverrides() {
+        val dir = createTempDirectory("yawp-settings-ux").toFile()
+        try {
+            val store = SettingsStore(File(dir, "settings.json"))
+            val defaults = store.load().settings
+            assertTrue(defaults.autoStartListening)
+            assertTrue(defaults.autoReturnKeyboard)
+            assertFalse(defaults.floatingCapsule)
+
+            val updated = defaults.copy(
+                autoStartListening = false,
+                autoReturnKeyboard = false,
+                floatingCapsule = true,
+            )
+            store.save(updated)
+            val reloaded = store.load().settings
+            assertFalse(reloaded.autoStartListening)
+            assertFalse(reloaded.autoReturnKeyboard)
+            assertTrue(reloaded.floatingCapsule)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

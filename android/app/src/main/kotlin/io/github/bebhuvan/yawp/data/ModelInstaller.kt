@@ -1,0 +1,321 @@
+package io.github.bebhuvan.yawp.data
+
+import io.github.bebhuvan.yawp.core.ModelCatalog
+import io.github.bebhuvan.yawp.core.PinnedAsset
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.HttpsURLConnection
+
+interface DownloadTransport {
+    fun download(
+        url: String,
+        destination: File,
+        onBytes: (Long) -> Unit,
+        cancel: AtomicBoolean,
+    )
+}
+
+/**
+ * HTTPS-only downloader matching `linux/src/models.rs` (DECISIONS.md D23):
+ * refuses plaintext HTTP on initial URL or any redirect, validates redirects manually.
+ */
+object HttpsDownloadTransport : DownloadTransport {
+    private const val MAX_REDIRECTS = 5
+    private const val CONNECT_TIMEOUT_MS = 30_000
+    private const val READ_TIMEOUT_MS = 60_000
+
+    override fun download(
+        url: String,
+        destination: File,
+        onBytes: (Long) -> Unit,
+        cancel: AtomicBoolean,
+    ) {
+        var currentUrl = url
+        var redirects = 0
+        while (true) {
+            if (cancel.get()) throw InterruptedIOException("cancelled")
+            if (!currentUrl.startsWith("https://")) {
+                throw IOException("Refusing non-HTTPS URL: $currentUrl")
+            }
+            val conn = (URL(currentUrl).openConnection() as? HttpsURLConnection)
+                ?: throw IOException("Expected HTTPS connection")
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = CONNECT_TIMEOUT_MS
+            conn.readTimeout = READ_TIMEOUT_MS
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("User-Agent", "yawp-android/0.1.0")
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")
+                        ?: throw IOException("Redirect $code without Location header")
+                    if (redirects >= MAX_REDIRECTS) {
+                        throw IOException("Too many redirects")
+                    }
+                    val resolved = URL(URL(currentUrl), location).toString()
+                    if (!resolved.startsWith("https://")) {
+                        throw IOException("Refusing redirect to non-HTTPS URL")
+                    }
+                    currentUrl = resolved
+                    redirects += 1
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw IOException("HTTP $code from server")
+                }
+                var downloaded = 0L
+                val buf = ByteArray(65_536)
+                BufferedInputStream(conn.inputStream).use { input ->
+                    FileOutputStream(destination).use { output ->
+                        while (true) {
+                            if (cancel.get()) throw InterruptedIOException("cancelled")
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            output.write(buf, 0, read)
+                            downloaded += read
+                            onBytes(downloaded)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                return
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+}
+
+/**
+ * SHA-256-verified model installer matching `linux/src/models.rs` (D5, D23, D26).
+ */
+class ModelInstaller(
+    private val modelsDir: File,
+    private val transport: DownloadTransport = HttpsDownloadTransport,
+) {
+    private val installLock = Any()
+
+    fun install(
+        name: String,
+        onProgress: (doneBytes: Long, totalBytes: Long) -> Unit,
+        cancel: AtomicBoolean,
+    ) {
+        synchronized(installLock) {
+            if (!modelsDir.exists() && !modelsDir.mkdirs()) {
+                throw IOException("Cannot create models directory")
+            }
+            sweepStaleDirs(modelsDir)
+
+            val primary = ModelCatalog.asset(name)
+                ?: throw IOException("Unknown model '$name'")
+            val wanted = ArrayList<PinnedAsset>(2)
+            wanted.add(primary)
+            if (name != ModelCatalog.DETECTOR_NAME &&
+                !ModelCatalog.isInstalled(modelsDir, ModelCatalog.DETECTOR_NAME)
+            ) {
+                val vad = ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)
+                    ?: throw IOException("Missing silero-vad manifest entry")
+                wanted.add(vad)
+            }
+
+            val totalBytes = wanted.sumOf { it.bytes }.coerceAtLeast(1L)
+            // Staging holds both compressed archive and unpacked weights briefly (~2.5x).
+            val requiredSpace = (totalBytes.toDouble() * 2.5).toLong()
+            val usableSpace = modelsDir.usableSpace
+            if (usableSpace > 0L && usableSpace < requiredSpace) {
+                val needMb = (requiredSpace / (1024L * 1024L)).coerceAtLeast(1L)
+                val availMb = usableSpace / (1024L * 1024L)
+                throw IOException("Not enough storage space ($availMb MB free, needs ~$needMb MB)")
+            }
+            var doneBytes = 0L
+            for (asset in wanted) {
+                val staging = File(modelsDir, ".fetch.${asset.name}")
+                if (staging.exists()) staging.deleteRecursively()
+                if (!staging.mkdirs()) {
+                    throw IOException("Cannot create staging directory ${staging.name}")
+                }
+                try {
+                    installOne(
+                        asset = asset,
+                        staging = staging,
+                        onBytes = { assetBytes -> onProgress(doneBytes + assetBytes, totalBytes) },
+                        cancel = cancel,
+                    )
+                } finally {
+                    staging.deleteRecursively()
+                }
+                doneBytes += asset.bytes
+            }
+            onProgress(totalBytes, totalBytes)
+        }
+    }
+
+    fun remove(name: String) {
+        if (!ModelCatalog.isValidModelName(name)) {
+            throw IOException("Invalid model name '$name'")
+        }
+        val dir = File(modelsDir, name)
+        if (!dir.exists()) return
+        val doomed = File(modelsDir, "$name.removing")
+        if (doomed.exists()) doomed.deleteRecursively()
+        if (!dir.renameTo(doomed)) {
+            throw IOException("Cannot mark $name for removal")
+        }
+        if (!doomed.deleteRecursively()) {
+            throw IOException("Cannot delete $name")
+        }
+    }
+
+    internal fun installOne(
+        asset: PinnedAsset,
+        staging: File,
+        onBytes: (Long) -> Unit,
+        cancel: AtomicBoolean,
+    ) {
+        val fileName = asset.url.substringAfterLast('/')
+            .takeIf { it.isNotEmpty() && it != ".." }
+            ?: throw IOException("Invalid URL for ${asset.name}")
+        val downloaded = File(staging, fileName)
+        transport.download(asset.url, downloaded, onBytes, cancel)
+        checkCancelled(cancel)
+
+        val actualSha = sha256(downloaded)
+        if (!actualSha.equals(asset.sha256, ignoreCase = true)) {
+            downloaded.delete()
+            throw IOException(
+                "${asset.name}: download does not match its recorded SHA-256 and was discarded",
+            )
+        }
+        checkCancelled(cancel)
+
+        val unpacked = File(staging, "unpacked")
+        if (!unpacked.mkdirs()) throw IOException("Cannot create unpack directory")
+
+        val readyDir = if (fileName.contains(".tar.")) {
+            extractTarBz2Safely(downloaded, unpacked, cancel)
+            downloaded.delete()
+            singleDirectory(unpacked)
+        } else {
+            val dir = File(unpacked, asset.name)
+            if (!dir.mkdirs()) throw IOException("Cannot create ${dir.name}")
+            val dest = File(dir, fileName)
+            AtomicFileOps.moveReplacing(downloaded, dest)
+            dir
+        }
+
+        // Write `kind` last so presence of `kind` means the whole verified directory arrived.
+        File(readyDir, "kind").writeText("${asset.kind}\n", Charsets.UTF_8)
+        checkCancelled(cancel)
+
+        val dest = File(modelsDir, asset.name)
+        val previous = File(staging, "previous")
+        val replacing = dest.exists()
+        if (replacing && !dest.renameTo(previous)) {
+            throw IOException("Cannot move aside previous ${asset.name}")
+        }
+        if (!readyDir.renameTo(dest)) {
+            if (replacing) {
+                previous.renameTo(dest)
+            }
+            throw IOException("Cannot install ${asset.name}")
+        }
+    }
+
+    internal fun extractTarBz2Safely(archive: File, destRoot: File, cancel: AtomicBoolean) {
+        val canonicalRoot = destRoot.canonicalFile
+        FileInputStream(archive).use { fis ->
+            BufferedInputStream(fis).use { bis ->
+                BZip2CompressorInputStream(bis).use { bz ->
+                    TarArchiveInputStream(bz).use { tar ->
+                        while (true) {
+                            checkCancelled(cancel)
+                            val entry = tar.nextEntry ?: break
+                            if (entry.isSymbolicLink || entry.isLink) {
+                                throw IOException(
+                                    "The archive contains a link (${entry.name}); refused",
+                                )
+                            }
+                            val outFile = File(canonicalRoot, entry.name).canonicalFile
+                            val rootPath = canonicalRoot.path
+                            if (outFile.path != rootPath &&
+                                !outFile.path.startsWith(rootPath + File.separator)
+                            ) {
+                                throw IOException("Archive path escapes destination: ${entry.name}")
+                            }
+                            if (entry.isDirectory) {
+                                if (!outFile.exists() && !outFile.mkdirs()) {
+                                    throw IOException("Cannot create directory ${entry.name}")
+                                }
+                            } else {
+                                outFile.parentFile?.let { parent ->
+                                    if (!parent.exists() && !parent.mkdirs()) {
+                                        throw IOException("Cannot create parent for ${entry.name}")
+                                    }
+                                }
+                                FileOutputStream(outFile).use { out ->
+                                    val buf = ByteArray(32_768)
+                                    while (true) {
+                                        checkCancelled(cancel)
+                                        val n = tar.read(buf)
+                                        if (n < 0) break
+                                        out.write(buf, 0, n)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun singleDirectory(dir: File): File {
+        val entries = dir.listFiles()?.toList().orEmpty()
+        if (entries.size != 1) {
+            throw IOException("Unexpected archive layout (${entries.size} top-level entries)")
+        }
+        val only = entries[0]
+        if (!only.isDirectory || java.nio.file.Files.isSymbolicLink(only.toPath())) {
+            throw IOException("Unexpected archive layout")
+        }
+        return only
+    }
+
+    private fun checkCancelled(cancel: AtomicBoolean) {
+        if (cancel.get()) throw InterruptedIOException("cancelled")
+    }
+
+    companion object {
+        fun sweepStaleDirs(modelsDir: File) {
+            val entries = modelsDir.listFiles() ?: return
+            for (entry in entries) {
+                if (entry.name.startsWith(".fetch.") || entry.name.endsWith(".removing")) {
+                    entry.deleteRecursively()
+                }
+            }
+        }
+
+        fun sha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            FileInputStream(file).use { input ->
+                val buf = ByteArray(65_536)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    digest.update(buf, 0, read)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+}

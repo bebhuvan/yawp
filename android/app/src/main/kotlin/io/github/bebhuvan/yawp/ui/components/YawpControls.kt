@@ -1,0 +1,286 @@
+package io.github.bebhuvan.yawp.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
+import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
+
+val YawpButtonShape = RoundedCornerShape(8.dp)
+
+@Composable
+fun YawpHairline(modifier: Modifier = Modifier) {
+    val colors = LocalYawpColors.current
+    HorizontalDivider(
+        modifier = modifier,
+        thickness = 1.dp,
+        color = colors.line,
+    )
+}
+
+/**
+ * Primary action button: solid ink on paper, 8 dp corners (DECISIONS.md D27).
+ */
+@Composable
+fun YawpInkButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIconRes: Int? = null,
+) {
+    val colors = LocalYawpColors.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = YawpButtonShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.ink,
+            contentColor = colors.paper,
+            disabledContainerColor = colors.line,
+            disabledContentColor = colors.dim,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        modifier = modifier.defaultMinSize(minHeight = 38.dp),
+    ) {
+        ButtonContent(text = text, fontSize = 14.sp, leadingIconRes = leadingIconRes)
+    }
+}
+
+/**
+ * Secondary hairline button: 1 dp rule border, ink text.
+ */
+@Composable
+fun YawpLineButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    leadingIconRes: Int? = null,
+) {
+    val colors = LocalYawpColors.current
+    val fg = if (destructive) colors.coralText else colors.ink
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = YawpButtonShape,
+        border = BorderStroke(1.dp, colors.line),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = fg,
+            disabledContentColor = colors.dim,
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        modifier = modifier.defaultMinSize(minHeight = 36.dp),
+    ) {
+        ButtonContent(text = text, fontSize = 13.5.sp, leadingIconRes = leadingIconRes)
+    }
+}
+
+@Composable
+private fun ButtonContent(
+    text: String,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    leadingIconRes: Int?,
+) {
+    if (leadingIconRes != null) {
+        Icon(
+            painter = painterResource(leadingIconRes),
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+    }
+    Text(
+        text = text,
+        fontSize = fontSize,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+fun YawpToolIconButton(
+    iconRes: Int,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color? = null,
+    activeBackground: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val colors = LocalYawpColors.current
+    val bg = if (activeBackground) colors.field else Color.Transparent
+    val iconTint = tint ?: if (enabled) colors.dim else colors.dim.copy(alpha = 0.4f)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(36.dp)
+            .clip(YawpButtonShape)
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = description },
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = description,
+            tint = iconTint,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
+
+@Composable
+fun YawpSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalYawpColors.current
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = colors.paper,
+            checkedTrackColor = colors.ink,
+            checkedBorderColor = Color.Transparent,
+            uncheckedThumbColor = if (colors.isDark) Color(0xFF8C887F) else colors.paper,
+            uncheckedTrackColor = colors.line,
+            uncheckedBorderColor = Color.Transparent,
+        ),
+    )
+}
+
+@Composable
+fun YawpSectionTitle(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalYawpColors.current
+    Text(
+        text = title,
+        fontFamily = NewsreaderFontFamily,
+        fontSize = 21.sp,
+        fontWeight = FontWeight.Medium,
+        color = colors.ink,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun YawpToastPill(
+    message: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    val colors = LocalYawpColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.ink)
+            .padding(start = 16.dp, end = if (actionLabel != null) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp)
+            .defaultMinSize(minHeight = 36.dp),
+    ) {
+        Text(
+            text = message,
+            color = colors.paper,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (actionLabel != null && onAction != null) {
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = colors.coral,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun YawpConfirmDialog(
+    title: String,
+    body: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    destructive: Boolean = false,
+) {
+    val colors = LocalYawpColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (colors.isDark) Color(0xFF181715) else colors.paper,
+        titleContentColor = colors.ink,
+        textContentColor = colors.dim,
+        title = {
+            Text(
+                text = title,
+                fontFamily = NewsreaderFontFamily,
+                fontSize = 22.sp,
+                color = colors.ink,
+            )
+        },
+        text = {
+            Text(
+                text = body,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = colors.dim,
+            )
+        },
+        confirmButton = {
+            if (destructive) {
+                YawpLineButton(text = confirmLabel, onClick = onConfirm, destructive = true)
+            } else {
+                YawpInkButton(text = confirmLabel, onClick = onConfirm)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.dim, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    )
+}

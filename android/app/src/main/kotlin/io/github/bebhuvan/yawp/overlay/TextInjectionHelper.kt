@@ -1,0 +1,50 @@
+package io.github.bebhuvan.yawp.overlay
+
+/**
+ * Pure cursor-splicing logic for inserting transcribed text into an AccessibilityNodeInfo
+ * via ACTION_SET_TEXT without clobbering surrounding text or gluing words together.
+ */
+object TextInjectionHelper {
+    data class SpliceResult(
+        val text: String,
+        val cursor: Int,
+    )
+
+    fun splice(
+        existing: String,
+        isHintText: Boolean,
+        selectionStart: Int,
+        selectionEnd: Int,
+        insert: String,
+    ): SpliceResult {
+        val base = if (isHintText) "" else existing
+        if (base.isEmpty()) {
+            return SpliceResult(text = insert, cursor = insert.length)
+        }
+        if (insert.isEmpty()) {
+            val cursor = if (selectionEnd in 0..base.length) selectionEnd else base.length
+            return SpliceResult(text = base, cursor = cursor)
+        }
+
+        if (selectionStart >= 0 && selectionEnd >= 0) {
+            val start = minOf(selectionStart, selectionEnd).coerceIn(0, base.length)
+            val end = maxOf(selectionStart, selectionEnd).coerceIn(start, base.length)
+            val before = base.substring(0, start)
+            val after = base.substring(end)
+            val needsLeadingSpace = before.isNotEmpty() &&
+                !before.last().isWhitespace() &&
+                !insert.first().isWhitespace()
+            val middle = if (needsLeadingSpace) " $insert" else insert
+            val combined = buildString(before.length + middle.length + after.length) {
+                append(before)
+                append(middle)
+                append(after)
+            }
+            return SpliceResult(text = combined, cursor = before.length + middle.length)
+        }
+
+        val needsSpace = !base.last().isWhitespace() && !insert.first().isWhitespace()
+        val combined = if (needsSpace) "$base $insert" else "$base$insert"
+        return SpliceResult(text = combined, cursor = combined.length)
+    }
+}

@@ -1,0 +1,189 @@
+package io.github.bebhuvan.yawp.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class ModelCatalogAndConfigTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private fun makeModelDir(name: String, vararg files: Pair<String, String>): File {
+        val dir = temp.newFolder(name)
+        for ((rel, content) in files) {
+            val target = File(dir, rel)
+            target.parentFile?.mkdirs()
+            target.writeText(content)
+        }
+        return dir
+    }
+
+    @Test
+    fun everyCuratedModelIsPinnedWithSha256AndHttps() {
+        for (model in ModelCatalog.MODELS) {
+            val asset = ModelCatalog.asset(model.name)
+            assertNotNull(asset)
+            assertEquals("parakeet", asset!!.kind)
+            assertEquals(64, asset.sha256.length)
+            assertTrue(asset.url.startsWith("https://"))
+            assertTrue(asset.bytes > 0L)
+        }
+        val vad = ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)
+        assertNotNull(vad)
+        assertEquals("vad", vad!!.kind)
+    }
+
+    @Test
+    fun resolvesParakeetAndFallsBackToNonInt8Weights() {
+        val dir = makeModelDir(
+            "parakeet",
+            "kind" to "parakeet\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.onnx" to "",
+            "decoder.int8.onnx" to "",
+            "joiner.onnx" to "",
+        )
+        val spec = ModelCatalog.resolveSpec(dir, threads = 4) as ResolvedModelSpec.Transducer
+        assertEquals(4, spec.threads)
+        assertTrue(spec.encoder.endsWith("encoder.onnx"))
+        assertTrue(spec.decoder.endsWith("decoder.int8.onnx"))
+        assertTrue(spec.joiner.endsWith("joiner.onnx"))
+    }
+
+    @Test
+    fun resolvesIndicNemoCtcAndCanaryWithLanguage() {
+        val ctc = makeModelDir(
+            "nemo-ctc",
+            "kind" to "nemo_ctc\n",
+            "tokens.txt" to "a 0\n",
+            "model.int8-matmul.onnx" to "",
+        )
+        val ctcSpec = ModelCatalog.resolveSpec(ctc, 4) as ResolvedModelSpec.NemoCtc
+        assertTrue(ctcSpec.model.endsWith("model.int8-matmul.onnx"))
+
+        val canary = makeModelDir(
+            "canary",
+            "kind" to "canary\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.int8.onnx" to "",
+            "decoder.int8.onnx" to "",
+            "language" to "hi\n",
+        )
+        val canarySpec = ModelCatalog.resolveSpec(canary, 4) as ResolvedModelSpec.Canary
+        assertEquals("hi", canarySpec.lang)
+    }
+
+    @Test
+    fun resolvesCohereWhisperMoonshineV1V2SenseVoiceAndQwen3Asr() {
+        val cohere = makeModelDir(
+            "cohere",
+            "kind" to "cohere_transcribe\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.int8.onnx" to "",
+            "decoder.int8.onnx" to "",
+        )
+        assertTrue(ModelCatalog.resolveSpec(cohere, 4) is ResolvedModelSpec.CohereTranscribe)
+
+        val whisper = makeModelDir(
+            "whisper",
+            "kind" to "whisper\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.int8.onnx" to "",
+            "decoder.int8.onnx" to "",
+            "language" to "en\n",
+        )
+        val whisperSpec = ModelCatalog.resolveSpec(whisper, 4) as ResolvedModelSpec.Whisper
+        assertEquals("en", whisperSpec.language)
+
+        val moonV2 = makeModelDir(
+            "moon-v2",
+            "kind" to "moonshine\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.int8.onnx" to "",
+            "merged_decoder.int8.onnx" to "",
+        )
+        val v2Spec = ModelCatalog.resolveSpec(moonV2, 4) as ResolvedModelSpec.Moonshine
+        assertNotNull(v2Spec.mergedDecoder)
+        assertNull(v2Spec.preprocessor)
+
+        val moonV1 = makeModelDir(
+            "moon-v1",
+            "kind" to "moonshine\n",
+            "tokens.txt" to "a 0\n",
+            "preprocess.onnx" to "",
+            "encoder.int8.onnx" to "",
+            "uncached_decode.int8.onnx" to "",
+            "cached_decode.int8.onnx" to "",
+        )
+        val v1Spec = ModelCatalog.resolveSpec(moonV1, 4) as ResolvedModelSpec.Moonshine
+        assertNull(v1Spec.mergedDecoder)
+        assertNotNull(v1Spec.preprocessor)
+
+        val sv = makeModelDir(
+            "sv",
+            "kind" to "sense_voice\n",
+            "tokens.txt" to "a 0\n",
+            "model.int8.onnx" to "",
+        )
+        val svSpec = ModelCatalog.resolveSpec(sv, 4) as ResolvedModelSpec.SenseVoice
+        assertEquals("auto", svSpec.language)
+
+        val qwen = makeModelDir(
+            "qwen3",
+            "kind" to "qwen3_asr\n",
+            "conv_frontend.onnx" to "",
+            "encoder.int8.onnx" to "",
+            "decoder.int8.onnx" to "",
+        )
+        File(qwen, "tokenizer").mkdirs()
+        val qwenSpec = ModelCatalog.resolveSpec(qwen, 4) as ResolvedModelSpec.Qwen3Asr
+        assertNull(qwenSpec.tokensPath)
+    }
+
+    @Test(expected = ModelResolveException.UnknownFamily::class)
+    fun rejectsUnknownFamily() {
+        val dir = makeModelDir("unknown", "kind" to "mystery\n")
+        ModelCatalog.resolveSpec(dir, 4)
+    }
+
+    @Test
+    fun customModelsDiscoverUserPlacedFamiliesOnly() {
+        val root = temp.newFolder("models")
+        listOf(
+            "parakeet-110m" to "parakeet",
+            "silero-vad" to "vad",
+            ".fetch.tmp" to "whisper",
+            "old.removing" to "whisper",
+            "indic-hi" to "nemo_ctc",
+            "cohere-nano" to "cohere_transcribe",
+        ).forEach { (name, kind) ->
+            val d = File(root, name).also { it.mkdirs() }
+            File(d, "kind").writeText("$kind\n")
+        }
+        File(root, "incomplete").mkdirs()
+
+        assertEquals(
+            listOf(
+                CustomModel("cohere-nano", "cohere_transcribe"),
+                CustomModel("indic-hi", "nemo_ctc"),
+            ),
+            ModelCatalog.customModelsIn(root),
+        )
+    }
+
+    @Test
+    fun modelNameValidationRejectsTraversalAndHiddenNames() {
+        assertTrue(ModelCatalog.isValidModelName("parakeet-110m"))
+        assertTrue(ModelCatalog.isValidModelName("my_custom.v2"))
+        for (bad in listOf("", ".", "..", ".hidden", "../escape", "a/b", "a\\b", "old.removing", "bad\nname")) {
+            assertTrue("Expected invalid: $bad", !ModelCatalog.isValidModelName(bad))
+        }
+        val badSettings = io.github.bebhuvan.yawp.data.Settings(model = "..")
+        assertNotNull(badSettings.validate())
+    }
+}

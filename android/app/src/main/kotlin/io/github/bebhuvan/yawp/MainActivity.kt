@@ -1,0 +1,487 @@
+package io.github.bebhuvan.yawp
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.bebhuvan.yawp.core.Dictation
+import io.github.bebhuvan.yawp.core.ExportFormat
+import io.github.bebhuvan.yawp.core.HistoryExporter
+import io.github.bebhuvan.yawp.data.Appearance
+import io.github.bebhuvan.yawp.engine.DictationOutcome
+import io.github.bebhuvan.yawp.engine.EngineStatus
+import io.github.bebhuvan.yawp.engine.RecordingCallbacks
+import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import io.github.bebhuvan.yawp.ime.YawpInputMethodService
+import io.github.bebhuvan.yawp.overlay.YawpAccessibilityService
+import io.github.bebhuvan.yawp.ui.components.YawpToastPill
+import io.github.bebhuvan.yawp.ui.screens.AboutScreen
+import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
+import io.github.bebhuvan.yawp.ui.screens.ModelsScreen
+import io.github.bebhuvan.yawp.ui.screens.PagesScreen
+import io.github.bebhuvan.yawp.ui.screens.PolishScreen
+import io.github.bebhuvan.yawp.ui.screens.PreferencesScreen
+import io.github.bebhuvan.yawp.ui.screens.WordsScreen
+import io.github.bebhuvan.yawp.ui.theme.Formatters
+import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
+import io.github.bebhuvan.yawp.ui.theme.YawpTheme
+import kotlinx.coroutines.delay
+import java.time.LocalDate
+
+private enum class YawpRoute {
+    DESK,
+    PAGES,
+    PREFERENCES,
+    MODELS,
+    WORDS,
+    POLISH,
+    ABOUT,
+}
+
+private data class ToastState(
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null,
+)
+
+class MainActivity : ComponentActivity() {
+    private val requestedRoute = mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        requestedRoute.value = intent?.getStringExtra(EXTRA_ROUTE)
+
+        val coordinator = (application as YawpApplication).coordinator
+        coordinator.ensureLoaded()
+
+        setContent {
+            val state by coordinator.state.collectAsState()
+            val pendingRoute by requestedRoute
+            val dark = when (state.settings.appearance) {
+                Appearance.SYSTEM -> isSystemInDarkTheme()
+                Appearance.LIGHT -> false
+                Appearance.DARK -> true
+            }
+            LaunchedEffect(dark) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            val keepAwake = state.status is EngineStatus.Recording || state.status is EngineStatus.Transcribing
+            LaunchedEffect(keepAwake) {
+                if (keepAwake) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
+            YawpTheme(appearance = state.settings.appearance) {
+                YawpRoot(
+                    coordinator = coordinator,
+                    pendingRoute = pendingRoute,
+                    onConsumedPendingRoute = { requestedRoute.value = null },
+                    onCopyText = ::copyToClipboard,
+                    onOpenImeSettings = ::openInputMethodSettings,
+                    onShowImePicker = ::showInputMethodPicker,
+                    onOpenAccessibilitySettings = ::openAccessibilitySettings,
+                    onOpenAppDetailsSettings = ::openAppDetailsSettings,
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        requestedRoute.value = intent.getStringExtra(EXTRA_ROUTE)
+    }
+
+    companion object {
+        const val EXTRA_ROUTE = "route"
+        const val ROUTE_MODELS = "models"
+    }
+
+    private fun copyToClipboard(text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("yawp dictation", text))
+    }
+
+    private fun openInputMethodSettings() {
+        startActivity(
+            Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+    }
+
+    private fun showInputMethodPicker() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showInputMethodPicker()
+    }
+
+    private fun openAccessibilitySettings() {
+        startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+    }
+
+    private fun openAppDetailsSettings() {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+    }
+}
+
+@Composable
+private fun YawpRoot(
+    coordinator: YawpEngineCoordinator,
+    pendingRoute: String?,
+    onConsumedPendingRoute: () -> Unit,
+    onCopyText: (String) -> Unit,
+    onOpenImeSettings: () -> Unit,
+    onShowImePicker: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val state by coordinator.state.collectAsState()
+    val colors = LocalYawpColors.current
+
+    val backStack = remember { mutableStateListOf(YawpRoute.DESK) }
+    val currentRoute = backStack.lastOrNull() ?: YawpRoute.DESK
+
+    fun navigate(route: YawpRoute) {
+        if (backStack.lastOrNull() != route) {
+            backStack.add(route)
+        }
+    }
+
+    LaunchedEffect(pendingRoute) {
+        if (pendingRoute == MainActivity.ROUTE_MODELS) {
+            navigate(YawpRoute.MODELS)
+            onConsumedPendingRoute()
+        }
+    }
+
+    fun popBack() {
+        if (backStack.size > 1) {
+            backStack.removeAt(backStack.lastIndex)
+        }
+    }
+
+    BackHandler(enabled = backStack.size > 1) {
+        popBack()
+    }
+
+    var hasMicPermission by remember { mutableStateOf(checkMicPermission(context)) }
+    var imeStatus by remember { mutableStateOf(checkImeStatus(context)) }
+    var isAccessibilityEnabled by remember { mutableStateOf(YawpAccessibilityService.isEnabledInSystem(context)) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMicPermission = checkMicPermission(context)
+                imeStatus = checkImeStatus(context)
+                isAccessibilityEnabled = YawpAccessibilityService.isEnabledInSystem(context)
+                coordinator.refreshModelInventory()
+                coordinator.ensureLoaded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasMicPermission = granted
+        if (!granted) {
+            coordinator.emitToast("Microphone permission is needed to dictate")
+        }
+    }
+
+    var pendingExport by remember { mutableStateOf<Pair<List<Dictation>, ExportFormat>?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri: Uri? ->
+        val payload = pendingExport
+        pendingExport = null
+        if (uri == null || payload == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val content = HistoryExporter.export(
+                items = payload.first,
+                format = payload.second,
+                formatTime = { Formatters.fullTime(it) },
+            )
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+            } ?: error("Cannot open destination")
+            coordinator.emitToast("Exported ${Formatters.plural(payload.first.size, "dictation")}")
+        }.onFailure { e ->
+            coordinator.emitToast("Couldn't export: ${e.message}")
+        }
+    }
+
+    val importModelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            coordinator.importCustomModelTree(treeUri)
+        }
+    }
+
+    val pagesFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            coordinator.setPagesTreeUri(treeUri)
+        }
+    }
+
+    var activeToast by remember { mutableStateOf<ToastState?>(null) }
+    LaunchedEffect(Unit) {
+        coordinator.toasts.collect { msg ->
+            activeToast = ToastState(msg)
+        }
+    }
+    LaunchedEffect(activeToast) {
+        if (activeToast != null) {
+            delay(3000)
+            activeToast = null
+        }
+    }
+
+    fun showToast(
+        message: String,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+    ) {
+        activeToast = ToastState(message, actionLabel, onAction)
+    }
+
+    fun toggleNoteRecording() {
+        if (!hasMicPermission) {
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        val currentStatus = coordinator.state.value.status
+        if (currentStatus is EngineStatus.Recording) {
+            coordinator.stopDictation(overrideAsNote = true)
+        } else if (currentStatus is EngineStatus.Ready) {
+            coordinator.startDictation(
+                isNote = true,
+                callbacks = object : RecordingCallbacks {
+                    override fun onLivePreview(previewText: String) = Unit
+                    override fun onFinished(outcome: DictationOutcome) {
+                        if (outcome.text.isEmpty()) {
+                            showToast("Didn't catch that")
+                        } else {
+                            showToast("Note saved")
+                        }
+                    }
+
+                    override fun onCancelled() = Unit
+                    override fun onFailed(reason: String) {
+                        showToast(reason)
+                    }
+                },
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.paper)
+            .systemBarsPadding(),
+    ) {
+        when (currentRoute) {
+            YawpRoute.DESK -> DeskHistoryScreen(
+                state = state,
+                hasMicPermission = hasMicPermission,
+                isImeEnabled = imeStatus.first,
+                isImeSelected = imeStatus.second,
+                onToggleNote = ::toggleNoteRecording,
+                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onOpenImeSettings = onOpenImeSettings,
+                onShowImePicker = onShowImePicker,
+                onOpenPages = { navigate(YawpRoute.PAGES) },
+                onOpenModels = { navigate(YawpRoute.MODELS) },
+                onOpenWords = { navigate(YawpRoute.WORDS) },
+                onOpenPolish = { navigate(YawpRoute.POLISH) },
+                onOpenPreferences = { navigate(YawpRoute.PREFERENCES) },
+                onOpenAbout = { navigate(YawpRoute.ABOUT) },
+                onCopyDictation = { item ->
+                    onCopyText(item.text)
+                    showToast("Copied")
+                },
+                onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
+                onDeleteDictation = { item ->
+                    val removed = coordinator.removeHistory(item.id)
+                    if (removed != null) {
+                        showToast(
+                            message = "Dictation deleted",
+                            actionLabel = "Undo",
+                            onAction = {
+                                coordinator.restoreHistory(removed)
+                                activeToast = null
+                            },
+                        )
+                    }
+                },
+                onExport = { items, format ->
+                    pendingExport = items to format
+                    exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
+                },
+                onRetryUnfinished = { coordinator.retryUnfinished(it) },
+                onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
+            )
+
+            YawpRoute.PAGES -> PagesScreen(
+                state = state,
+                coordinator = coordinator,
+                hasMicPermission = hasMicPermission,
+                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onOpenPolishSettings = { navigate(YawpRoute.POLISH) },
+                onShowToast = { showToast(it) },
+                onBack = ::popBack,
+            )
+
+            YawpRoute.PREFERENCES -> PreferencesScreen(
+                state = state,
+                hasMicPermission = hasMicPermission,
+                isImeEnabled = imeStatus.first,
+                isImeSelected = imeStatus.second,
+                isAccessibilityEnabled = isAccessibilityEnabled,
+                onBack = ::popBack,
+                onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                onOpenImeSettings = onOpenImeSettings,
+                onShowImePicker = onShowImePicker,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onOpenAppDetailsSettings = onOpenAppDetailsSettings,
+                onOpenModels = { navigate(YawpRoute.MODELS) },
+                onOpenWords = { navigate(YawpRoute.WORDS) },
+                onOpenPolish = { navigate(YawpRoute.POLISH) },
+                onUpdateSettings = coordinator::updateSettings,
+                onClearHistory = coordinator::clearHistory,
+                onRetryUnfinished = coordinator::retryUnfinished,
+                onDeleteUnfinished = coordinator::deleteUnfinished,
+            )
+
+            YawpRoute.POLISH -> PolishScreen(
+                settings = state.settings,
+                pagesLocation = remember(state.settings.pagesTreeUri) {
+                    coordinator.pagesRepository().displayLocation()
+                },
+                onBack = ::popBack,
+                onPickPagesFolder = { pagesFolderLauncher.launch(null) },
+                onResetPagesFolder = { coordinator.setPagesTreeUri(null) },
+                onUpdateSettings = coordinator::updateSettings,
+            )
+
+            YawpRoute.MODELS -> ModelsScreen(
+                state = state,
+                onBack = ::popBack,
+                onSelectModel = { modelName ->
+                    if (modelName == state.settings.model && state.status is EngineStatus.Unavailable) {
+                        coordinator.ensureLoaded()
+                    } else {
+                        coordinator.updateSettings { it.copy(model = modelName) }
+                    }
+                },
+                onDownloadModel = coordinator::downloadModel,
+                onCancelDownload = coordinator::cancelDownload,
+                onRemoveModel = coordinator::removeModel,
+                onImportFolder = { importModelLauncher.launch(null) },
+            )
+
+            YawpRoute.WORDS -> WordsScreen(
+                replacements = state.settings.replacements,
+                onBack = ::popBack,
+                onUpdateSettings = coordinator::updateSettings,
+            )
+
+            YawpRoute.ABOUT -> AboutScreen(onBack = ::popBack)
+        }
+
+        val toast = activeToast
+        if (toast != null) {
+            YawpToastPill(
+                message = toast.message,
+                actionLabel = toast.actionLabel,
+                onAction = toast.onAction,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+            )
+        }
+    }
+}
+
+private fun checkMicPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun checkImeStatus(context: Context): Pair<Boolean, Boolean> {
+    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        ?: return false to false
+    val expectedId = ComponentName(context, YawpInputMethodService::class.java).flattenToShortString()
+    val enabled = imm.enabledInputMethodList.any {
+        it.packageName == context.packageName || it.id == expectedId
+    }
+    val currentId = Settings.Secure.getString(
+        context.contentResolver,
+        Settings.Secure.DEFAULT_INPUT_METHOD,
+    )
+    val selected = currentId == expectedId || currentId?.startsWith("${context.packageName}/") == true
+    return enabled to selected
+}

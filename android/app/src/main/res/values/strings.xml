@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">yawp</string>
+    <string name="ime_name">yawp Voice</string>
+    <string name="ime_subtype_voice">Voice dictation</string>
+    <string name="accessibility_service_label">yawp Floating Mic</string>
+    <string name="accessibility_service_description">Shows a small floating microphone capsule above your keyboard when typing, and inserts your local offline dictation at the cursor. Never reads passwords, never logs screen text, and never uses the network.</string>
+    <string name="qs_tile_note_label">yawp Note</string>
+</resources>

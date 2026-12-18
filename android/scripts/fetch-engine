@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Fetches and SHA-256 verifies the pinned sherpa-onnx Android AAR (DECISIONS.md D5, D35).
+set -euo pipefail
+
+ANDROID_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$ANDROID_DIR/.." && pwd)"
+CACHE_DIR="$REPO_ROOT/.assets"
+LIBS_DIR="$ANDROID_DIR/app/libs"
+
+AAR_NAME="sherpa-onnx-static-link-onnxruntime-2.0.3.aar"
+AAR_SHA256="7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
+AAR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/$AAR_NAME"
+
+mkdir -p "$CACHE_DIR" "$LIBS_DIR"
+
+verify_sha() {
+  echo "$AAR_SHA256  $1" | sha256sum --check --status
+}
+
+if [[ -f "$LIBS_DIR/$AAR_NAME" ]] && verify_sha "$LIBS_DIR/$AAR_NAME"; then
+  echo "$AAR_NAME: ok (app/libs)"
+  exit 0
+fi
+
+if [[ -f "$CACHE_DIR/$AAR_NAME" ]] && verify_sha "$CACHE_DIR/$AAR_NAME"; then
+  cp -f "$CACHE_DIR/$AAR_NAME" "$LIBS_DIR/$AAR_NAME"
+  echo "$AAR_NAME: ok (copied from .assets)"
+  exit 0
+fi
+
+staging="$(mktemp -d "$CACHE_DIR/.fetch.XXXXXX")"
+trap 'rm -rf "$staging"' EXIT
+
+echo "Downloading $AAR_URL..." >&2
+curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 \
+  --connect-timeout 30 --speed-limit 10240 --speed-time 60 \
+  --silent --show-error -o "$staging/$AAR_NAME" "$AAR_URL"
+
+if ! verify_sha "$staging/$AAR_NAME"; then
+  echo "$AAR_NAME: CHECKSUM MISMATCH, discarded" >&2
+  exit 1
+fi
+
+mv -f "$staging/$AAR_NAME" "$CACHE_DIR/$AAR_NAME"
+cp -f "$CACHE_DIR/$AAR_NAME" "$LIBS_DIR/$AAR_NAME"
+rm -rf "$staging"
+trap - EXIT
+echo "$AAR_NAME: downloaded and verified"

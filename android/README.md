@@ -1,0 +1,59 @@
+# yawp for Android
+
+Private, local voice keyboard (`InputMethodService`) and companion desk app for Android, sharing the design language (D27, D28, D32), live Silero VAD contiguous chunk decoding (D15), word replacements, SHA-256 model management (D5, D23, D34), and local JSONL history of `yawp`.
+
+## Architecture
+
+Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdlib targets, `android/` consumes the official SHA-256-pinned `sherpa-onnx` v2.0.3 Android AAR (`sherpa-onnx-static-link-onnxruntime-2.0.3.aar`, SHA-256 `7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4`) directly via `SpeechEngine`, matching the exact `core/src/engine.rs` model families and `core/src/live.rs` algorithm. Swapping to `yawp-core` over Rust JNI later only touches the `engine/` package.
+
+### Modules & Packages (`io.github.bebhuvan.yawp`)
+
+- `core/` — Pure JVM-testable domain logic mirroring `yawp-core`:
+  - `TextProcessor.kt` (`forTyping` preserving newlines, `applySpokenCommands` for `new paragraph`/`new line`/`scratch that` + optional filler stripping, `replaceWords` with Indic virama/nukta/ZWJ preservation)
+  - `HistoryModels.kt` (`Dictation`, `HistoryQuery` + highlight ranges, `ExportFormat` + RFC 4180 CSV formula guard)
+  - `ModelCatalog.kt` (SHA-256 pinned curated catalog from `assets.tsv`, custom model discovery & family detection)
+  - `ChunkedAudioBuffer.kt` (1-second fixed chunks instead of a growing array, WAV header/PCM16 codec)
+  - `LivePhrasePlanner.kt` (contiguous VAD phrase range calculation with 0.25 s margin + audible-energy quiet-speech fallback)
+  - `WavCodec.kt` (16 kHz mono 16-bit PCM WAV read/write)
+- `data/` — Private app storage & settings (`filesDir/yawp/`):
+  - `SettingsStore.kt` (`settings.json` with validation and `.damaged` backup on parse/range error)
+  - `HistoryStore.kt` (`history.jsonl` with append, atomic rewrite, `.damaged` quarantine, pruning)
+  - `UnfinishedStore.kt` (`unfinished/*.wav` failed recording recovery + crash-safe 2 s streaming `.recording-*.pcm` spool recovery)
+  - `PagesStore.kt` (plain-Markdown `.md` long-form Pages with one-level folders; default app storage or user-chosen SAF Obsidian/Syncthing folder)
+  - `TextTransformer.kt` (on-demand BYOK OpenAI-compatible AI Polish client + 4 writer-focused presets, HTTPS-only except localhost)
+  - `ModelInstaller.kt` (HTTPS-only manual-redirect download, SHA-256 verification before extraction, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
+- `engine/` — Single-process speech runtime:
+  - `SherpaConfigBuilder.kt` (maps all 8 `yawp-core` families: `parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`)
+  - `MemoryGuard.kt` (`ActivityManager.MemoryInfo` + `/proc/meminfo` safety check before loading)
+  - `AudioRecorder.kt` (16 kHz mono `AudioRecord`, RMS loudness, 10-minute cap)
+  - `CuePlayer.kt` (70 ms rising/falling E5/A5 sine cues via `AudioTrack`)
+  - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, retry of unfinished WAVs, pending config queue)
+- `ime/` — Android `InputMethodService`:
+  - `YawpInputMethodService.kt` (Compose-hosted voice keyboard with `LifecycleOwner` + `SavedStateRegistryOwner`, tap-to-toggle or hold-to-talk, live `setComposingText` previews, batch `commitText` with trailing space, quick switch/space/backspace/enter controls)
+- `ui/` — Jetpack Compose UI matching D27/D28/D32:
+  - `theme/YawpTheme.kt` (ink-on-paper light `#ffffff`/`#1b1a18` and warm-black dark `#121110`/`#ecebe7`, coral `#ec6a4c`/`#b84a33`/`#ff8a6b`, zero blue, `Newsreader` serif + system sans)
+  - `components/VoiceLine.kt` (Catmull-Rom mirrored voice ribbon with taper, gradient fade, breathing idle, writing swell, and completion tick)
+  - `screens/` (`DeskHistoryScreen`, `PreferencesScreen`, `ModelsScreen`, `WordsScreen`, `AboutScreen`)
+
+## Build & Verify
+
+```bash
+cd android
+./scripts/fetch-engine          # Downloads & SHA-256 verifies sherpa-onnx AAR into app/libs/
+
+export JAVA_HOME=/home/bebhuvan/.local/share/mise/installs/java/temurin-21.0.13+9.0.LTS
+export ANDROID_HOME=/home/bebhuvan/Android/Sdk
+# If the host has unreachable IPv6 routes, force IPv4 for Gradle wrapper/downloads:
+export GRADLE_OPTS="-Djava.net.preferIPv4Stack=true"
+
+./gradlew testDebugUnitTest --max-workers=2
+./gradlew assembleDebug --max-workers=2
+```
+
+Resource limits are enforced in `gradle.properties` (`-Xmx2g`, `org.gradle.workers.max=2`, `org.gradle.parallel=false`).
+
+## Adding Custom or Indic Models
+
+Place any `sherpa-onnx` offline model directory containing a `kind` file (`parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine`, `sense_voice`, or `qwen3_asr`) and optional `language` file into:
+- In-app **Models → Import model folder…** (via Android file picker), or
+- `Android/data/io.github.bebhuvan.yawp/files/models/<name>/` via `adb push` or a file manager.

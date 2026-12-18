@@ -1,0 +1,137 @@
+package io.github.bebhuvan.yawp.data
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+
+class PagesAndTransformTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    @Test
+    fun pagesAppendsParagraphsListsFoldersAndIgnoresHiddenDirs() {
+        val root = temp.newFolder("pages")
+        val repo = FilePagesRepository(root)
+
+        val journal = repo.todayJournal("2026-12-13")
+        assertEquals("First thought.\n", repo.appendParagraph(journal, "First thought."))
+        assertEquals(
+            "First thought.\n\nSecond thought.\n",
+            repo.appendParagraph(journal, "Second thought."),
+        )
+
+        val chapter = repo.createOrOpen("Book", "Chapter 1", "# Chapter 1\n")
+        assertEquals("# Chapter 1\n", repo.read(chapter))
+
+        // Hidden Obsidian metadata directory must be ignored.
+        val obsidian = File(root, ".obsidian").also { it.mkdirs() }
+        File(obsidian, "config.md").writeText("ignore")
+
+        val found = repo.list()
+        assertEquals(2, found.size)
+        assertTrue(found.any { it.folder == "Journal" && it.title == "2026-12-13" })
+        assertTrue(found.any { it.folder == "Book" && it.title == "Chapter 1" })
+
+        repo.delete(chapter)
+        assertEquals(1, repo.list().size)
+    }
+
+    @Test
+    fun pagesRefusesPathTraversalAndHiddenNames() {
+        val repo = FilePagesRepository(temp.newFolder("pages-safe"))
+        for ((folder, title) in listOf(
+            null to "../etc/passwd",
+            ".." to "note",
+            ".obsidian" to "note",
+            null to "   ",
+            "sub/dir" to "note",
+        )) {
+            var threw = false
+            try {
+                repo.pagePath(folder, title)
+            } catch (_: IOException) {
+                threw = true
+            }
+            assertTrue("Expected rejection for $folder/$title", threw)
+        }
+    }
+
+    @Test
+    fun transformerEnforcesHttpsExceptLocalhost() {
+        assertEquals(
+            "https://openrouter.ai/api/v1/chat/completions",
+            TextTransformer.completionsUrl("https://openrouter.ai/api/v1"),
+        )
+        assertEquals(
+            "http://localhost:11434/v1/chat/completions",
+            TextTransformer.completionsUrl("http://localhost:11434/v1"),
+        )
+        var rejected = false
+        try {
+            TextTransformer.completionsUrl("http://example.com/v1")
+        } catch (_: IOException) {
+            rejected = true
+        }
+        assertTrue(rejected)
+    }
+
+    @Test
+    fun transformerBuildsAndParsesOpenAiPayloads() {
+        val req = TextTransformer.buildChatRequest("gemini-2.5-flash", "Clean up", "um hello")
+        val parsed = Json.parseToJsonElement(req).jsonObject
+        assertEquals("gemini-2.5-flash", parsed["model"]?.jsonPrimitive?.content)
+        val messages = parsed["messages"]!!.jsonArray
+        assertEquals("system", messages[0].jsonObject["role"]?.jsonPrimitive?.content)
+        assertEquals("um hello", messages[1].jsonObject["content"]?.jsonPrimitive?.content)
+
+        assertEquals(
+            "Hello.",
+            TextTransformer.parseChatResponse("""{"choices":[{"message":{"content":"  Hello.  "}}]}"""),
+        )
+
+        var emptyFailed = false
+        try {
+            TextTransformer.parseChatResponse("""{"choices":[]}""")
+        } catch (_: IOException) {
+            emptyFailed = true
+        }
+        assertTrue(emptyFailed)
+        assertEquals(4, TextTransformer.defaultPresets().size)
+    }
+
+    @Test
+    fun localHttpRejectsSubdomainAndUserinfoBypass() {
+        assertTrue(TextTransformer.isLocalHttp("http://127.0.0.1:11434/v1/chat/completions"))
+        assertTrue(TextTransformer.isLocalHttp("http://localhost:11434/v1"))
+        assertTrue(TextTransformer.isLocalHttp("http://[::1]:11434/v1"))
+        assertTrue(TextTransformer.isLocalHttp("http://localhost/v1"))
+
+        for (bad in listOf(
+            "http://localhost.evil.com/v1",
+            "http://127.0.0.1.nip.io/v1",
+            "http://localhost@evil.com/v1",
+            "http://127.0.0.1:pass@evil.com/v1",
+            "http://[::1]@evil.com/v1",
+            "http://localhost:99999/v1",
+            "http://localhost:0/v1",
+            "http://evil.com/v1",
+        )) {
+            assertTrue("Expected rejection for $bad", !TextTransformer.isLocalHttp(bad))
+            var failed = false
+            try {
+                TextTransformer.completionsUrl(bad)
+            } catch (_: IOException) {
+                failed = true
+            }
+            assertTrue("completionsUrl must reject $bad", failed)
+        }
+    }
+}

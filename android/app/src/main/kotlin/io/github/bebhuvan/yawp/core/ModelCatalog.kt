@@ -1,0 +1,397 @@
+package io.github.bebhuvan.yawp.core
+
+import java.io.File
+
+/**
+ * Curated models pinned by SHA-256 from `assets.tsv` plus multi-family custom model
+ * resolution matching `core/src/engine.rs` and `linux/src/models.rs` (D16, D23, D34).
+ */
+data class CuratedModel(
+    val name: String,
+    val title: String,
+    val summary: String,
+    val isRecommended: Boolean = false,
+)
+
+data class PinnedAsset(
+    val name: String,
+    val kind: String,
+    val sha256: String,
+    val bytes: Long,
+    val url: String,
+)
+
+data class CustomModel(
+    val name: String,
+    val family: String,
+)
+
+enum class ModelFamily(val canonicalKind: String) {
+    NEMO_TRANSDUCER("parakeet"),
+    NEMO_CTC("nemo_ctc"),
+    CANARY("canary"),
+    COHERE_TRANSCRIBE("cohere_transcribe"),
+    WHISPER("whisper"),
+    MOONSHINE("moonshine"),
+    SENSE_VOICE("sense_voice"),
+    QWEN3_ASR("qwen3_asr");
+
+    companion object {
+        fun parse(kind: String): ModelFamily? = when (kind.trim()) {
+            "parakeet", "nemo_transducer" -> NEMO_TRANSDUCER
+            "nemo_ctc" -> NEMO_CTC
+            "canary", "nemo_canary" -> CANARY
+            "cohere", "cohere_transcribe" -> COHERE_TRANSCRIBE
+            "whisper" -> WHISPER
+            "moonshine" -> MOONSHINE
+            "sense_voice" -> SENSE_VOICE
+            "qwen3_asr" -> QWEN3_ASR
+            else -> null
+        }
+    }
+}
+
+sealed interface ResolvedModelSpec {
+    val family: ModelFamily
+    val tokensPath: String?
+    val threads: Int
+
+    data class Transducer(
+        val encoder: String,
+        val decoder: String,
+        val joiner: String,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.NEMO_TRANSDUCER
+    }
+
+    data class NemoCtc(
+        val model: String,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.NEMO_CTC
+    }
+
+    data class Canary(
+        val encoder: String,
+        val decoder: String,
+        val lang: String,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.CANARY
+    }
+
+    data class CohereTranscribe(
+        val encoder: String,
+        val decoder: String,
+        val language: String?,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.COHERE_TRANSCRIBE
+    }
+
+    data class Whisper(
+        val encoder: String,
+        val decoder: String,
+        val language: String?,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.WHISPER
+    }
+
+    data class Moonshine(
+        val preprocessor: String?,
+        val encoder: String,
+        val uncachedDecoder: String?,
+        val cachedDecoder: String?,
+        val mergedDecoder: String?,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.MOONSHINE
+    }
+
+    data class SenseVoice(
+        val model: String,
+        val language: String,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.SENSE_VOICE
+    }
+
+    data class Qwen3Asr(
+        val convFrontend: String,
+        val encoder: String,
+        val decoder: String,
+        val tokenizerDir: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.QWEN3_ASR
+        override val tokensPath: String? = null
+    }
+}
+
+sealed class ModelResolveException(message: String) : Exception(message) {
+    class NotInstalled(val dir: File) :
+        ModelResolveException("No model installed at ${dir.absolutePath}")
+
+    class UnknownFamily(val kind: String) :
+        ModelResolveException("Not a speech model yawp can load: '$kind'")
+
+    class MissingFile(val file: File) :
+        ModelResolveException("Model file missing: ${file.name}")
+}
+
+object ModelCatalog {
+    const val DEFAULT_MODEL = "parakeet-110m"
+    const val DETECTOR_NAME = "silero-vad"
+    const val DETECTOR_FILENAME = "silero_vad.onnx"
+
+    val MODELS: List<CuratedModel> = listOf(
+        CuratedModel(
+            name = "parakeet-110m",
+            title = "Parakeet Fast",
+            summary = "English · fastest, about 0.15 s after you stop · 2.8 % word errors",
+            isRecommended = true,
+        ),
+        CuratedModel(
+            name = "parakeet-v2",
+            title = "Parakeet Accurate",
+            summary = "English · most accurate, 2.3 % word errors · about 0.5 s after you stop",
+        ),
+        CuratedModel(
+            name = "parakeet-v3",
+            title = "Parakeet Multilingual",
+            summary = "25 European languages, detected automatically",
+        ),
+    )
+
+    val ASSETS: Map<String, PinnedAsset> = listOf(
+        PinnedAsset(
+            name = "parakeet-110m",
+            kind = "parakeet",
+            sha256 = "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
+            bytes = 108_035_095L,
+            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
+        ),
+        PinnedAsset(
+            name = "parakeet-v2",
+            kind = "parakeet",
+            sha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+            bytes = 482_440_461L,
+            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        ),
+        PinnedAsset(
+            name = "parakeet-v3",
+            kind = "parakeet",
+            sha256 = "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+            bytes = 487_211_443L,
+            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        ),
+        PinnedAsset(
+            name = DETECTOR_NAME,
+            kind = "vad",
+            sha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+            bytes = 643_854L,
+            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+        ),
+    ).associateBy { it.name }
+
+    fun findCurated(name: String): CuratedModel? = MODELS.firstOrNull { it.name == name }
+
+    fun displayTitle(name: String): String = findCurated(name)?.title ?: name
+
+    fun asset(name: String): PinnedAsset? = ASSETS[name]
+
+    fun isValidModelName(name: String): Boolean {
+        if (name.isEmpty() || name == "." || name == "..") return false
+        if (name.startsWith(".") || name.endsWith(".removing")) return false
+        return name.none { it == '/' || it == '\\' || it == '\u0000' || it.isISOControl() }
+    }
+
+    fun isInstalled(modelsDir: File, name: String): Boolean {
+        if (!isValidModelName(name)) return false
+        return File(File(modelsDir, name), "kind").isFile
+    }
+
+    fun customModelsIn(modelsDir: File): List<CustomModel> {
+        val entries = modelsDir.listFiles() ?: return emptyList()
+        return entries.mapNotNull { path ->
+            val name = path.name
+            if (name.startsWith(".") ||
+                name.endsWith(".removing") ||
+                name == DETECTOR_NAME ||
+                findCurated(name) != null ||
+                !path.isDirectory
+            ) {
+                return@mapNotNull null
+            }
+            val kindFile = File(path, "kind")
+            if (!kindFile.isFile) return@mapNotNull null
+            val family = runCatching { kindFile.readText().trim() }.getOrNull().orEmpty()
+            if (family.isEmpty() || family in setOf("vad", "build", "dataset")) {
+                return@mapNotNull null
+            }
+            CustomModel(name = name, family = family)
+        }.sortedBy { it.name }
+    }
+
+    fun diskUsage(dir: File): Long {
+        if (!dir.exists()) return 0L
+        if (dir.isFile) return dir.length()
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun estimateOnnxBytes(dir: File): Long {
+        if (!dir.isDirectory) return 0L
+        return dir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) }
+            .sumOf { it.length() }
+    }
+
+    fun resolveSpec(dir: File, threads: Int): ResolvedModelSpec {
+        val kindFile = File(dir, "kind")
+        if (!kindFile.isFile) {
+            throw ModelResolveException.NotInstalled(dir)
+        }
+        val rawKind = kindFile.readText().trim()
+        val family = ModelFamily.parse(rawKind)
+            ?: throw ModelResolveException.UnknownFamily(rawKind)
+
+        return when (family) {
+            ModelFamily.NEMO_TRANSDUCER -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.Transducer(
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    joiner = firstFile(dir, "joiner.int8.onnx", "joiner.onnx"),
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.NEMO_CTC -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.NemoCtc(
+                    model = firstFile(dir, "model.int8.onnx", "model.int8-matmul.onnx", "model.onnx"),
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.CANARY -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                val lang = optionalText(dir, "language") ?: "en"
+                ResolvedModelSpec.Canary(
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    lang = lang,
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.COHERE_TRANSCRIBE -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.CohereTranscribe(
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    language = optionalText(dir, "language"),
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.WHISPER -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.Whisper(
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    language = optionalText(dir, "language"),
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.MOONSHINE -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                val encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx")
+                val merged = optionalFile(dir, "merged_decoder.int8.onnx", "merged_decoder.onnx")
+                if (merged != null) {
+                    ResolvedModelSpec.Moonshine(
+                        preprocessor = null,
+                        encoder = encoder,
+                        uncachedDecoder = null,
+                        cachedDecoder = null,
+                        mergedDecoder = merged,
+                        tokensPath = tokens,
+                        threads = threads,
+                    )
+                } else {
+                    ResolvedModelSpec.Moonshine(
+                        preprocessor = firstFile(dir, "preprocess.onnx", "preprocessor.onnx"),
+                        encoder = encoder,
+                        uncachedDecoder = firstFile(dir, "uncached_decode.int8.onnx", "uncached_decode.onnx"),
+                        cachedDecoder = firstFile(dir, "cached_decode.int8.onnx", "cached_decode.onnx"),
+                        mergedDecoder = null,
+                        tokensPath = tokens,
+                        threads = threads,
+                    )
+                }
+            }
+
+            ModelFamily.SENSE_VOICE -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.SenseVoice(
+                    model = firstFile(dir, "model.int8.onnx", "model.onnx"),
+                    language = optionalText(dir, "language") ?: "auto",
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.QWEN3_ASR -> {
+                val tokenizer = File(dir, "tokenizer")
+                if (!tokenizer.isDirectory) {
+                    throw ModelResolveException.MissingFile(tokenizer)
+                }
+                ResolvedModelSpec.Qwen3Asr(
+                    convFrontend = firstFile(dir, "conv_frontend.onnx", "conv_frontend.int8.onnx"),
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    tokenizerDir = tokenizer.absolutePath,
+                    threads = threads,
+                )
+            }
+        }
+    }
+
+    private fun firstFile(dir: File, vararg candidates: String): String {
+        for (name in candidates) {
+            val file = File(dir, name)
+            if (file.isFile) return file.absolutePath
+        }
+        throw ModelResolveException.MissingFile(File(dir, candidates.firstOrNull().orEmpty()))
+    }
+
+    private fun optionalFile(dir: File, vararg candidates: String): String? {
+        for (name in candidates) {
+            val file = File(dir, name)
+            if (file.isFile) return file.absolutePath
+        }
+        return null
+    }
+
+    private fun optionalText(dir: File, name: String): String? {
+        val file = File(dir, name)
+        if (!file.isFile) return null
+        val trimmed = runCatching { file.readText().trim() }.getOrNull().orEmpty()
+        return trimmed.ifEmpty { null }
+    }
+}
