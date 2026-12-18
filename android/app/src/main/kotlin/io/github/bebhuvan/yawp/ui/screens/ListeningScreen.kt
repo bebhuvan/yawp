@@ -213,7 +213,7 @@ private fun ControlColumn(
  */
 fun settlingText(text: String, colors: YawpColors, settled: Boolean): AnnotatedString {
     val words = text.trim().split(Regex("\\s+"))
-    val tiers = listOf(colors.coral, colors.coral, colors.settledMid, colors.settledMid, colors.settledOld)
+    val tiers = listOf(colors.heardVoice, colors.heardVoice, colors.settledMid, colors.settledMid, colors.settledOld)
     return buildAnnotatedString {
         words.forEachIndexed { index, word ->
             if (index > 0) append(' ')

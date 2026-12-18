@@ -529,3 +529,48 @@ AI Polish).
   before unpacking `.tar.bz2` via `commons-compress` with symlink/traversal rejection), matching
   D5 and D23. UI follows D27/D28/D32 (editorial ink-on-paper, Newsreader serif + system sans,
   soft coral accent `#ec6a4c`/`#b84a33`/`#ff8a6b`, single mirrored voice line, zero blue).
+
+## D38. White and neutral, the leaning cursor, and one speak button (amends D27, D28, D32)
+
+The owner found the D27–D32 look unrefined and the keyboard-key icon childish, and asked for a
+minimalist, lively design shaped by the language of voice typing. Both apps now share one system,
+"said, then written":
+
+- **Colour.** White paper with neutral greys (ink `#111111`, dim `#6b6b6b`, line `#e8e8e8`) and a
+  contrasting near-black dark mode (`#0e0e0e`, ink `#f2f2f2`). The warm greys and warm black are
+  gone: the owner judged the beige cliché. Coral stays the only colour and now means one thing,
+  voice being heard. While yawp listens the page turns faintly coral (`heard` `#fff1eb`; dark
+  `#1c1310`), on the phone's listening screen and on the desktop desk.
+- **Type.** What you said is always set in Newsreader: dictation rows (desktop 17 px, phone
+  18 sp), the desk headline and the live transcript (30 sp). Chrome stays system sans; times use
+  tabular figures. Still no second bundled typeface (D27).
+- **Words settle.** On the phone's listening screen the two newest words are coral
+  (`#dd5b3a`, deep enough for 3:1 on the heard page), then rust, then dark rust, then ink, so
+  speech visibly cools into text as more arrives.
+- **Icon.** A text cursor (I-beam) leaning back mid-shout, three tapered coral strokes leaving it,
+  on a white squircle tile: Whitman's "barbaric yawp" as an instrument for writing. A letter "y"
+  was rejected as cliché; earlier drafts read as a face, smoke or a hand and were redrawn. The
+  geometry is drawn once and generated into `dist/io.github.bebhuvan.Yawp.svg` and the Android
+  vector drawables (adaptive, with a monochrome layer for themed icons).
+- **Phone layout.** "Said" and "Pages" in the serif replace the title bar; dictations are reading
+  text with a time line above, tap to copy, long-press for copy, star and delete. One round ink
+  speak button sits where the thumb rests: tap to start and keep going, hold (350 ms or more) to
+  talk until release. Starting a note opens a full-screen listening view with Discard, Done and the
+  timer against the 10-minute cap (D37).
+- **Voice keyboard.** A large speak area replaces the small dictate key and tints coral while
+  listening; keys are borderless with 10 dp corners on a grey tray, Enter is the one ink key.
+  Behaviour (pin, compact single-shot, cancel, undo, paste last) is unchanged.
+- **Desktop.** Same palette and pill colours as the phone, rows no longer ruled by hairlines,
+  rounder tool buttons; the hover-to-reveal row actions stay, since they suit a pointer.
+
+Contrast (WCAG): dim text 5.3:1 on white and 6.8:1 on dark; coral text 5.5:1 on white and 5.0:1
+on the heard page; heard-page secondary text 5.9:1 (7.5:1 dark); live words 3.4:1 at 30 sp (large
+text, 3:1 required).
+
+A bug found while building it: the speak button's touch handler restarted when a press started a
+recording (the button's enabled state changed mid-press), so a hold never stopped on release. The
+handler now survives the change; the press decision is a pure function with unit tests.
+
+Rejected: beige or warm paper (cliché), a "y" monogram (cliché), a second typeface for chrome
+(D27), and a separate microphone screen per press (the listening view only appears for notes taken
+in the app; in other apps the keyboard listens in place).

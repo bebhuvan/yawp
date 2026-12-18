@@ -1,24 +1,27 @@
-/* yawp in the dark: warm black paper, soft white ink, coral lifted so
-   it glows. The pill stays ink, with a hairline so it holds its edge. */
+/* yawp in the dark: near-black paper, soft white ink, coral lifted so it
+   glows (DECISIONS.md D38). The pill stays ink, with a hairline so it holds
+   its edge. */
 
-@define-color yawp_paper #121110;
-@define-color yawp_ink #ecebe7;
-@define-color yawp_dim #9a968e;
-@define-color yawp_line #262522;
-@define-color yawp_field #1d1c1a;
-@define-color yawp_hover #181715;
+@define-color yawp_paper #0e0e0e;
+@define-color yawp_ink #f2f2f2;
+@define-color yawp_dim #999999;
+@define-color yawp_line #262626;
+@define-color yawp_field #1a1a1a;
+@define-color yawp_hover #151515;
 @define-color yawp_coral_text #ff8a6b;
 @define-color yawp_coral #ff8a6b;
+@define-color yawp_heard #1c1310;
+@define-color yawp_heard_dim #b8a29a;
 @define-color yawp_shadow rgba(0, 0, 0, 0.5);
 
-@define-color dialog_bg_color #181715;
-@define-color popover_bg_color #1b1a18;
+@define-color dialog_bg_color #141414;
+@define-color popover_bg_color #161616;
 
-switch > slider { background: #121110; }
-switch:not(:checked) > slider { background: #8c887f; }
+switch > slider { background: #0e0e0e; }
+switch:not(:checked) > slider { background: #8c8c8c; }
 
 .indicator .pill {
-  background: #1c1b19;
+  background: #1c1c1c;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 12px 30px rgba(0, 0, 0, 0.5),
     0 2px 6px rgba(0, 0, 0, 0.3);
 }

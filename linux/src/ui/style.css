@@ -1,19 +1,22 @@
-/* yawp: what you said, set like a page.
+/* yawp: what you said, set like a page (DECISIONS.md D38).
    Dictations are read in Newsreader, a serif drawn for screens; everything
-   around them is small, exact sans. Ink on white paper, warm greys, and one
-   soft colour, coral, only for what is live and what you starred.
+   around them is small, exact sans. Ink on white paper, neutral greys, and
+   one colour, coral, only for voice: what is being heard, and what you
+   starred. The phone app uses the same values (android YawpTheme.kt).
    dark.css swaps the values. Every text pair meets WCAG AA (4.5:1); icons,
    stars and the voice line meet 3:1. */
 
 @define-color yawp_paper #ffffff;
-@define-color yawp_ink #1b1a18;
-@define-color yawp_dim #6b6760;
-@define-color yawp_line #ebe9e5;
-@define-color yawp_field #f5f4f1;
-@define-color yawp_hover #f8f7f5;
-@define-color yawp_coral_text #b84a33;
+@define-color yawp_ink #111111;
+@define-color yawp_dim #6b6b6b;
+@define-color yawp_line #e8e8e8;
+@define-color yawp_field #f4f4f4;
+@define-color yawp_hover #f7f7f7;
+@define-color yawp_coral_text #b3452d;
 @define-color yawp_coral #ec6a4c;
-@define-color yawp_shadow rgba(27, 26, 24, 0.08);
+@define-color yawp_heard #fff1eb;
+@define-color yawp_heard_dim #6b5a54;
+@define-color yawp_shadow rgba(17, 17, 17, 0.08);
 
 @define-color window_bg_color @yawp_paper;
 @define-color window_fg_color @yawp_ink;
@@ -44,10 +47,10 @@ headerbar { box-shadow: none; min-height: 52px; padding: 0 8px 0 16px; }
 .wordmark { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 
 headerbar button.tool, headerbar menubutton.tool > button {
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 34px;
+  min-height: 34px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 99px;
   color: @yawp_dim;
 }
 headerbar button.tool:hover, headerbar menubutton.tool > button:hover,
@@ -87,46 +90,56 @@ list.dictations > row {
 }
 list.dictations > row:hover, list.dictations > row:active { background: none; }
 
-/* The desk: the voice line and one sentence about what yawp is doing. */
+/* The desk: the voice line and one sentence about what yawp is doing.
+   While yawp listens it turns faintly coral, the same "heard" tint as the
+   phone's listening screen. */
 .desk {
-  margin: 30px 12px 6px;
-  padding-bottom: 30px;
-  border-bottom: 1px solid @yawp_line;
+  margin: 22px 0 6px;
+  padding: 22px 12px 26px;
+  border-radius: 16px;
+  transition: background-color 320ms ease-out;
 }
+.desk.listening { background-color: @yawp_heard; }
+.desk.listening .body { color: @yawp_heard_dim; }
 .desk .voice { color: @yawp_coral; margin-bottom: 20px; transition: color 320ms ease-out; }
 .desk.writing .voice { color: @yawp_ink; }
 .desk.off .voice { color: @yawp_line; }
 .desk .headline {
   font-family: "Newsreader", serif;
-  font-size: 31px;
+  font-size: 34px;
   font-weight: 400;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
 }
 .desk.listening .headline { color: @yawp_coral_text; }
-.desk .body { font-size: 13.5px; line-height: 1.5; color: @yawp_dim; margin-top: 6px; }
+.desk .body { font-size: 14px; line-height: 1.5; color: @yawp_dim; margin-top: 8px; }
 .desk button { margin-top: 22px; }
 
-/* Days in small capitals; dictations as plain rows ruled by hairlines. */
-.day { margin: 30px 12px 4px; }
+/* Days in small capitals; dictations as reading text, spaced, not ruled. */
+.day { margin: 30px 12px 2px; }
 .day .name { font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; color: @yawp_dim; }
 .day .date { font-size: 11.5px; color: @yawp_dim; }
 
 .dictation {
-  padding: 13px 12px;
-  border-bottom: 1px solid @yawp_line;
+  padding: 12px 12px 14px;
+  border-radius: 10px;
   transition: background-color 150ms ease-out;
 }
 row:hover .dictation { background-color: @yawp_hover; }
 row:active .dictation { background-color: @yawp_field; }
-.reading { font-size: 15px; line-height: 1.5; color: @yawp_ink; }
+.reading {
+  font-family: "Newsreader", serif;
+  font-size: 17px;
+  line-height: 1.5;
+  color: @yawp_ink;
+}
 .meta { font-size: 12.5px; color: @yawp_dim; font-feature-settings: "tnum"; }
 
 .actions { margin: -5px -6px -5px 0; }
 .actions button {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 30px;
+  min-height: 30px;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 99px;
   color: @yawp_dim;
 }
 .actions button:hover { background: @yawp_field; color: @yawp_ink; }
@@ -134,8 +147,8 @@ row:active .dictation { background-color: @yawp_field; }
 
 button.more {
   margin-top: 24px;
-  padding: 6px 12px;
-  border-radius: 8px;
+  padding: 6px 14px;
+  border-radius: 10px;
   color: @yawp_dim;
   font-weight: 500;
 }
@@ -145,10 +158,10 @@ button.more:hover { color: @yawp_ink; background: @yawp_field; }
 
 /* Buttons: ink for the one that matters, a hairline for the rest. */
 button.ink, button.line {
-  min-height: 36px;
-  padding: 0 16px;
-  border-radius: 8px;
-  font-weight: 600;
+  min-height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-weight: 500;
 }
 button.ink { background: @yawp_ink; color: @yawp_paper; }
 button.ink:hover { background: mix(@yawp_ink, @yawp_paper, 0.15); }
@@ -247,8 +260,8 @@ checkbutton radio:checked { background: @yawp_ink; color: @yawp_paper; box-shado
 button.quiet-destructive {
   min-height: 32px;
   padding: 0 12px;
-  border-radius: 8px;
-  font-weight: 600;
+  border-radius: 10px;
+  font-weight: 500;
   background: none;
   color: @yawp_coral_text;
   box-shadow: inset 0 0 0 1px @yawp_line;
@@ -262,8 +275,8 @@ row.model button.circular:hover { color: @yawp_ink; }
 row.model button.download {
   min-height: 30px;
   padding: 0 12px;
-  border-radius: 8px;
-  font-weight: 600;
+  border-radius: 10px;
+  font-weight: 500;
   background: none;
   box-shadow: inset 0 0 0 1px @yawp_line;
   color: @yawp_ink;
@@ -276,7 +289,8 @@ progressbar.download > trough > progress { min-height: 3px; border-radius: 2px; 
 /* Command lines read as code. */
 row.command .subtitle { font-family: monospace; font-size: 12.5px; color: @yawp_ink; }
 
-/* ── The recording pill: an ink capsule on any desktop ──────── */
+/* ── The recording pill: an ink capsule on any desktop ──────────
+   The same capsule colours as the phone's floating mic. */
 
 window.indicator { background: none; }
 .indicator .pill {
@@ -284,20 +298,20 @@ window.indicator { background: none; }
   padding: 0 16px;
   margin: 10px 18px 22px;
   border-radius: 99px;
-  background: #161514;
-  color: #f4f2ee;
+  background: #141414;
+  color: #f2f2f2;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 30px rgba(0, 0, 0, 0.22),
     0 2px 6px rgba(0, 0, 0, 0.12);
   font-size: 13px;
   font-weight: 600;
 }
 .indicator .voice { color: #ff8a6b; transition: color 320ms ease-out; }
-.indicator .pill.busy .voice, .indicator .pill.ok .voice { color: #f4f2ee; }
-.indicator .pill.quiet .voice { color: #6f6b64; }
+.indicator .pill.busy .voice, .indicator .pill.ok .voice { color: #f2f2f2; }
+.indicator .pill.quiet .voice { color: #6b6b6b; }
 .indicator .label { min-width: 118px; }
-.indicator .pill.quiet .label { color: #a39f97; }
-.indicator .label.bad { min-width: 0; color: #ffa48a; }
-.indicator .note { color: #a39f97; font-weight: 500; }
+.indicator .pill.quiet .label { color: #a0a0a0; }
+.indicator .label.bad { min-width: 0; color: #ffb29c; }
+.indicator .note { color: #a0a0a0; font-weight: 500; }
 
 textview.page-editor {
   font-family: "Newsreader", Georgia, serif;
