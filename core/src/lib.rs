@@ -15,5 +15,5 @@ pub use engine::{Engine, EngineError, SAMPLE_RATE};
 pub use history::{Dictation, Format, Query, export};
 pub use live::{Live, PhraseDetector, PhraseRules};
 pub use score::{WordErrors, word_errors};
-pub use text::{for_typing, replace_words};
+pub use text::{apply_spoken_commands, for_typing, replace_words};
 pub use wav::{WavError, read_wav};

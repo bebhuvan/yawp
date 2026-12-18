@@ -49,6 +49,54 @@ pub fn model(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|model| model.name == name)
 }
 
+/// A user-added model placed directly in `~/.local/share/yawp/models/<name>/`
+/// with a `kind` file naming its engine family (for example `nemo_ctc`,
+/// `canary`, `cohere_transcribe`, `whisper`, `moonshine`, or `sense_voice`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomModel {
+    pub name: String,
+    pub family: String,
+}
+
+/// Lists user-added models found in the models directory, sorted by name.
+pub fn custom_models() -> Vec<CustomModel> {
+    paths::models().map_or_else(|_| Vec::new(), |dir| custom_models_in(&dir))
+}
+
+fn custom_models_in(dir: &Path) -> Vec<CustomModel> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.')
+            || name.ends_with(".removing")
+            || name == DETECTOR
+            || model(name).is_some()
+            || !path.is_dir()
+        {
+            continue;
+        }
+        let Ok(kind) = fs::read_to_string(path.join("kind")) else {
+            continue;
+        };
+        let family = kind.trim();
+        if family.is_empty() || matches!(family, "vad" | "build" | "dataset") {
+            continue;
+        }
+        found.push(CustomModel {
+            name: name.to_owned(),
+            family: family.to_owned(),
+        });
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
 /// One row of `assets.tsv`, compiled into the binary so the app needs no repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
@@ -91,6 +139,9 @@ pub fn asset(name: &str) -> io::Result<Asset> {
 /// # Errors
 /// When the models directory cannot be located.
 pub fn installed(name: &str) -> io::Result<bool> {
+    if !crate::settings::is_valid_model_name(name) {
+        return Ok(false);
+    }
     Ok(paths::models()?.join(name).join("kind").is_file())
 }
 
@@ -120,6 +171,12 @@ pub fn disk_usage(name: &str) -> io::Result<u64> {
 /// # Errors
 /// When it cannot be removed.
 pub fn remove(name: &str) -> io::Result<()> {
+    if !crate::settings::is_valid_model_name(name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid model name",
+        ));
+    }
     let dir = paths::models()?.join(name);
     // Rename first, so a half-deleted model never looks installed.
     let doomed = dir.with_extension("removing");
@@ -441,6 +498,38 @@ mod tests {
         assert_eq!(single_directory(&dir)?, dir.join("only"));
         fs::write(dir.join("stray"), "")?;
         assert!(single_directory(&dir).is_err());
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn custom_models_discover_user_placed_families_only() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("yawp-custom-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for (name, kind) in [
+            ("parakeet-110m", "parakeet"),
+            ("silero-vad", "vad"),
+            (".fetch.tmp", "whisper"),
+            ("old.removing", "whisper"),
+            ("indic-hi", "nemo_ctc"),
+            ("cohere-nano", "cohere_transcribe"),
+        ] {
+            fs::create_dir_all(dir.join(name))?;
+            fs::write(dir.join(name).join("kind"), format!("{kind}\n"))?;
+        }
+        fs::create_dir_all(dir.join("incomplete"))?;
+        assert_eq!(
+            custom_models_in(&dir),
+            vec![
+                CustomModel {
+                    name: "cohere-nano".into(),
+                    family: "cohere_transcribe".into(),
+                },
+                CustomModel {
+                    name: "indic-hi".into(),
+                    family: "nemo_ctc".into(),
+                },
+            ]
+        );
         fs::remove_dir_all(dir)
     }
 }

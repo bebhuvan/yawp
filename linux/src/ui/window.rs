@@ -353,7 +353,8 @@ impl Inner {
             Status::Unavailable(message) => {
                 let none_installed = models::MODELS
                     .iter()
-                    .all(|model| !models::installed(model.name).unwrap_or(false));
+                    .all(|model| !models::installed(model.name).unwrap_or(false))
+                    && models::custom_models().is_empty();
                 if none_installed {
                     desk.show(
                         Mode::Off,
@@ -658,10 +659,18 @@ fn header(search_bar: &gtk::SearchBar) -> Header {
     let name = gtk::Box::new(gtk::Orientation::Horizontal, 9);
     name.append(&mark);
     name.append(&wordmark);
+    let pages_btn = gtk::Button::builder()
+        .label("Pages")
+        .tooltip_text("Long-form pages, journal, and AI polish")
+        .action_name("app.pages")
+        .build();
+    pages_btn.add_css_class("flat");
     header.pack_start(&name);
+    header.pack_start(&pages_btn);
 
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
+    first.append(Some("Pages"), Some("app.pages"));
     first.append(Some("Search"), Some("win.search"));
     first.append(Some("Export…"), Some("win.export"));
     menu.append_section(None, &first);

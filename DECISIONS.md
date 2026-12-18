@@ -449,3 +449,83 @@ Every text pair still meets WCAG AA: dim text 5.6:1 on white and 6.4:1 on dark, 
 Rejected: a two-pane list and reader (more chrome for a list that is mostly short), conversation
 bubbles (cliché, and dictations are not a chat), and keeping the status in the title bar (too
 small to notice; the desk says it in a sentence).
+
+## D33. Parallel clipboard paste and background restore (amends D30)
+
+D30's paste path checked `wl-copy --version` on every dictation, saved and wrote the clipboard and
+primary selections sequentially, and blocked the control thread for a 250 ms `SETTLE` sleep plus
+two restore spawns before emitting `Event::Finished` or accepting the next hotkey. Now `wl-copy`
+availability is cached once per process, clipboard and primary selection reads/writes run in
+parallel, and restoration runs on a single persistent background thread coordinated by a generation
+counter. If a second dictation pastes before the 250 ms restore fires, it cancels the pending
+restore and reuses the user's original clipboard snapshot rather than reading back the previous
+dictation.
+
+## D34. Multi-family engine loader and user-added models (amends D2, D23)
+
+Curated models in `assets.tsv` remain SHA-256 pinned and one-click downloadable, so default users
+keep the same supply-chain guarantee. `core/src/engine.rs` now dispatches on `kind` across the
+offline families already compiled into `sherpa-onnx` (`parakeet`/`nemo_transducer`, `nemo_ctc` for
+IndicConformer, `canary` for Indic-Transcribe, `cohere_transcribe`, `whisper`, `moonshine` v1/v2,
+and `sense_voice`) and accepts both `*.int8.onnx` and `*.onnx` weights plus an optional `language`
+file. Any directory placed under `~/.local/share/yawp/models/<name>/` with a `kind` file is
+discovered automatically in `yawp fetch` and Preferences › Models, removing model lock-in without
+adding dependencies. `replace_words` in `core/src/text.rs` also preserves Indic virama/nukta/ZWJ
+marks as word-internal characters rather than edge punctuation.
+
+## D35. Crash-safe live spooling, quiet-speech fallback, and `paste-last` (amends D31)
+
+Long dictations previously held their audio only in RAM until `End` failed, so a crash, OOM kill,
+or compositor restart mid-recording lost the entire recording. `Transcriber` now streams 16-bit
+PCM into `unfinished/.recording-<ts>.pcm` (`0600`), flushing every ~2 seconds off the audio thread
+and deleting the spool immediately on clean finish or cancel. On startup, `unfinished::recover_spools`
+wraps any leftover spool into a playable `.wav` in Unfinished recordings. `Live::finish` also falls
+back to direct decoding when Silero VAD emits zero phrases on a recording ≥ 1 s that has audible
+energy (RMS ≥ 0.005), preventing quiet speech from being silently dropped. `yawp paste-last` lets a
+hotkey re-paste the last completed dictation if the wrong window was focused.
+
+## D36. Plain-Markdown Pages, spoken commands, and on-demand BYOK/CLI Polish
+
+Long-form writing (blog posts, daily journaling, book chapters) lives as plain `.md` files in a
+configurable folder (`~/Documents/yawp` by default, or pointed directly at an Obsidian vault
+subfolder for zero-plugin integration). One level of subdirectories maps directly to folders
+(`Journal/`, `Blog/`, `Book/`). Recording a note while a Page is open appends directly to that page
+as a new paragraph. Deterministic 0 ms spoken commands (`new paragraph`, `new line`, `scratch that`)
+and an optional filler-word filter run in `core/src/text.rs`. On-demand AI Polish (`transform.rs`)
+runs only when explicitly clicked on a Page (selection or whole page, with one-click Revert to raw)
+through either one generic OpenAI-compatible HTTP endpoint (BYOK via `curl` with `0600` config so
+API keys never appear in `/proc/cmdline`, supporting `$ENV_VAR` and localhost Ollama) or any local
+CLI pipe (`stdin` -> `stdout`), with zero new Rust dependencies.
+
+## D37. Android app and voice IME architecture (segregated under `android/`)
+
+`android/` is a self-contained Kotlin + Jetpack Compose application and `InputMethodService`
+voice keyboard (`io.github.bebhuvan.yawp`), kept separate from `linux/` and `core/`, at feature
+parity with D33–D36 (multi-family models, crash-safe PCM spooling, quiet-speech fallback, spoken
+commands, plain-Markdown Pages with optional SAF Obsidian/Syncthing folder, and on-demand BYOK
+AI Polish).
+
+- **Speech engine binding:** Because the build host runs Arch system `rustc` 1.100.1 without
+  `rustup` Android cross-compilation targets (`aarch64-linux-android`), `android/` loads the
+  official `sherpa-onnx` v2.0.3 Android library (`sherpa-onnx-static-link-onnxruntime-2.0.3.aar`,
+  statically linked against ONNX Runtime, pinned by SHA-256 `7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4`).
+  It exposes the exact same `OfflineRecognizer` model families (`parakeet`, `nemo_ctc`, `canary`,
+  `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`) and `SileroVad`
+  C++ core as `core/src/engine.rs` and `core/src/live.rs`, and can be swapped to JNI over
+  `yawp-core` later behind `SpeechEngine` without changing the UI, IME, or storage layers.
+- **Process and memory discipline:** Companion UI and `YawpInputMethodService` share one process
+  with a single preloaded `OfflineRecognizer` + `Vad`. Available memory (`ActivityManager.MemoryInfo`
+  plus `/proc/meminfo`) is checked before loading, old native recognizers are explicitly released
+  before loading a replacement, audio is captured at 16 kHz mono PCM16 into fixed 1-second
+  chunks (capped at 10 minutes), and Silero VAD decodes contiguous chunks with a 0.25 s margin
+  during speech (D15).
+- **Direct IME insertion:** As phrases finish decoding, live composing text updates via
+  `InputConnection.setComposingText`; on stop, whole-utterance word replacements and trailing
+  space formatting run and `commitText` replaces the composing span in a batch edit. Dictations
+  always reach private local history (`history.jsonl`) even if focus is lost, and failed
+  recordings > 0.5 s are preserved as 16 kHz WAVs under `unfinished/` for recovery.
+- **Zero bloat and supply-chain parity:** No OkHttp, Retrofit, SQLite/Room, or `material-icons-extended`.
+  Downloads use HTTPS-only `HttpsURLConnection` (manual redirect validation, SHA-256 verification
+  before unpacking `.tar.bz2` via `commons-compress` with symlink/traversal rejection), matching
+  D5 and D23. UI follows D27/D28/D32 (editorial ink-on-paper, Newsreader serif + system sans,
+  soft coral accent `#ec6a4c`/`#b84a33`/`#ff8a6b`, single mirrored voice line, zero blue).

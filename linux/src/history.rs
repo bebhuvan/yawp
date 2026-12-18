@@ -45,24 +45,38 @@ impl History {
         };
         let mut items = Vec::new();
         let mut damaged = 0;
-        for line in io::BufReader::new(file).lines() {
-            let line = line?;
+        let mut missing_newline = false;
+        let mut reader = io::BufReader::new(file);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            if reader.read_until(b'\n', &mut buf)? == 0 {
+                break;
+            }
+            missing_newline = !buf.ends_with(b"\n");
+            let Ok(line) = std::str::from_utf8(&buf) else {
+                damaged += 1;
+                continue;
+            };
             if line.trim().is_empty() {
                 continue;
             }
-            match serde_json::from_str::<Dictation>(&line) {
+            match serde_json::from_str::<Dictation>(line) {
                 Ok(item) => items.push(item),
                 Err(_) => damaged += 1,
             }
         }
         items.sort_by_key(|item| item.id);
-        let next_id = items.last().map_or(1, |last| last.id + 1);
+        let next_id = items.last().map_or(1, |last| last.id.saturating_add(1));
         let history = Self {
             path,
             items,
             next_id,
         };
         if damaged == 0 {
+            if missing_newline {
+                history.rewrite()?;
+            }
             return Ok((history, None));
         }
         let copy = save::set_aside(&history.path)?;
@@ -86,19 +100,49 @@ impl History {
     /// # Errors
     /// When the file cannot be appended to.
     pub fn add(&mut self, at: i64, seconds: f32, model: &str, text: &str) -> io::Result<Dictation> {
+        self.add_entry(at, seconds, model, text, false)
+    }
+
+    /// Records a finished dictation already marked starred (for notes and
+    /// recovered recordings, atomically in one append).
+    ///
+    /// # Errors
+    /// When the file cannot be appended to.
+    pub fn add_starred(
+        &mut self,
+        at: i64,
+        seconds: f32,
+        model: &str,
+        text: &str,
+    ) -> io::Result<Dictation> {
+        self.add_entry(at, seconds, model, text, true)
+    }
+
+    fn add_entry(
+        &mut self,
+        at: i64,
+        seconds: f32,
+        model: &str,
+        text: &str,
+        starred: bool,
+    ) -> io::Result<Dictation> {
         let item = Dictation {
             id: self.next_id,
             at,
             seconds,
             model: model.to_owned(),
             text: text.to_owned(),
-            starred: false,
+            starred,
         };
-        let mut line = serde_json::to_string(&item).map_err(io::Error::other)?;
+        let mut line = String::new();
+        if needs_leading_newline(&self.path)? {
+            line.push('\n');
+        }
+        line.push_str(&serde_json::to_string(&item).map_err(io::Error::other)?);
         line.push('\n');
         save::append(&self.path)?.write_all(line.as_bytes())?;
         self.items.push(item.clone());
-        self.next_id += 1;
+        self.next_id = self.next_id.saturating_add(1);
         Ok(item)
     }
 
@@ -196,6 +240,23 @@ pub fn expired(item: &Dictation, keep: Keep, now: i64) -> bool {
     !item.starred && keep.max_age().is_some_and(|age| now - item.at >= age)
 }
 
+fn needs_leading_newline(path: &std::path::Path) -> io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut byte = [0_u8; 1];
+    file.read_exact(&mut byte)?;
+    Ok(byte[0] != b'\n')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,6 +346,88 @@ mod tests {
         assert_eq!(history.prune(Keep::Forever, 1000 * day)?, 0);
         assert_eq!(history.prune(Keep::Nothing, 10 * day)?, 1);
         assert_eq!(history.items()[0].text, "old but starred");
+        fs::remove_file(path)
+    }
+
+    #[test]
+    fn invalid_utf8_lines_are_treated_as_damaged_and_intact_lines_recovered() -> io::Result<()> {
+        let path = temp("bad-utf8");
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("jsonl.damaged"));
+
+        let mut raw = Vec::new();
+        raw.extend_from_slice(
+            b"{\"id\":1,\"at\":5,\"seconds\":1.0,\"model\":\"m\",\"text\":\"before\"}\n",
+        );
+        // Truncated 4-byte UTF-8 emoji sequence followed by a newline and an intact entry,
+        // plus another truncated mid-UTF-8 line at EOF without trailing newline.
+        raw.extend_from_slice(b"{\"id\":2,\"text\":\"\xF0\x9F\n");
+        raw.extend_from_slice(
+            b"{\"id\":3,\"at\":7,\"seconds\":1.0,\"model\":\"m\",\"text\":\"after\"}\n",
+        );
+        raw.extend_from_slice(b"{\"id\":4,\"text\":\"\xE2\x82");
+        fs::write(&path, &raw)?;
+
+        let (mut history, warning) = History::open(path.clone())?;
+        assert!(warning.is_some());
+        assert_eq!(history.items().len(), 2);
+        assert_eq!(history.items()[0].text, "before");
+        assert_eq!(history.items()[1].text, "after");
+
+        let copy = path.with_extension("jsonl.damaged");
+        assert!(copy.exists());
+        assert_eq!(fs::read(&copy)?, raw);
+
+        history.add_starred(9, 1.0, "m", "starred note")?;
+        let (reopened, warning2) = History::open(path.clone())?;
+        assert!(warning2.is_none());
+        assert_eq!(reopened.items().len(), 3);
+        assert!(reopened.items()[2].starred);
+
+        fs::remove_file(copy)?;
+        fs::remove_file(path)
+    }
+
+    #[test]
+    fn max_u64_id_does_not_overflow_on_open_or_add() -> io::Result<()> {
+        let path = temp("max-id");
+        let _ = fs::remove_file(&path);
+        fs::write(
+            &path,
+            format!(
+                "{{\"id\":{},\"at\":5,\"seconds\":1.0,\"model\":\"m\",\"text\":\"max\"}}\n",
+                u64::MAX
+            ),
+        )?;
+        let (mut history, warning) = History::open(path.clone())?;
+        assert!(warning.is_none());
+        assert_eq!(history.items().len(), 1);
+        history.add(6, 1.0, "m", "next")?;
+        fs::remove_file(path)
+    }
+
+    #[test]
+    fn append_after_valid_line_without_trailing_newline_preserves_both() -> io::Result<()> {
+        let path = temp("no-trailing-nl");
+        let _ = fs::remove_file(&path);
+        fs::write(
+            &path,
+            r#"{"id":1,"at":5,"seconds":1.0,"model":"m","text":"first"}"#,
+        )?;
+        let (mut history, warning) = History::open(path.clone())?;
+        assert!(warning.is_none());
+        // Even if modified again without a trailing newline before add, both entries survive.
+        fs::write(
+            &path,
+            r#"{"id":1,"at":5,"seconds":1.0,"model":"m","text":"first"}"#,
+        )?;
+        history.add(6, 1.0, "m", "second")?;
+
+        let (reopened, warning2) = History::open(path.clone())?;
+        assert!(warning2.is_none());
+        assert_eq!(reopened.items().len(), 2);
+        assert_eq!(reopened.items()[0].text, "first");
+        assert_eq!(reopened.items()[1].text, "second");
         fs::remove_file(path)
     }
 }

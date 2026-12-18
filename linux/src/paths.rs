@@ -11,7 +11,7 @@ fn absolute(var: &str) -> Option<PathBuf> {
 
 /// Private to the user (mode 0700); there is deliberately no fallback to a
 /// shared directory, where other users could reach the socket.
-fn runtime_dir() -> io::Result<PathBuf> {
+pub fn runtime_dir() -> io::Result<PathBuf> {
     absolute("XDG_RUNTIME_DIR")
         .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set to an absolute path"))
 }

@@ -6,10 +6,17 @@ use std::{fs, io, path::Path};
 
 use serde::{Deserialize, Serialize};
 
-use crate::save;
+use crate::{
+    save,
+    transform::{self, TransformBackend, TransformPreset},
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent user preferences serialized to settings.json"
+)]
 pub struct Settings {
     /// Name of the installed model to transcribe with.
     pub model: String,
@@ -29,6 +36,17 @@ pub struct Settings {
     pub microphone: Option<String>,
     /// A soft sound when recording starts and stops.
     pub sounds: bool,
+    /// Interpret spoken commands (`new paragraph`, `new line`, `scratch that`).
+    pub spoken_commands: bool,
+    /// Drop common English filler words (`um`, `uh`, `er`, `hmm`).
+    pub drop_fillers: bool,
+    /// Folder for plain-Markdown long-form Pages (`None` = `~/Documents/yawp`).
+    /// Point directly at an Obsidian vault subfolder for instant integration.
+    pub pages_dir: Option<String>,
+    /// On-demand AI Polish backend (BYOK HTTP or local CLI pipe).
+    pub transform: TransformBackend,
+    /// Reusable plain-text Polish presets.
+    pub presets: Vec<TransformPreset>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +88,11 @@ impl Default for Settings {
             replacements: Vec::new(),
             microphone: None,
             sounds: true,
+            spoken_commands: true,
+            drop_fillers: false,
+            pages_dir: None,
+            transform: TransformBackend::default(),
+            presets: transform::default_presets(),
         }
     }
 }
@@ -157,6 +180,9 @@ impl Settings {
     }
 
     fn check(&self) -> Result<(), String> {
+        if !is_valid_model_name(&self.model) {
+            return Err("model name must be a single folder name without '/' or '..'".into());
+        }
         let (low, high) = PAUSE_RANGE;
         if !(low..=high).contains(&self.pause_seconds) {
             return Err(format!("pause_seconds must be {low} to {high}"));
@@ -170,6 +196,18 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+/// Whether `model` is a safe single-segment directory name under `models/`.
+#[must_use]
+pub fn is_valid_model_name(model: &str) -> bool {
+    !model.is_empty()
+        && model == model.trim()
+        && !model.starts_with('.')
+        && !model.contains("..")
+        && !model.contains('/')
+        && !model.contains('\\')
+        && !model.contains('\0')
 }
 
 #[cfg(test)]
@@ -198,6 +236,14 @@ mod tests {
         assert!(Settings::load(&path).is_err());
         fs::write(&path, r#"{"threads": 0}"#)?;
         assert!(Settings::load(&path).is_err());
+        for bad in ["../../etc", "../foo", "a/b", "a\\b", ".hidden", "", "  "] {
+            let json = serde_json::json!({ "model": bad }).to_string();
+            fs::write(&path, json)?;
+            assert!(
+                Settings::load(&path).is_err(),
+                "model '{bad}' must be rejected"
+            );
+        }
         fs::remove_file(path)
     }
 
@@ -217,6 +263,13 @@ mod tests {
             }],
             microphone: Some("USB Microphone".into()),
             sounds: false,
+            spoken_commands: false,
+            drop_fillers: true,
+            pages_dir: Some("/tmp/obsidian-vault/Voice".into()),
+            transform: TransformBackend::Cli {
+                command: "gemini -p \"$YAWP_INSTRUCTION\"".into(),
+            },
+            presets: transform::default_presets(),
         };
         settings.save(&path)?;
         assert_eq!(Settings::load(&path)?, settings);

@@ -124,6 +124,10 @@ impl Live {
     ) -> Result<String, EngineError> {
         detector.vad.flush();
         self.decode_finished_phrases(engine, detector);
+        // Safety net: decode trailing undecoded audio when it is at least 1 s
+        // and has audible energy (e.g. quiet speech below the 0.3 VAD threshold,
+        // even when earlier phrases were already decoded).
+        self.decode_trailing_audible(|chunk| engine.transcribe(chunk));
         match self.error.take() {
             Some(error) => Err(error),
             None => Ok(std::mem::take(&mut self.text)),
@@ -161,5 +165,186 @@ impl Live {
             }
             self.decoded_until = to;
         }
+    }
+
+    /// Decodes trailing undecoded audio that is at least 1 second long and has
+    /// audible energy, so quiet speech after an earlier VAD phrase is not dropped.
+    fn decode_trailing_audible<F>(&mut self, mut transcribe: F)
+    where
+        F: FnMut(&[f32]) -> Result<String, EngineError>,
+    {
+        let from = self.decoded_until;
+        if self.error.is_some()
+            || self.audio.len().saturating_sub(from) < SAMPLE_RATE as usize
+            || !has_audible_energy(&self.audio[from..])
+        {
+            return;
+        }
+        let max_chunk = SAMPLE_RATE as usize * 20;
+        let mut start = from;
+        while start < self.audio.len() {
+            let end = (start + max_chunk).min(self.audio.len());
+            match transcribe(&self.audio[start..end]) {
+                Ok(text) => {
+                    if !text.trim().is_empty() {
+                        self.text.push_str(&text);
+                        self.text.push(' ');
+                    }
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    break;
+                }
+            }
+            start = end;
+        }
+        self.decoded_until = self.audio.len();
+    }
+}
+
+/// Returns `true` when at least one 100 ms window has RMS loudness above a
+/// minimal floor (-46 dBFS), distinguishing quiet speech from digital silence.
+fn has_audible_energy(samples: &[f32]) -> bool {
+    const WINDOW: usize = SAMPLE_RATE as usize / 10;
+    const FLOOR: f32 = 0.005;
+    samples.chunks(WINDOW).any(|window| {
+        if window.is_empty() {
+            return false;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "window is 1600 samples")]
+        let mean = window.iter().map(|s| s * s).sum::<f32>() / window.len() as f32;
+        mean.sqrt() >= FLOOR
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EngineError, Live, SAMPLE_RATE, has_audible_energy};
+
+    #[test]
+    fn audible_energy_rejects_silence_and_detects_quiet_speech() {
+        assert!(!has_audible_energy(&vec![0.0; 16_000]));
+        assert!(!has_audible_energy(&vec![0.001; 16_000]));
+        let mut quiet = vec![0.0; 16_000];
+        for s in &mut quiet[4_000..6_000] {
+            *s = 0.01;
+        }
+        assert!(has_audible_energy(&quiet));
+    }
+
+    #[test]
+    fn trailing_quiet_speech_decodes_even_after_earlier_phrase() {
+        let sr = SAMPLE_RATE as usize;
+        let mut audio = vec![0.0; sr * 3];
+        // Earlier phrase already decoded up to 1.0 s; trailing 2.0 s has quiet speech.
+        for s in &mut audio[sr + 2_000..sr + 8_000] {
+            *s = 0.02;
+        }
+        let mut live = Live {
+            audio,
+            decoded_until: sr,
+            text: "First phrase ".into(),
+            error: None,
+        };
+        let mut seen_ranges = Vec::new();
+        live.decode_trailing_audible(|chunk| {
+            seen_ranges.push(chunk.len());
+            Ok("quiet tail".into())
+        });
+        assert_eq!(seen_ranges, vec![sr * 2]);
+        assert_eq!(live.decoded_until, sr * 3);
+        assert_eq!(live.text, "First phrase quiet tail ");
+        assert!(live.error.is_none());
+    }
+
+    #[test]
+    fn trailing_silence_after_earlier_phrase_is_skipped() {
+        let sr = SAMPLE_RATE as usize;
+        let mut audio = vec![0.0; sr * 3];
+        // Energy only in the already-decoded prefix, silence in the trailing 2 s.
+        for s in &mut audio[..sr] {
+            *s = 0.2;
+        }
+        let mut live = Live {
+            audio,
+            decoded_until: sr,
+            text: "First phrase ".into(),
+            error: None,
+        };
+        let mut called = false;
+        live.decode_trailing_audible(|_| {
+            called = true;
+            Ok("unexpected".into())
+        });
+        assert!(!called);
+        assert_eq!(live.decoded_until, sr);
+        assert_eq!(live.text, "First phrase ");
+    }
+
+    #[test]
+    fn trailing_fallback_preserves_prior_error() {
+        let sr = SAMPLE_RATE as usize;
+        let mut live = Live {
+            audio: vec![0.05; sr * 2],
+            decoded_until: 0,
+            text: String::new(),
+            error: Some(EngineError::NoResult),
+        };
+        let mut called = false;
+        live.decode_trailing_audible(|_| {
+            called = true;
+            Ok("unexpected".into())
+        });
+        assert!(!called);
+        assert!(matches!(live.error, Some(EngineError::NoResult)));
+    }
+
+    #[test]
+    #[ignore = "needs installed models via YAWP_MODELS"]
+    fn real_model_recovers_trailing_quiet_speech_after_loud_phrase() -> Result<(), String> {
+        use std::path::PathBuf;
+
+        use crate::{Engine, PhraseDetector, PhraseRules, read_wav};
+
+        let models = PathBuf::from(
+            std::env::var("YAWP_MODELS").map_err(|_| "set YAWP_MODELS to models dir")?,
+        );
+        let engine = Engine::load(&models.join("parakeet-110m"), 4).map_err(|e| e.to_string())?;
+        let mut detector = PhraseDetector::load(
+            &models.join("silero-vad/silero_vad.onnx"),
+            PhraseRules::default(),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let loud =
+            read_wav(&models.join("parakeet-110m/test_wavs/0.wav")).map_err(|e| e.to_string())?;
+        let quiet_src = read_wav(&models.join("parakeet-110m/test_wavs/en-english.wav"))
+            .map_err(|e| e.to_string())?;
+
+        let mut combined = loud;
+        // Pause long enough to trigger VAD on the first phrase.
+        combined.extend(std::iter::repeat_n(0.0f32, SAMPLE_RATE as usize));
+        // Scale trailing phrase down ~-24 dB (below Silero VAD 0.3 threshold, above RMS 0.005).
+        combined.extend(quiet_src.iter().map(|&s| s * 0.06));
+        combined.extend(std::iter::repeat_n(0.0f32, SAMPLE_RATE as usize / 2));
+
+        let mut live = Live::begin(&mut detector);
+        for piece in combined.chunks(SAMPLE_RATE as usize / 50) {
+            live.feed(&engine, &mut detector, piece);
+        }
+        assert!(
+            live.decoded_until > 0,
+            "first phrase should have been decoded by VAD"
+        );
+        let out = live
+            .finish(&engine, &mut detector)
+            .map_err(|e| e.to_string())?;
+        let lower = out.to_lowercase();
+        assert!(lower.contains("phoebe"), "missing first phrase: {out}");
+        assert!(
+            lower.contains("love you"),
+            "trailing quiet speech was dropped: {out}"
+        );
+        Ok(())
     }
 }

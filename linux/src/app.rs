@@ -80,6 +80,9 @@ pub struct App {
     install_errors: RefCell<HashMap<String, String>>,
     download_events: async_channel::Sender<DownloadEvent>,
     window: RefCell<Option<ui::window::Window>>,
+    pages: RefCell<Option<Rc<ui::pages::PagesWindow>>>,
+    /// Open Markdown page that receives voice notes as appended paragraphs.
+    active_page: RefCell<Option<PathBuf>>,
     preferences: RefCell<Option<ui::preferences::Preferences>>,
     indicator: Option<ui::indicator::Indicator>,
     /// Problems found before the window existed, shown when it opens.
@@ -113,28 +116,7 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
 /// When another yawp is already running, or its files cannot be located.
 pub fn run(show: bool) -> io::Result<()> {
     let settings_path = paths::settings()?;
-    let (settings, mut notices) = match Settings::load(&settings_path) {
-        Ok(settings) => (settings, Vec::new()),
-        // Kept aside before defaults replace it, so a mistyped edit is never lost.
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-            let notice = match save::set_aside(&settings_path) {
-                Ok(copy) => format!(
-                    "Settings could not be read, so defaults are in use; your file is kept at {}. {e}",
-                    copy.display()
-                ),
-                Err(copy_error) => format!(
-                    "Settings could not be read or copied aside ({copy_error}), so defaults are in use. {e}"
-                ),
-            };
-            (Settings::default(), vec![notice])
-        }
-        Err(e) => (
-            Settings::default(),
-            vec![format!(
-                "Settings could not be read, so defaults are in use. {e}"
-            )],
-        ),
-    };
+    let (settings, mut notices) = load_settings_or_recover(&settings_path);
     let history = match History::open(paths::history()?) {
         Ok((history, warning)) => {
             notices.extend(warning);
@@ -147,9 +129,15 @@ pub fn run(show: bool) -> io::Result<()> {
             None
         }
     };
+    if !show {
+        for notice in &notices {
+            eprintln!("yawp: {notice}");
+        }
+    }
     let (events, inbox) = async_channel::unbounded();
     let service = Service::start(config(&settings), events)?;
     service.set_words(words(&settings));
+    service.set_text_options(settings.spoken_commands, settings.drop_fillers);
     service.set_microphone(settings.microphone.clone());
 
     let gtk = adw::Application::builder()
@@ -192,6 +180,46 @@ pub fn run(show: bool) -> io::Result<()> {
     });
     gtk.run_with_args::<&str>(&[]);
     Ok(())
+}
+
+fn load_settings_or_recover(settings_path: &Path) -> (Settings, Vec<String>) {
+    match Settings::load(settings_path) {
+        Ok(settings) => (settings, Vec::new()),
+        // Kept aside before defaults replace it, so a mistyped edit is never
+        // lost and subsequent restarts do not churn .damaged-2, -3, ... copies.
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            let defaults = Settings::default();
+            let notice = match save::set_aside(settings_path) {
+                Ok(copy) => {
+                    if let Err(reset_err) = defaults
+                        .save(settings_path)
+                        .or_else(|_| std::fs::remove_file(settings_path))
+                    {
+                        format!(
+                            "Settings could not be read, so defaults are in use; your file is kept at {} (could not reset {}: {reset_err}). {e}",
+                            copy.display(),
+                            settings_path.display()
+                        )
+                    } else {
+                        format!(
+                            "Settings could not be read, so defaults are in use; your file is kept at {}. {e}",
+                            copy.display()
+                        )
+                    }
+                }
+                Err(copy_error) => format!(
+                    "Settings could not be read or copied aside ({copy_error}), so defaults are in use. {e}"
+                ),
+            };
+            (defaults, vec![notice])
+        }
+        Err(e) => (
+            Settings::default(),
+            vec![format!(
+                "Settings could not be read, so defaults are in use. {e}"
+            )],
+        ),
+    }
 }
 
 fn show_appearance(appearance: Appearance) {
@@ -247,6 +275,8 @@ impl App {
             install_errors: RefCell::new(HashMap::new()),
             download_events,
             window: RefCell::new(None),
+            pages: RefCell::new(None),
+            active_page: RefCell::new(None),
             preferences: RefCell::new(None),
             indicator: ui::indicator::Indicator::new(gtk),
             notices: RefCell::new(notices),
@@ -278,6 +308,7 @@ impl App {
         action("preferences", |app| app.show_preferences(None));
         action("models", |app| app.show_preferences(Some("models")));
         action("shortcut", |app| app.show_preferences(Some("shortcut")));
+        action("pages", Self::show_pages);
         action("about", ui::about::show);
         action("note", |_| record_note());
         let retry = gio::SimpleAction::new("retry", Some(glib::VariantTy::STRING));
@@ -323,6 +354,45 @@ impl App {
         for notice in self.notices.take() {
             self.toast(&notice);
         }
+    }
+
+    pub fn show_pages(self: &Rc<Self>) {
+        if let Some(existing) = self.pages.borrow().as_ref().cloned() {
+            existing.present();
+            return;
+        }
+        let parent = self
+            .window
+            .borrow()
+            .as_ref()
+            .map(ui::window::Window::widget);
+        let pages_window = ui::pages::PagesWindow::new(self, parent.as_ref());
+        let weak = Rc::downgrade(self);
+        pages_window.widget().connect_close_request(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.pages.replace(None);
+                app.active_page.replace(None);
+            }
+            glib::Propagation::Proceed
+        });
+        pages_window.present();
+        self.pages.replace(Some(pages_window));
+    }
+
+    pub fn pages_root(&self) -> io::Result<PathBuf> {
+        let configured = self.settings.borrow().pages_dir.clone();
+        match configured
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(dir) => Ok(PathBuf::from(dir)),
+            None => crate::pages::default_root(),
+        }
+    }
+
+    pub fn set_active_page(&self, path: Option<PathBuf>) {
+        self.active_page.replace(path);
     }
 
     pub fn show_preferences(self: &Rc<Self>, page: Option<&str>) {
@@ -397,6 +467,12 @@ impl App {
         }
         if after.replacements != before.replacements {
             self.service.set_words(words(&after));
+        }
+        if after.spoken_commands != before.spoken_commands
+            || after.drop_fillers != before.drop_fillers
+        {
+            self.service
+                .set_text_options(after.spoken_commands, after.drop_fillers);
         }
         if after.microphone != before.microphone {
             self.service.set_microphone(after.microphone.clone());
@@ -518,6 +594,7 @@ impl App {
             }
             Event::Failed(message) => {
                 self.set_status(self.engine.borrow().clone());
+                self.refresh_preferences();
                 if let Some(indicator) = indicator {
                     indicator.failed();
                 }
@@ -552,6 +629,7 @@ impl App {
     pub fn retry(&self, path: &Path) {
         let ours = paths::unfinished().is_ok_and(|dir| path.parent() == Some(dir.as_path()));
         if ours {
+            self.kept.take();
             self.service.retry(path.to_owned());
         } else {
             eprintln!("yawp: refused to retry {}", path.display());
@@ -574,38 +652,58 @@ impl App {
         indicator: Option<&ui::indicator::Indicator>,
     ) {
         self.set_status(self.engine.borrow().clone());
-        let note = matches!(outcome, Outcome::Note | Outcome::Recovered);
+        if let Outcome::Recovered(path) = outcome {
+            let (message, saved) = complete_recovered(
+                &path,
+                text,
+                seconds,
+                model,
+                self.history.borrow_mut().as_mut(),
+            );
+            if saved {
+                self.refresh_window();
+            }
+            self.refresh_preferences();
+            self.toast(&message);
+            return;
+        }
+        let note = matches!(outcome, Outcome::Note);
         // A note exists only in history, so it is starred: starred dictations
         // are kept whatever the history setting is.
         let kept = !text.is_empty()
             && (note || self.settings.borrow().keep.max_age() != Some(0))
             && self
                 .change_history(|history| {
-                    let item = history.add(now(), seconds, model, text)?;
                     if note {
-                        history.set_starred(item.id, true)?;
+                        history.add_starred(now(), seconds, model, text)
+                    } else {
+                        history.add(now(), seconds, model, text)
                     }
-                    Ok(item)
                 })
                 .is_some();
         if kept {
             self.refresh_window();
         }
         match outcome {
-            Outcome::Recovered => {
-                self.refresh_preferences();
-                self.toast(if kept {
-                    "The recording is transcribed and saved in history, starred."
-                } else {
-                    "The recording held no words."
-                });
-            }
+            Outcome::Recovered(_) => {}
             Outcome::Typed => {
                 if let Some(indicator) = indicator {
                     indicator.done(!text.is_empty());
                 }
             }
             Outcome::Note => {
+                if !text.is_empty()
+                    && let Some(page_path) = self.active_page.borrow().clone()
+                {
+                    match crate::pages::append_paragraph(&page_path, text) {
+                        Ok(_) => {
+                            if let Some(pages_win) = self.pages.borrow().as_ref() {
+                                pages_win.reload_if_open(&page_path);
+                            }
+                        }
+                        Err(e) => self.toast(&format!("Could not append to page: {e}")),
+                    }
+                }
                 if let Some(indicator) = indicator {
                     if kept {
                         indicator.saved();
@@ -733,5 +831,125 @@ impl App {
         if let Some(preferences) = self.preferences.borrow().as_ref() {
             preferences.refresh();
         }
+    }
+}
+
+/// Saves recovered transcription `text` to `history` (if non-empty) and only
+/// deletes `wav_path` once the text is safely stored (or when `text` held no
+/// words). Returns `(message, saved_to_history)`.
+fn complete_recovered(
+    wav_path: &Path,
+    text: &str,
+    seconds: f32,
+    model: &str,
+    history: Option<&mut History>,
+) -> (String, bool) {
+    if text.is_empty() {
+        if let Err(e) = crate::unfinished::remove(wav_path) {
+            eprintln!("yawp: could not delete an empty recovered recording: {e}");
+        }
+        return ("The recording held no words.".into(), false);
+    }
+    let Some(history) = history else {
+        return (
+            "History is unavailable, so the transcribed audio is still kept.".into(),
+            false,
+        );
+    };
+    match history.add_starred(now(), seconds, model, text) {
+        Ok(_) => {
+            if let Err(e) = crate::unfinished::remove(wav_path) {
+                eprintln!("yawp: could not delete a recovered recording: {e}");
+            }
+            (
+                "The recording is transcribed and saved in history, starred.".into(),
+                true,
+            )
+        }
+        Err(e) => (
+            format!("History could not be saved ({e}), so the audio is still kept."),
+            false,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn temp_dir(label: &str) -> io::Result<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("yawp-app-{}-{label}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    #[test]
+    fn corrupt_settings_set_aside_once_without_restart_churn() -> io::Result<()> {
+        let dir = temp_dir("settings-recover")?;
+        let path = dir.join("settings.json");
+        fs::write(&path, "{broken json")?;
+
+        let (first, notices1) = load_settings_or_recover(&path);
+        assert_eq!(first, Settings::default());
+        assert_eq!(notices1.len(), 1);
+        let damaged = dir.join("settings.json.damaged");
+        assert!(damaged.is_file());
+        assert_eq!(fs::read_to_string(&damaged)?, "{broken json");
+
+        // Second launch must load clean defaults without creating .damaged-2.
+        let (second, notices2) = load_settings_or_recover(&path);
+        assert_eq!(second, Settings::default());
+        assert_eq!(notices2, Vec::<String>::new());
+        assert!(!dir.join("settings.json.damaged-2").exists());
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn recovered_audio_is_kept_when_history_unavailable_or_save_fails() -> io::Result<()> {
+        let dir = temp_dir("recover-audio")?;
+        let wav = dir.join("123.wav");
+        fs::write(&wav, b"wavdata")?;
+
+        // History unavailable: audio stays and message does not claim no words.
+        let (msg, saved) = complete_recovered(&wav, "hello world", 1.0, "m", None);
+        assert!(!saved);
+        assert!(wav.is_file(), "audio must stay when history is None");
+        assert!(!msg.contains("no words"), "misleading message: {msg}");
+
+        // History save failure: open history in a subdir, then replace the subdir
+        // with a regular file so append fails on write.
+        let sub = dir.join("sub");
+        fs::create_dir_all(&sub)?;
+        let (mut bad_history, _) = History::open(sub.join("history.jsonl"))?;
+        fs::remove_dir_all(&sub)?;
+        fs::write(&sub, b"x")?;
+        let (msg, saved) =
+            complete_recovered(&wav, "hello world", 1.0, "m", Some(&mut bad_history));
+        assert!(!saved);
+        assert!(wav.is_file(), "audio must stay when history.add fails");
+        assert!(!msg.contains("no words"), "misleading message: {msg}");
+
+        // Successful history save: starred entry written and WAV deleted.
+        let hist_path = dir.join("history.jsonl");
+        let (mut ok_history, _) = History::open(hist_path)?;
+        let (msg, saved) = complete_recovered(&wav, "hello world", 1.0, "m", Some(&mut ok_history));
+        assert!(saved);
+        assert!(!wav.exists(), "audio deleted only after history save");
+        assert_eq!(ok_history.items().len(), 1);
+        assert!(ok_history.items()[0].starred);
+        assert!(msg.contains("starred"));
+
+        // Empty recovered transcription: deletes WAV and says no words.
+        let empty_wav = dir.join("456.wav");
+        fs::write(&empty_wav, b"wavdata")?;
+        let (msg, saved) = complete_recovered(&empty_wav, "", 1.0, "m", Some(&mut ok_history));
+        assert!(!saved);
+        assert!(!empty_wav.exists());
+        assert_eq!(msg, "The recording held no words.");
+
+        fs::remove_dir_all(dir)
     }
 }

@@ -1,0 +1,12 @@
+[package]
+name = "yawp-ctl"
+description = "Zero-dependency hotkey client for yawp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

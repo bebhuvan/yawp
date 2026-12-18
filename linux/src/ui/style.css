@@ -298,3 +298,10 @@ window.indicator { background: none; }
 .indicator .pill.quiet .label { color: #a39f97; }
 .indicator .label.bad { min-width: 0; color: #ffa48a; }
 .indicator .note { color: #a39f97; font-weight: 500; }
+
+textview.page-editor {
+  font-family: "Newsreader", Georgia, serif;
+  font-size: 16px;
+  line-height: 1.65;
+  background: transparent;
+}

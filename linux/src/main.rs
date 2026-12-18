@@ -8,11 +8,13 @@ mod control;
 mod history;
 mod login;
 mod models;
+mod pages;
 mod paths;
 mod save;
 mod service;
 mod settings;
 mod sounds;
+mod transform;
 mod typing;
 mod ui;
 mod unfinished;
@@ -35,6 +37,7 @@ yawp: fast local voice typing
   yawp                                                   open the window (starting yawp if needed)
   yawp daemon                                            run in the background, waiting for hotkeys
   yawp start | stop | toggle | cancel                   control the running yawp (bind to keys)
+  yawp paste-last                                        paste the last dictation again
   yawp fetch [NAME...]                                   list models, or download and verify them
   yawp transcribe [--model NAME] [--threads N] FILE...  print the text of 16 kHz WAV files
   yawp bench      [--model NAME] [--threads N] [--live [--pause S]] DIR
@@ -142,6 +145,13 @@ fn fetch(names: &[String]) -> io::Result<()> {
                 model.name, state, model.title, model.summary
             )?;
         }
+        for custom in models::custom_models() {
+            writeln!(
+                out,
+                "{:<16}{:<11}{}  Custom ({})",
+                custom.name, "installed", custom.name, custom.family
+            )?;
+        }
         return Ok(());
     }
     for name in names {
@@ -203,7 +213,16 @@ impl Options {
                     .ok_or_else(|| io::Error::other(format!("{arg} needs a value")))
             };
             match arg.as_str() {
-                "--model" => options.model.clone_from(value()?),
+                "--model" => {
+                    let name = value()?;
+                    if !settings::is_valid_model_name(name) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!("invalid model name '{name}'"),
+                        ));
+                    }
+                    options.model.clone_from(name);
+                }
                 "--live" => options.live = true,
                 "--pause" => {
                     options.pause = Some(

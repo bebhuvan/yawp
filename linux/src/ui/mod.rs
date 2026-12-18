@@ -3,6 +3,7 @@
 
 pub mod about;
 pub mod indicator;
+pub mod pages;
 pub mod preferences;
 pub mod voice;
 pub mod window;

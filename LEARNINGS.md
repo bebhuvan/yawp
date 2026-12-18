@@ -64,3 +64,24 @@ Things that were not obvious and cost time. Add to it when something surprises y
   "f"; history held the right text, so recognition was fine. The same `wtype` run into Chromium
   in headless sway typed every letter. Keep history as the record of what was heard, compare it
   with what arrived, and test typing on the owner's real compositor, not only in the sandbox.
+
+## Android & cross-platform reliability
+
+- **Android 9+ blocks cleartext `http://127.0.0.1` and `http://[::1]` unless whitelisted.** With
+  `targetSdk >= 28`, `<base-config cleartextTrafficPermitted="false" />` rejects loopback too; a
+  `network_security_config.xml` permitting only `localhost`, `127.0.0.1`, `::1`, and `ip6-localhost`
+  is required for local Ollama while keeping cleartext off everywhere else.
+- **Compose `WindowRecomposer` only pauses its frame clock on `ON_STOP`, not `ON_PAUSE`.** In an
+  `InputMethodService`, `onFinishInputView` must emit both `ON_PAUSE` and `ON_STOP` (and the IME
+  `ComposeView` should use `DisposeOnDetachedFromWindow`), otherwise a resting `withFrameNanos`
+  animation keeps waking `Choreographer` while the keyboard is hidden.
+- **Keying `pointerInput` on changing UI state aborts hold-to-talk mid-gesture.** When pressing a
+  button transitions `Ready -> Recording`, `pointerInput(status)` cancels `waitForUpOrCancellation`
+  before release; key `pointerInput(Unit)` and read callbacks through `rememberUpdatedState`.
+- **Android `onStartInput(..., restarting = true)` fires on the same field.** WebViews and Compose
+  editors frequently restart input while composing text; only treat `onFinishInput()` or
+  `restarting == false` as a field switch, and never call `clearComposingPreview()` after focus has
+  already moved to the new field.
+- **Read child pipes on a worker thread before waiting with a timeout.** Calling `read_to_end` on
+  `wl-paste`'s stdout before `finish_with_timeout` blocks forever if the clipboard owner stalls;
+  always drain bounded pipes off-thread and enforce the deadline on the child wait.

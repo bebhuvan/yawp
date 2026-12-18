@@ -19,9 +19,16 @@ pub struct Preferences {
     app: Weak<App>,
     dialog: adw::PreferencesDialog,
     models: Vec<ModelRow>,
+    custom_models: Vec<CustomModelRow>,
     /// Failed dictations kept as audio; hidden when there are none.
     unfinished: adw::PreferencesGroup,
     unfinished_rows: RefCell<Vec<adw::ActionRow>>,
+}
+
+struct CustomModelRow {
+    name: String,
+    choose: gtk::CheckButton,
+    size: gtk::Label,
 }
 
 struct ModelRow {
@@ -50,14 +57,16 @@ impl Preferences {
             .build();
         general.add(&unfinished);
         dialog.add(&general);
-        let (page, models) = models_page(app);
+        let (page, models, custom_models) = models_page(app);
         dialog.add(&page);
         dialog.add(&super::words::page(app));
+        dialog.add(&polish_page(app));
         dialog.add(&shortcut_page());
         let preferences = Self {
             app: Rc::downgrade(app),
             dialog,
             models,
+            custom_models,
             unfinished,
             unfinished_rows: RefCell::default(),
         };
@@ -109,6 +118,16 @@ impl Preferences {
             }
             row.remove.set_visible(installed);
             row.remove.set_sensitive(chosen != row.name);
+        }
+        for row in &self.custom_models {
+            let installed = models::installed(&row.name).unwrap_or(false);
+            row.choose.set_sensitive(installed);
+            row.choose.set_active(installed && chosen == row.name);
+            row.size.set_visible(installed);
+            if installed {
+                row.size
+                    .set_text(&models::disk_usage(&row.name).map_or_else(|_| String::new(), size));
+            }
         }
     }
 }
@@ -240,6 +259,30 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         }
     });
     dictation.add(&sounds);
+    let spoken = adw::SwitchRow::builder()
+        .title("Spoken commands")
+        .subtitle("Say \"new paragraph\", \"new line\", or \"scratch that\"")
+        .active(settings.spoken_commands)
+        .build();
+    let weak = Rc::downgrade(app);
+    spoken.connect_active_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            app.update_settings(|s| s.spoken_commands = row.is_active());
+        }
+    });
+    dictation.add(&spoken);
+    let fillers = adw::SwitchRow::builder()
+        .title("Drop filler words")
+        .subtitle("Remove um, uh, er, and hmm automatically")
+        .active(settings.drop_fillers)
+        .build();
+    let weak = Rc::downgrade(app);
+    fillers.connect_active_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            app.update_settings(|s| s.drop_fillers = row.is_active());
+        }
+    });
+    dictation.add(&fillers);
     dictation
 }
 
@@ -428,7 +471,7 @@ fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     system
 }
 
-fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>) {
+fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>, Vec<CustomModelRow>) {
     let page = adw::PreferencesPage::builder()
         .title("Models")
         .icon_name("audio-input-microphone-symbolic")
@@ -441,19 +484,75 @@ fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>) {
         )
         .build();
     // The first radio button anchors the group the others join.
+    let mut anchor: Option<gtk::CheckButton> = None;
     let rows: Vec<ModelRow> = models::MODELS
         .iter()
-        .scan(None, |anchor: &mut Option<gtk::CheckButton>, model| {
+        .map(|model| {
             let row = model_row(app, model, anchor.as_ref());
             anchor.get_or_insert_with(|| row.choose.clone());
-            Some(row)
+            row
         })
         .collect();
     for row in &rows {
         group.add(&row.row);
     }
     page.add(&group);
-    (page, rows)
+
+    let custom = models::custom_models();
+    let mut custom_rows = Vec::with_capacity(custom.len());
+    if !custom.is_empty() {
+        let custom_group = adw::PreferencesGroup::builder()
+            .title("Custom models")
+            .description("User-added models found in ~/.local/share/yawp/models/")
+            .build();
+        for model in custom {
+            let (action_row, row) = custom_model_row(app, &model, anchor.as_ref());
+            custom_group.add(&action_row);
+            custom_rows.push(row);
+        }
+        page.add(&custom_group);
+    }
+    (page, rows, custom_rows)
+}
+
+fn custom_model_row(
+    app: &Rc<App>,
+    model: &models::CustomModel,
+    group: Option<&gtk::CheckButton>,
+) -> (adw::ActionRow, CustomModelRow) {
+    let choose = gtk::CheckButton::builder()
+        .valign(gtk::Align::Center)
+        .build();
+    choose.update_property(&[gtk::accessible::Property::Label(&model.name)]);
+    choose.set_group(group);
+    let size_label = gtk::Label::new(None);
+    size_label.add_css_class("size");
+    let row = adw::ActionRow::builder()
+        .use_markup(false)
+        .title(&model.name)
+        .subtitle(format!("Custom · {}", model.family))
+        .activatable_widget(&choose)
+        .build();
+    row.add_css_class("model");
+    row.add_prefix(&choose);
+    row.add_suffix(&size_label);
+    let name = model.name.clone();
+    let weak = Rc::downgrade(app);
+    choose.connect_toggled(move |button| {
+        if button.is_active()
+            && let Some(app) = weak.upgrade()
+        {
+            app.update_settings(|s| name.clone_into(&mut s.model));
+        }
+    });
+    (
+        row,
+        CustomModelRow {
+            name: model.name.clone(),
+            choose,
+            size: size_label,
+        },
+    )
 }
 
 fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButton>) -> ModelRow {
@@ -568,6 +667,311 @@ fn download_button(model: &models::Model) -> gtk::Button {
     download
 }
 
+fn polish_page(app: &Rc<App>) -> adw::PreferencesPage {
+    let settings = app.settings();
+    let page = adw::PreferencesPage::builder()
+        .title("Pages & Polish")
+        .icon_name("document-edit-symbolic")
+        .name("polish")
+        .build();
+    page.add(&pages_folder_group(app, &settings));
+    page.add(&ai_polish_group(app, &settings));
+    page
+}
+
+fn pages_folder_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
+    let pages_group = adw::PreferencesGroup::builder()
+        .title("Pages folder")
+        .description(
+            "Plain Markdown files. Leave blank for ~/Documents/yawp, or point at an Obsidian vault folder.",
+        )
+        .build();
+    let folder = adw::EntryRow::builder()
+        .title("Folder path")
+        .text(settings.pages_dir.as_deref().unwrap_or(""))
+        .build();
+    let weak = Rc::downgrade(app);
+    folder.connect_changed(move |row| {
+        if let Some(app) = weak.upgrade() {
+            let text = row.text().trim().to_owned();
+            app.update_settings(|s| s.pages_dir = (!text.is_empty()).then_some(text));
+        }
+    });
+    pages_group.add(&folder);
+    pages_group
+}
+
+fn initial_transform_fields(
+    backend: &crate::transform::TransformBackend,
+) -> (bool, String, String, String, String) {
+    match backend {
+        crate::transform::TransformBackend::OpenAiCompatible {
+            base_url,
+            model,
+            api_key,
+        } => (
+            false,
+            base_url.clone(),
+            model.clone(),
+            api_key.clone(),
+            String::from("gemini -p \"$YAWP_INSTRUCTION\""),
+        ),
+        crate::transform::TransformBackend::Cli { command } => (
+            true,
+            String::from("https://openrouter.ai/api/v1"),
+            String::from("google/gemini-2.5-flash"),
+            String::from("$OPENROUTER_API_KEY"),
+            command.clone(),
+        ),
+    }
+}
+
+fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
+    use crate::transform::TransformBackend;
+
+    let ai_group = adw::PreferencesGroup::builder()
+        .title("AI Polish (on-demand)")
+        .description(
+            "Runs only when you click Polish on a Page. Works with OpenRouter, NVIDIA Build \
+             (build.nvidia.com offers free models for personal use with limited usage), Gemini, \
+             local Ollama, or any local CLI pipe.",
+        )
+        .build();
+
+    let (is_cli, init_url, init_model, init_key, init_cmd) =
+        initial_transform_fields(&settings.transform);
+
+    let mode_row = adw::ComboRow::builder()
+        .title("Backend")
+        .model(&gtk::StringList::new(&[
+            "OpenAI-compatible HTTP (BYOK)",
+            "Local CLI pipe (stdin → stdout)",
+        ]))
+        .selected(u32::from(is_cli))
+        .build();
+    let provider_row = adw::ComboRow::builder()
+        .title("Provider preset")
+        .subtitle("Fills Base URL and key variable; click Fetch models for the live catalog")
+        .model(&gtk::StringList::new(&[
+            "Custom",
+            "OpenRouter",
+            "NVIDIA Build (free personal tier)",
+            "Google Gemini",
+            "Local Ollama",
+        ]))
+        .visible(!is_cli)
+        .build();
+    let base_url = adw::EntryRow::builder()
+        .title("Base URL")
+        .text(&init_url)
+        .visible(!is_cli)
+        .build();
+    let model = adw::EntryRow::builder()
+        .title("Model")
+        .text(&init_model)
+        .visible(!is_cli)
+        .build();
+    let api_key = adw::EntryRow::builder()
+        .title("API key or $ENV_VAR")
+        .text(&init_key)
+        .visible(!is_cli)
+        .build();
+    let cli_cmd = adw::EntryRow::builder()
+        .title("CLI command ($YAWP_INSTRUCTION)")
+        .text(&init_cmd)
+        .visible(is_cli)
+        .build();
+
+    attach_model_fetcher(app, &base_url, &api_key, &model);
+    attach_provider_presets(&provider_row, &base_url, &api_key);
+
+    let save_backend = {
+        let weak = Rc::downgrade(app);
+        let mode_row = mode_row.clone();
+        let provider_row = provider_row.clone();
+        let base_url = base_url.clone();
+        let model = model.clone();
+        let api_key = api_key.clone();
+        let cli_cmd = cli_cmd.clone();
+        move || {
+            let cli = mode_row.selected() == 1;
+            provider_row.set_visible(!cli);
+            base_url.set_visible(!cli);
+            model.set_visible(!cli);
+            api_key.set_visible(!cli);
+            cli_cmd.set_visible(cli);
+            let Some(app) = weak.upgrade() else { return };
+            let next = if cli {
+                TransformBackend::Cli {
+                    command: cli_cmd.text().to_string(),
+                }
+            } else {
+                TransformBackend::OpenAiCompatible {
+                    base_url: base_url.text().to_string(),
+                    model: model.text().to_string(),
+                    api_key: api_key.text().to_string(),
+                }
+            };
+            app.update_settings(|s| s.transform = next);
+        }
+    };
+
+    let f = save_backend.clone();
+    mode_row.connect_selected_notify(move |_| f());
+    let f = save_backend.clone();
+    base_url.connect_changed(move |_| f());
+    let f = save_backend.clone();
+    model.connect_changed(move |_| f());
+    let f = save_backend.clone();
+    api_key.connect_changed(move |_| f());
+    cli_cmd.connect_changed(move |_| save_backend());
+
+    ai_group.add(&mode_row);
+    ai_group.add(&provider_row);
+    ai_group.add(&base_url);
+    ai_group.add(&api_key);
+    ai_group.add(&model);
+    ai_group.add(&cli_cmd);
+    ai_group
+}
+
+fn attach_provider_presets(
+    provider_row: &adw::ComboRow,
+    base_url: &adw::EntryRow,
+    api_key: &adw::EntryRow,
+) {
+    let url = base_url.clone();
+    let key = api_key.clone();
+    provider_row.connect_selected_notify(move |row| {
+        let preset = match row.selected() {
+            1 => Some(("https://openrouter.ai/api/v1", "$OPENROUTER_API_KEY")),
+            2 => Some(("https://integrate.api.nvidia.com/v1", "$NVIDIA_API_KEY")),
+            3 => Some((
+                "https://generativelanguage.googleapis.com/v1beta/openai",
+                "$GEMINI_API_KEY",
+            )),
+            4 => Some(("http://localhost:11434/v1", "")),
+            _ => None,
+        };
+        if let Some((u, k)) = preset {
+            url.set_text(u);
+            key.set_text(k);
+        }
+    });
+}
+
+fn attach_model_fetcher(
+    app: &Rc<App>,
+    base_url: &adw::EntryRow,
+    api_key: &adw::EntryRow,
+    model: &adw::EntryRow,
+) {
+    let fetch_btn = gtk::Button::builder()
+        .label("Fetch models")
+        .tooltip_text("Query GET /models from this provider for its current model list")
+        .valign(gtk::Align::Center)
+        .build();
+    fetch_btn.add_css_class("flat");
+    model.add_suffix(&fetch_btn);
+
+    let weak = Rc::downgrade(app);
+    let url_row = base_url.clone();
+    let key_row = api_key.clone();
+    let model_row = model.clone();
+    fetch_btn.connect_clicked(move |btn| {
+        let url = url_row.text().to_string();
+        let key = key_row.text().to_string();
+        btn.set_sensitive(false);
+        btn.set_label("Fetching…");
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(crate::transform::list_models(&url, &key));
+        });
+        let weak = weak.clone();
+        let btn = btn.clone();
+        let model_row = model_row.clone();
+        glib::spawn_future_local(async move {
+            let Ok(result) = rx.recv().await else { return };
+            btn.set_sensitive(true);
+            btn.set_label("Fetch models");
+            match result {
+                Ok(models) => show_model_picker(&btn, &model_row, &models),
+                Err(e) => {
+                    if let Some(app) = weak.upgrade() {
+                        app.toast(&format!("Could not fetch models: {e}"));
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn show_model_picker(anchor: &gtk::Button, target: &adw::EntryRow, models: &[String]) {
+    if anchor.root().is_none() {
+        return;
+    }
+    let popover = gtk::Popover::new();
+    popover.set_parent(anchor);
+    let vbox = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    vbox.set_margin_top(8);
+    vbox.set_margin_bottom(8);
+    vbox.set_margin_start(8);
+    vbox.set_margin_end(8);
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Filter models…")
+        .build();
+    let list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .min_content_width(320)
+        .min_content_height(260)
+        .max_content_height(340)
+        .child(&list)
+        .build();
+    vbox.append(&search);
+    vbox.append(&scroll);
+    popover.set_child(Some(&vbox));
+
+    let populate = {
+        let list = list.clone();
+        let target = target.clone();
+        let popover_weak = popover.downgrade();
+        let all: Vec<String> = models.to_vec();
+        move |query: &str| {
+            while let Some(child) = list.first_child() {
+                list.remove(&child);
+            }
+            let needle = query.trim().to_lowercase();
+            for id in all
+                .iter()
+                .filter(|id| needle.is_empty() || id.to_lowercase().contains(&needle))
+                .take(80)
+            {
+                let btn = gtk::Button::builder()
+                    .label(id)
+                    .halign(gtk::Align::Fill)
+                    .build();
+                btn.add_css_class("flat");
+                let target = target.clone();
+                let popover_weak = popover_weak.clone();
+                let chosen = id.clone();
+                btn.connect_clicked(move |_| {
+                    target.set_text(&chosen);
+                    if let Some(popover) = popover_weak.upgrade() {
+                        popover.popdown();
+                    }
+                });
+                list.append(&btn);
+            }
+        }
+    };
+    populate("");
+    search.connect_search_changed(move |entry| populate(&entry.text()));
+    popover.connect_closed(gtk::prelude::WidgetExt::unparent);
+    popover.popup();
+}
+
 fn shortcut_page() -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Shortcut")
@@ -584,6 +988,7 @@ fn shortcut_page() -> adw::PreferencesPage {
         ("Start or stop with one key", "yawp toggle"),
         ("Throw the recording away", "yawp cancel"),
         ("Record a note into history, or stop it", "yawp note"),
+        ("Paste the last dictation again", "yawp paste-last"),
         ("Open this window", "yawp"),
     ] {
         commands.add(&command_row(title, command));
