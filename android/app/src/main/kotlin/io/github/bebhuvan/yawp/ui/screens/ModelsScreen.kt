@@ -31,7 +31,7 @@ import io.github.bebhuvan.yawp.engine.DownloadProgress
 import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
-import io.github.bebhuvan.yawp.ui.components.YawpLineButton
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
@@ -117,7 +117,7 @@ fun ModelsScreen(
                     color = colors.dim,
                 )
                 Spacer(Modifier.height(12.dp))
-                YawpLineButton(
+                YawpSoftButton(
                     text = "Import model folder…",
                     leadingIconRes = R.drawable.ic_folder,
                     onClick = onImportFolder,
@@ -277,7 +277,7 @@ private fun CuratedModelRow(
             }
 
             else -> {
-                YawpLineButton(
+                YawpSoftButton(
                     text = sizeText,
                     leadingIconRes = R.drawable.ic_download,
                     enabled = !anyDownloading,

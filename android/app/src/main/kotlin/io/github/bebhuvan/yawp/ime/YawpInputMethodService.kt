@@ -717,14 +717,6 @@ private fun YawpImeKeyboard(
                 .height(40.dp)
                 .padding(start = 8.dp),
         ) {
-            if (isListening) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .background(colors.coral, CircleShape),
-                )
-                Spacer(Modifier.width(8.dp))
-            }
             Text(
                 text = statusText,
                 fontSize = 13.sp,
@@ -886,14 +878,14 @@ private fun ImeSmallIconButton(
         modifier = Modifier
             .size(40.dp)
             .clip(CircleShape)
-            .background(if (active) colors.ink else Color.Transparent)
+            .background(if (active) colors.key else Color.Transparent)
             .clickable(onClick = onClick),
     ) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = description,
-            tint = if (active) colors.paper else colors.ink,
-            modifier = Modifier.size(17.dp),
+            tint = if (active) colors.ink else colors.dim,
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -932,7 +924,7 @@ private fun ImeVoiceZone(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .height(136.dp)
+            .height(150.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(
                 when {
@@ -962,24 +954,24 @@ private fun ImeVoiceZone(
             points = 56,
             breath = 0.14,
         )
-        Spacer(Modifier.height(10.dp))
         if (livePreview.isNotEmpty() && isListening) {
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = livePreview,
                 fontFamily = NewsreaderFontFamily,
-                fontSize = 16.sp,
+                fontSize = 19.sp,
                 color = colors.ink,
                 maxLines = 1,
                 overflow = TextOverflow.StartEllipsis,
             )
-        } else {
-            Text(
-                text = label,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (isListening) colors.heardDim else colors.dim,
-            )
         }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (isListening) colors.heardDim else colors.dim,
+        )
     }
 }
 

@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.ui.components
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -38,6 +38,9 @@ import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 
 val YawpButtonShape = RoundedCornerShape(12.dp)
+
+/** Buttons are pills (DECISIONS.md D38). */
+val YawpPillShape = RoundedCornerShape(percent = 50)
 
 @Composable
 fun YawpHairline(modifier: Modifier = Modifier) {
@@ -64,7 +67,7 @@ fun YawpInkButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = YawpButtonShape,
+        shape = YawpPillShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.ink,
             contentColor = colors.paper,
@@ -72,17 +75,17 @@ fun YawpInkButton(
             disabledContentColor = colors.dim,
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-        modifier = modifier.defaultMinSize(minHeight = 46.dp),
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
     ) {
         ButtonContent(text = text, fontSize = 15.sp, leadingIconRes = leadingIconRes)
     }
 }
 
 /**
- * Secondary hairline button: 1 dp rule border, ink text.
+ * Secondary button: a soft grey pill with ink text (DECISIONS.md D38).
  */
 @Composable
-fun YawpLineButton(
+fun YawpSoftButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -91,22 +94,50 @@ fun YawpLineButton(
     leadingIconRes: Int? = null,
 ) {
     val colors = LocalYawpColors.current
-    val fg = if (destructive) colors.coralText else colors.ink
-    OutlinedButton(
+    Button(
         onClick = onClick,
         enabled = enabled,
-        shape = YawpButtonShape,
-        border = BorderStroke(1.dp, colors.line),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.Transparent,
-            contentColor = fg,
+        shape = YawpPillShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.field,
+            contentColor = if (destructive) colors.coralText else colors.ink,
+            disabledContainerColor = colors.field,
             disabledContentColor = colors.dim,
         ),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-        modifier = modifier.defaultMinSize(minHeight = 42.dp),
+        elevation = null,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+        modifier = modifier.defaultMinSize(minHeight = 44.dp),
     ) {
-        ButtonContent(text = text, fontSize = 14.sp, leadingIconRes = leadingIconRes)
+        ButtonContent(text = text, fontSize = 15.sp, leadingIconRes = leadingIconRes)
     }
+}
+
+/**
+ * A small action in words alone, underlined with a hairline (DECISIONS.md D38).
+ */
+@Composable
+fun YawpTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = LocalYawpColors.current.ink,
+    fontSize: androidx.compose.ui.unit.TextUnit = 14.sp,
+) {
+    val colors = LocalYawpColors.current
+    Text(
+        text = text,
+        color = color,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Medium,
+        modifier = modifier
+            .clip(YawpButtonShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 10.dp)
+            .drawBehind {
+                val y = size.height - 7.dp.toPx()
+                drawLine(colors.line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            },
+    )
 }
 
 @Composable
@@ -272,7 +303,7 @@ fun YawpConfirmDialog(
         },
         confirmButton = {
             if (destructive) {
-                YawpLineButton(text = confirmLabel, onClick = onConfirm, destructive = true)
+                YawpSoftButton(text = confirmLabel, onClick = onConfirm, destructive = true)
             } else {
                 YawpInkButton(text = confirmLabel, onClick = onConfirm)
             }

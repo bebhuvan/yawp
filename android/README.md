@@ -32,7 +32,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `YawpInputMethodService.kt` (Compose-hosted voice keyboard with `LifecycleOwner` + `SavedStateRegistryOwner`, tap-to-toggle or hold-to-talk, live `setComposingText` previews, batch `commitText` with trailing space, quick switch/space/backspace/enter controls)
 - `ui/` — Jetpack Compose UI matching D38 (white and neutral, coral only for voice):
   - `theme/YawpTheme.kt` (light `#ffffff`/`#111111` and near-black dark `#0e0e0e`/`#f2f2f2`, coral `#ec6a4c`/`#b3452d`/`#ff8a6b`, the faint coral `heard` page tint, zero blue, `Newsreader` serif + system sans)
-  - `components/VoiceLine.kt` (Catmull-Rom mirrored voice ribbon with taper, gradient fade, breathing idle, writing swell, and completion tick)
+  - `components/VoiceLine.kt` (Catmull-Rom mirrored voice ribbon: even breathing rest line, swells that quieten toward older speech, round end caps, gradient fade, writing swell and completion tick; D39)
   - `components/SpeakButton.kt` (the round speak button; tap to keep going, hold to talk)
   - `screens/` (`DeskHistoryScreen`, `ListeningScreen`, `PreferencesScreen`, `ModelsScreen`, `WordsScreen`, `AboutScreen`)
 

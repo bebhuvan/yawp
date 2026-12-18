@@ -50,7 +50,12 @@ private class WaveState(
     private var pending = 0.0
     private var lastPointNanos: Long? = null
     private var sinceSeconds: Double? = null
-    private var nowSeconds = 0.0
+    var nowSeconds = 0.0
+        private set
+
+    /** 1 while the line is on screen, easing to 0 for OFF and DONE so the resting line fades too. */
+    var presence = 1.0
+        private set
 
     fun setMode(next: VoiceMode) {
         if (mode == next) return
@@ -86,13 +91,16 @@ private class WaveState(
             }
         }
 
+        val wanted = if (mode == VoiceMode.OFF || mode == VoiceMode.DONE) 0.0 else 1.0
+        presence += (wanted - presence) * 0.12
+
         val count = shown.size
         for (index in 0 until count) {
             val along = index.toDouble() / (count - 1).toDouble()
-            val breathing = breath * (0.55 + 0.45 * sin(seconds * 1.6 - along * 4.0))
             val target = when (mode) {
-                VoiceMode.RESTING -> breathing
-                VoiceMode.LISTENING -> maxOf(targets[index], breathing * 0.8)
+                // At rest the even breathing line is drawn on its own; nothing swells.
+                VoiceMode.RESTING -> 0.0
+                VoiceMode.LISTENING -> targets[index]
                 VoiceMode.WRITING -> {
                     val swell = 0.5 + 0.5 * sin(seconds * TAU * 0.8 - along * 6.0)
                     0.05 + 0.32 * swell.pow(3)
@@ -114,16 +122,17 @@ private class WaveState(
     }
 
     fun isSettled(): Boolean = when (mode) {
-        VoiceMode.OFF -> shown.all { it < 0.001 }
-        VoiceMode.DONE -> tickProgress() >= 1.0 && shown.all { it < 0.001 }
+        VoiceMode.OFF -> presence < 0.001 && shown.all { it < 0.001 }
+        VoiceMode.DONE -> tickProgress() >= 1.0 && presence < 0.001 && shown.all { it < 0.001 }
         VoiceMode.RESTING, VoiceMode.LISTENING, VoiceMode.WRITING -> false
     }
 }
 
 /**
- * yawp's signature voice line (`linux/src/ui/voice.rs`, DECISIONS.md D27, D32):
- * one smooth Catmull-Rom ribbon mirrored about its center, tapered at both ends,
- * faded toward older speech, with an animated completion tick. Never bar charts.
+ * yawp's signature voice line (`linux/src/ui/voice.rs`, DECISIONS.md D27, D32, D38):
+ * one smooth Catmull-Rom ribbon mirrored about its center. At rest it is an even line
+ * that breathes; speech swells it, older speech quieter toward the left; both ends
+ * finish in round caps, never points. An animated tick marks completion. Never bars.
  */
 @Composable
 fun VoiceLine(
@@ -184,13 +193,18 @@ fun VoiceLine(
         val length = (w - room).coerceAtLeast(1f)
         val middle = h / 2f
         val count = wave.shown.size
-        val minHalf = 0.8.dp.toPx()
+        val restHalf = (h * 0.026f).coerceAtLeast(1.1.dp.toPx()) * wave.presence.toFloat()
+        val room2 = (middle - restHalf - 1.5f).coerceAtLeast(0f)
+        val seconds = wave.nowSeconds
 
         for (i in 0 until count) {
-            val x = i.toFloat() * length / (count - 1).toFloat()
-            val halfHeight = ((wave.shown[i] * taper(i, count)) * h.toDouble() / 2.0)
+            val along = i.toDouble() / (count - 1).toDouble()
+            val x = (along * length).toFloat()
+            val breathing = 1.0 + breath * 2.0 * sin(seconds * 1.6 - along * 6.3)
+            val voice = wave.shown[i] * memory(along) * settle(along)
+            val halfHeight = ((restHalf * breathing + room2 * voice) * ends(along))
                 .toFloat()
-                .coerceAtLeast(minHalf)
+                .coerceAtLeast(0.6f * wave.presence.toFloat())
             upperPoints[i * 2] = x
             upperPoints[i * 2 + 1] = middle - halfHeight
 
@@ -198,15 +212,20 @@ fun VoiceLine(
             lowerPoints[rev * 2] = x
             lowerPoints[rev * 2 + 1] = middle + halfHeight
         }
+        if (upperPoints[count * 2 - 1] >= middle) return@Canvas
 
+        // Round caps: a half circle at each end, drawn as one cubic each.
+        val endR = middle - upperPoints[count * 2 - 1]
+        val startR = middle - upperPoints[1]
         path.reset()
         path.moveTo(upperPoints[0], upperPoints[1])
         catmullRom(path, upperPoints, count)
-        path.lineTo(lowerPoints[0], lowerPoints[1])
+        path.cubicTo(length + endR * 1.33f, middle - endR, length + endR * 1.33f, middle + endR, length, middle + endR)
         catmullRom(path, lowerPoints, count)
+        path.cubicTo(-startR * 1.33f, middle + startR, -startR * 1.33f, middle - startR, 0f, middle - startR)
         path.close()
 
-        val leftAlpha = if (wave.mode == VoiceMode.LISTENING) 0.14f else 0.55f
+        val leftAlpha = if (wave.mode == VoiceMode.LISTENING) 0.22f else 0.55f
         val midAlpha = (leftAlpha + 1f) / 2f
         val brush = Brush.horizontalGradient(
             0.0f to lineColor.copy(alpha = lineColor.alpha * leftAlpha),
@@ -248,14 +267,20 @@ fun VoiceLine(
     }
 }
 
-private fun taper(index: Int, count: Int): Double {
-    val along = index.toDouble() / (count - 1).toDouble()
-    fun smoothStep(t: Double): Double {
-        val x = t.coerceIn(0.0, 1.0)
-        return x * x * (3.0 - 2.0 * x)
-    }
-    return smoothStep(along / 0.3) * smoothStep((1.0 - along) / 0.12)
+private fun ease(t: Double): Double {
+    val x = t.coerceIn(0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
 }
+
+/** Older speech (left) is quieter, so the swell never piles up at the newest edge. */
+internal fun memory(along: Double): Double = 0.3 + 0.7 * ease(along / 0.8)
+
+/** The voice settles just before the right-hand cap. */
+internal fun settle(along: Double): Double = ease((1.0 - along) / 0.14)
+
+/** Both ends narrow to a small round cap, the left (oldest) one more. */
+internal fun ends(along: Double): Double =
+    (0.35 + 0.65 * ease(along / 0.16)) * (0.55 + 0.45 * ease((1.0 - along) / 0.1))
 
 private fun catmullRom(path: Path, xy: FloatArray, count: Int) {
     fun xAt(i: Int) = xy[i.coerceIn(0, count - 1) * 2]

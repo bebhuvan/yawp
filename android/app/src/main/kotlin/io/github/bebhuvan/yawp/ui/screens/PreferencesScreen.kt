@@ -43,7 +43,7 @@ import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
-import io.github.bebhuvan.yawp.ui.components.YawpLineButton
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpSwitch
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
@@ -127,7 +127,7 @@ fun PreferencesScreen(
                                     color = colors.dim,
                                 )
                             }
-                            YawpLineButton(
+                            YawpSoftButton(
                                 text = "Try again",
                                 onClick = { onRetryUnfinished(rec) },
                             )
@@ -472,7 +472,7 @@ private fun ActionSettingRow(
                 Spacer(Modifier.height(2.dp))
                 Text(subtitle, fontSize = 12.5.sp, color = colors.dim, lineHeight = 18.sp)
             }
-            YawpLineButton(
+            YawpSoftButton(
                 text = buttonText,
                 enabled = buttonEnabled,
                 destructive = destructive,

@@ -3,8 +3,8 @@
 package io.github.bebhuvan.yawp.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import io.github.bebhuvan.yawp.ui.components.YawpRoundButton
-import io.github.bebhuvan.yawp.ui.components.VoiceGlyph
+import io.github.bebhuvan.yawp.ui.components.YawpSpeakButton
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.components.SpeakAction
 import io.github.bebhuvan.yawp.ui.components.speakActionOnPress
 import io.github.bebhuvan.yawp.ui.components.speakActionOnRelease
@@ -71,7 +71,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
-import io.github.bebhuvan.yawp.ui.components.YawpLineButton
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -191,7 +191,7 @@ fun DeskHistoryScreen(
             )
             Box {
                 YawpToolIconButton(
-                    iconRes = R.drawable.ic_more_vert,
+                    iconRes = R.drawable.ic_menu,
                     description = "Menu",
                     tint = colors.ink,
                     onClick = { menuOpen = true },
@@ -377,7 +377,7 @@ fun DeskHistoryScreen(
                                         .fillMaxWidth()
                                         .padding(top = 24.dp),
                                 ) {
-                                    YawpLineButton(
+                                    YawpSoftButton(
                                         text = "Show more",
                                         onClick = { visibleLimit += PAGE_SIZE },
                                     )
@@ -626,7 +626,7 @@ private fun DeskSection(
             if (desk.primaryAction) {
                 YawpInkButton(text = desk.actionLabel, onClick = desk.onAction)
             } else {
-                YawpLineButton(text = desk.actionLabel, onClick = desk.onAction)
+                YawpSoftButton(text = desk.actionLabel, onClick = desk.onAction)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -660,20 +660,17 @@ private fun SpeakDock(
             )
             .padding(bottom = 22.dp),
     ) {
-        YawpRoundButton(
+        YawpSpeakButton(
             description = "Speak a note",
             onClick = onTap,
-            enabled = enabled,
-            container = colors.ink,
             onPressDown = onPressDown,
             onPressUp = onPressUp,
-        ) {
-            VoiceGlyph(color = if (colors.isDark) colors.coralText else colors.capsuleVoice)
-        }
-        Spacer(Modifier.height(10.dp))
+            enabled = enabled,
+        )
+        Spacer(Modifier.height(12.dp))
         Text(
             text = buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) { append("Hold to speak") }
+                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) { append("Hold to talk") }
                 withStyle(SpanStyle(color = colors.dim)) { append(" · tap to keep going") }
             },
             fontSize = 13.sp,
@@ -689,42 +686,26 @@ private fun UnfinishedInlineBanner(
 ) {
     val colors = LocalYawpColors.current
     val first = items.firstOrNull() ?: return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (items.size == 1) {
-                        "Unfinished recording · ${Formatters.duration(first.seconds)}"
-                    } else {
-                        "${items.size} unfinished recordings"
-                    },
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.coralText,
-                )
-                Text(
-                    text = Formatters.unfinishedTime(first.at),
-                    fontSize = 12.5.sp,
-                    color = colors.dim,
-                )
-            }
-            YawpLineButton(
-                text = "Try again",
-                onClick = { onRetry(first) },
-            )
-            Spacer(Modifier.width(6.dp))
-            YawpToolIconButton(
-                iconRes = R.drawable.ic_delete,
-                description = "Delete unfinished recording",
-                onClick = { onDelete(first) },
-            )
-        }
-        YawpHairline()
+    // One quiet line, not a banner: what it is, then two actions in words (DECISIONS.md D38).
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+    ) {
+        Text(
+            text = if (items.size == 1) {
+                "Unfinished, ${Formatters.duration(first.seconds)}"
+            } else {
+                "${items.size} unfinished recordings"
+            },
+            fontSize = 13.5.sp,
+            color = colors.dim,
+            maxLines = 1,
+        )
+        YawpTextButton(text = "Transcribe", onClick = { onRetry(first) }, fontSize = 13.5.sp)
+        YawpTextButton(text = "Delete", onClick = { onDelete(first) }, color = colors.dim, fontSize = 13.5.sp)
     }
 }
 

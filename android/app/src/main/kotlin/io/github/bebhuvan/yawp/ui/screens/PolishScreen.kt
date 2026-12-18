@@ -44,7 +44,7 @@ import io.github.bebhuvan.yawp.data.TextTransformer
 import io.github.bebhuvan.yawp.data.TransformPreset
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
-import io.github.bebhuvan.yawp.ui.components.YawpLineButton
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -129,13 +129,13 @@ fun PolishScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    YawpLineButton(
+                    YawpSoftButton(
                         text = "Choose folder…",
                         leadingIconRes = R.drawable.ic_folder,
                         onClick = onPickPagesFolder,
                     )
                     if (settings.pagesTreeUri != null) {
-                        YawpLineButton(
+                        YawpSoftButton(
                             text = "Reset to default",
                             onClick = onResetPagesFolder,
                         )
@@ -269,7 +269,7 @@ fun PolishScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     YawpSectionTitle("Polish presets", modifier = Modifier.weight(1f))
-                    YawpLineButton(
+                    YawpSoftButton(
                         text = "Restore defaults",
                         onClick = {
                             onUpdateSettings { it.copy(presets = TextTransformer.defaultPresets()) }
@@ -325,7 +325,7 @@ fun PolishScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    YawpLineButton(
+                    YawpSoftButton(
                         text = "Add preset",
                         enabled = newPresetName.trim().isNotEmpty() && newPresetInstruction.trim().isNotEmpty(),
                         onClick = {

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- yawp icon set (DECISIONS.md D38): 24-unit grid, 1.7 stroke, round caps and joins, tinted in code. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -6,8 +7,8 @@
     android:viewportHeight="24">
     <path
         android:strokeColor="#FF000000"
-        android:strokeWidth="1.75"
+        android:strokeWidth="1.7"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M4.5,6.5h15M9.5,6.5V4.5a1,1 0 0 1 1,-1h3a1,1 0 0 1 1,1v2M6.5,6.5l0.9,12.5a1.5,1.5 0 0 0 1.5,1.4h6.2a1.5,1.5 0 0 0 1.5,-1.4l0.9,-12.5" />
+        android:pathData="M5,7.5h14M10,7.5V5.5h4v2M7,7.5l0.8,11a1.5,1.5 0 0,0 1.5,1.4h5.4a1.5,1.5 0 0,0 1.5,-1.4l0.8,-11" />
 </vector>

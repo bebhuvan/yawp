@@ -30,7 +30,7 @@ import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.WordReplacement
 import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
-import io.github.bebhuvan.yawp.ui.components.YawpLineButton
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -101,7 +101,7 @@ fun WordsScreen(
                 )
                 Spacer(Modifier.height(14.dp))
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    YawpLineButton(
+                    YawpSoftButton(
                         text = "Add",
                         enabled = heardAs.trim().isNotEmpty(),
                         onClick = ::submit,

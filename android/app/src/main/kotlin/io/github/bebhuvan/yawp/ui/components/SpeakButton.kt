@@ -1,8 +1,8 @@
 package io.github.bebhuvan.yawp.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -11,14 +11,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.res.painterResource
+import io.github.bebhuvan.yawp.R
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -44,33 +47,34 @@ fun speakActionOnRelease(status: EngineStatus, heldMs: Long): SpeakAction =
     if (heldMs >= HOLD_TO_TALK_MS && status is EngineStatus.Recording) SpeakAction.STOP else SpeakAction.NONE
 
 /**
- * The one round button on yawp's phone screens (DECISIONS.md D38): ink, sitting in a soft
- * halo, at the bottom where the thumb rests. [content] draws what is inside it.
+ * The speak button (DECISIONS.md D38): the icon's mark on a plain ink circle, where the
+ * thumb rests. No ring and no sound bars. It presses in slightly while held.
  */
 @Composable
-fun YawpRoundButton(
+fun YawpSpeakButton(
     description: String,
     onClick: () -> Unit,
+    onPressDown: () -> Unit,
+    onPressUp: (heldMs: Long) -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 76.dp,
-    container: Color = LocalYawpColors.current.ink,
-    halo: Color = LocalYawpColors.current.halo,
+    size: Dp = 72.dp,
     enabled: Boolean = true,
-    borderColor: Color? = null,
-    onPressDown: (() -> Unit)? = null,
-    onPressUp: ((heldMs: Long) -> Unit)? = null,
-    content: @Composable () -> Unit,
 ) {
+    val colors = LocalYawpColors.current
     val latestClick by rememberUpdatedState(onClick)
     val latestDown by rememberUpdatedState(onPressDown)
     val latestUp by rememberUpdatedState(onPressUp)
     val latestEnabled by rememberUpdatedState(enabled)
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, label = "speakPress")
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(size + 14.dp)
+            .size(size)
+            .scale(scale)
+            .alpha(if (enabled) 1f else 0.4f)
+            .background(colors.ink, CircleShape)
             .clip(CircleShape)
-            .background(halo)
             .semantics {
                 contentDescription = description
                 role = Role.Button
@@ -78,55 +82,26 @@ fun YawpRoundButton(
                     if (enabled) latestClick()
                     enabled
                 }
+            }
+            // Keyed on Unit: starting a recording changes [enabled] mid-press, and
+            // restarting the detector then would lose the release of a hold.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    if (!latestEnabled) return@awaitEachGesture
+                    val down = System.currentTimeMillis()
+                    pressed = true
+                    latestDown()
+                    waitForUpOrCancellation()
+                    pressed = false
+                    latestUp(System.currentTimeMillis() - down)
+                }
             },
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(size)
-                .alpha(if (enabled) 1f else 0.4f)
-                .background(container, CircleShape)
-                .then(if (borderColor != null) Modifier.border(1.dp, borderColor, CircleShape) else Modifier)
-                .clip(CircleShape)
-                // Keyed on Unit: starting a recording changes [enabled] mid-press, and
-                // restarting the detector then would lose the release of a hold.
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        if (!latestEnabled) return@awaitEachGesture
-                        val down = System.currentTimeMillis()
-                        val pressDown = latestDown
-                        if (pressDown != null) pressDown()
-                        val up = waitForUpOrCancellation()
-                        val held = System.currentTimeMillis() - down
-                        val pressUp = latestUp
-                        when {
-                            pressUp != null -> pressUp(held)
-                            up != null -> latestClick()
-                        }
-                    }
-                },
-        ) {
-            content()
-        }
-    }
-}
-
-/** Five rounded strokes, tallest in the middle: the voice mark inside the speak button. */
-@Composable
-fun VoiceGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(30.dp)) {
-        val stroke = 2.6.dp.toPx()
-        val unit = size.width / 30f
-        val bars = listOf(5f to 5f, 10f to 12f, 15f to 20f, 20f to 12f, 25f to 5f)
-        for ((x, h) in bars) {
-            drawLine(
-                color = color,
-                start = Offset(x * unit, (15f - h / 2f) * unit),
-                end = Offset(x * unit, (15f + h / 2f) * unit),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-        }
+        Image(
+            painter = painterResource(if (colors.isDark) R.drawable.ic_speak_mark_dark else R.drawable.ic_speak_mark),
+            contentDescription = null,
+            modifier = Modifier.size(size * 0.62f),
+        )
     }
 }

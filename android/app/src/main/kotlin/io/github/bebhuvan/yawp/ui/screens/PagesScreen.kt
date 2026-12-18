@@ -63,7 +63,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
-import io.github.bebhuvan.yawp.ui.components.YawpLineButton
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -424,7 +424,7 @@ private fun PagesLibraryView(
                     color = colors.ink,
                     modifier = Modifier.weight(1f),
                 )
-                YawpLineButton(
+                YawpSoftButton(
                     text = "New page",
                     onClick = { newPageDialogOpen = true },
                 )
@@ -681,7 +681,7 @@ private fun PageEditorView(
             }
             Spacer(Modifier.width(4.dp))
             Box {
-                YawpLineButton(
+                YawpSoftButton(
                     text = if (polishing) "Polishing…" else "Polish",
                     enabled = !polishing && !isRecording && !isTranscribing,
                     onClick = { polishMenuOpen = true },
