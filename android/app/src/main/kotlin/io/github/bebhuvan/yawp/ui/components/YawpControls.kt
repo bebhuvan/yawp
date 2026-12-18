@@ -132,7 +132,7 @@ fun YawpTextButton(
         modifier = modifier
             .clip(YawpButtonShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 2.dp, vertical = 10.dp)
+            .padding(horizontal = 6.dp, vertical = 10.dp)
             .drawBehind {
                 val y = size.height - 7.dp.toPx()
                 drawLine(colors.line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())

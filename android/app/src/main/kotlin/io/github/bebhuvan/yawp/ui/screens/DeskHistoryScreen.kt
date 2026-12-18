@@ -164,16 +164,18 @@ fun DeskHistoryScreen(
                 letterSpacing = (-0.01).sp,
                 color = colors.ink,
             )
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = "Pages",
                 fontFamily = NewsreaderFontFamily,
                 fontSize = 24.sp,
                 letterSpacing = (-0.01).sp,
                 color = colors.dim,
+                // Padded inside the rounded tap area, so its corners never clip the letters.
                 modifier = Modifier
                     .clip(YawpButtonShape)
-                    .clickable(onClick = onOpenPages),
+                    .clickable(onClick = onOpenPages)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
             )
             Spacer(Modifier.weight(1f))
             YawpToolIconButton(
