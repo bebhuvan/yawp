@@ -247,11 +247,14 @@ class YawpAccessibilityService :
         }
     }
 
+    // Only dictation the capsule itself started opens the pill; a note recorded in yawp or a
+    // dictation from the yawp keyboard shares the engine but is not the capsule's to show.
     private fun isCapsuleExpanded(status: EngineStatus): Boolean =
-        status is EngineStatus.Recording ||
-            status is EngineStatus.Transcribing ||
-            capsuleDoneMode.value ||
-            capsuleNotice.value != null
+        capsuleExpandedFor(
+            capsuleStarted = capsuleHolding.value,
+            engineBusy = status is EngineStatus.Recording || status is EngineStatus.Transcribing,
+            showingResult = capsuleDoneMode.value || capsuleNotice.value != null,
+        )
 
     private fun shouldShowOverlay(): Boolean {
         val state = coordinator.state.value

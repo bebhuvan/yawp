@@ -616,3 +616,16 @@ owner asked whether it was too big, comparing it with Wispr Flow's bubble. Now:
 Rejected: the live transcript in the pill (it doubled the pill's height for words that arrive in the
 field moments later) and a light pill in light apps (the ink pill reads as yawp's in any app, as on
 the desktop).
+
+## D41. The phone measures loudness in decibels; the pill opens only for its own dictation
+
+Found on the owner's phone: (1) the floating pill opened over yawp's own listening screen, because
+it expanded for any recording the engine was making, including notes and keyboard dictation. It now
+opens only for dictation the capsule started, or to show how that one ended (`capsuleExpandedFor`).
+(2) The ribbon barely moved with speech. The level was RMS × 8, tuned on desktop microphones; a phone
+records ordinary speech at an RMS of about 0.005 to 0.05, so talking reached only 0.04 to 0.4 of the
+scale. The phone now maps -55 to -15 dBFS onto 0 to 1 (`loudnessFromRms`), which follows how loud
+speech sounds. The desktop keeps RMS × 8 until it is seen with a real voice.
+
+Rejected: an automatic gain that learns each microphone's range (more moving parts than a fixed
+decibel window needs, and it would make the ribbon swell in silence).

@@ -17,3 +17,7 @@ internal fun capsulePlacement(bubbleX: Int, bubbleWidth: Int, screenWidth: Int, 
         CapsulePlacement(anchorEnd = false, x = bubbleX.coerceAtLeast(0))
     }
 }
+
+/** Whether the pill is open: for the capsule's own dictation, or to show how one ended. */
+internal fun capsuleExpandedFor(capsuleStarted: Boolean, engineBusy: Boolean, showingResult: Boolean): Boolean =
+    (capsuleStarted && engineBusy) || showingResult

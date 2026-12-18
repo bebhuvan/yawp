@@ -6,6 +6,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import io.github.bebhuvan.yawp.core.WavCodec
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
@@ -80,8 +81,7 @@ class AudioRecorder {
                             floats[i] = s
                             sumSq += (s * s).toDouble()
                         }
-                        val rms = sqrt(sumSq / read.toDouble()).toFloat()
-                        val loudness = (rms * 8.0f).coerceIn(0.0f, 1.0f)
+                        val loudness = loudnessFromRms(sqrt(sumSq / read.toDouble()))
                         onSamples(floats, loudness)
                     } else if (read < 0) {
                         if (active.get()) {
@@ -158,4 +158,16 @@ class AudioRecorder {
         // 512 samples = 32 ms at 16 kHz, matching Silero VAD's native window size.
         private const val FRAME_SAMPLES = 512
     }
+}
+
+/**
+ * Loudness for the voice ribbon, 0 to 1, on a decibel scale (DECISIONS.md D41). Phone
+ * microphones record ordinary speech at an RMS of about 0.005 to 0.05, which a straight scale
+ * left in the bottom fifth; decibels follow how loud speech sounds. Room noise near -55 dBFS
+ * stays at 0, and -15 dBFS (shouting close to the phone) fills it.
+ */
+internal fun loudnessFromRms(rms: Double): Float {
+    if (rms <= 0.0) return 0f
+    val decibels = 20.0 * log10(rms)
+    return ((decibels + 55.0) / 40.0).coerceIn(0.0, 1.0).toFloat()
 }

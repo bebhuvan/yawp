@@ -1,6 +1,8 @@
 package io.github.bebhuvan.yawp.overlay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CapsulePlacementTest {
@@ -26,5 +28,17 @@ class CapsulePlacementTest {
     @Test
     fun bubbleDraggedPastTheEdgeNeverPlacesThePillOffScreen() {
         assertEquals(CapsulePlacement(anchorEnd = true, x = 0), capsulePlacement(1000, bubble, screen, expanded = true))
+    }
+
+    @Test
+    fun aNoteRecordedInYawpDoesNotOpenThePill() {
+        assertFalse(capsuleExpandedFor(capsuleStarted = false, engineBusy = true, showingResult = false))
+    }
+
+    @Test
+    fun theCapsulesOwnDictationAndItsResultOpenThePill() {
+        assertTrue(capsuleExpandedFor(capsuleStarted = true, engineBusy = true, showingResult = false))
+        assertTrue(capsuleExpandedFor(capsuleStarted = false, engineBusy = false, showingResult = true))
+        assertFalse(capsuleExpandedFor(capsuleStarted = true, engineBusy = false, showingResult = false))
     }
 }
