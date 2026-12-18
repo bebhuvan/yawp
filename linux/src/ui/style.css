@@ -101,7 +101,7 @@ list.dictations > row:hover, list.dictations > row:active { background: none; }
 }
 .desk.listening { background-color: @yawp_heard; }
 .desk.listening .body { color: @yawp_heard_dim; }
-.desk .voice { color: @yawp_coral; margin-bottom: 20px; transition: color 320ms ease-out; }
+.desk .voice { color: @yawp_coral; margin-top: 22px; transition: color 320ms ease-out; }
 .desk.writing .voice { color: @yawp_ink; }
 .desk.off .voice { color: @yawp_line; }
 .desk .headline {
@@ -156,18 +156,19 @@ button.more:hover { color: @yawp_ink; background: @yawp_field; }
 
 .empty { margin: 26px 12px; color: @yawp_dim; }
 
-/* Buttons: ink for the one that matters, a hairline for the rest. */
+/* Buttons are pills: ink for the one that matters, soft grey for the rest. */
 button.ink, button.line {
   min-height: 38px;
   padding: 0 18px;
-  border-radius: 10px;
+  border-radius: 99px;
   font-weight: 500;
 }
 button.ink { background: @yawp_ink; color: @yawp_paper; }
 button.ink:hover { background: mix(@yawp_ink, @yawp_paper, 0.15); }
-button.line { background: none; box-shadow: inset 0 0 0 1px @yawp_line; color: @yawp_ink; }
-button.line:hover { background: @yawp_field; }
-button.line:disabled { color: @yawp_dim; background: none; }
+/* Secondary: a soft grey pill, no outline (DECISIONS.md D38). */
+button.line { background: @yawp_field; box-shadow: none; color: @yawp_ink; }
+button.line:hover { background: mix(@yawp_field, @yawp_ink, 0.06); }
+button.line:disabled { color: @yawp_dim; background: @yawp_field; }
 /* Deleting is offered quietly; it warms to coral only under the pointer. */
 button.trash { color: @yawp_dim; }
 button.trash:hover { color: @yawp_coral_text; background: @yawp_field; }

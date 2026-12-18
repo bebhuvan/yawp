@@ -1,7 +1,8 @@
 //! The voice line: yawp's one moving picture, shared by the recording pill and
-//! the top of the main window. It is drawn as a single smooth stroke,
-//! mirrored about its middle, tapered at both ends and faded toward older
-//! speech.
+//! the main window's listening card (DECISIONS.md D38). It is one smooth
+//! ribbon mirrored about its middle. At rest it is an even line that breathes;
+//! speech swells it, older speech quieter toward the left; both ends finish in
+//! round caps, never points.
 //!
 //! It is redrawn every frame rather than every microphone reading: readings
 //! are gathered into a new point at a steady pace and every point eases toward
@@ -47,6 +48,8 @@ struct Wave {
     now: f64,
     /// How tall resting breaths are, as a share of the height.
     breath: f64,
+    /// 1 while the line is shown, easing to 0 for Off and Done.
+    presence: f64,
 }
 
 #[derive(Clone)]
@@ -67,6 +70,7 @@ impl VoiceLine {
             since: None,
             now: 0.0,
             breath,
+            presence: 1.0,
         }));
         let area = gtk::DrawingArea::builder()
             .content_width(width)
@@ -132,19 +136,24 @@ impl Wave {
                 self.targets.push_back(level);
             }
         }
+        let wanted = if matches!(self.mode, Mode::Off | Mode::Done) {
+            0.0
+        } else {
+            1.0
+        };
+        self.presence += (wanted - self.presence) * 0.12;
         let count = self.shown.len();
         for (index, shown) in self.shown.iter_mut().enumerate() {
             #[expect(clippy::cast_precision_loss, reason = "a handful of points")]
             let along = index as f64 / (count - 1) as f64;
-            let breathing = self.breath * (0.55 + 0.45 * (seconds * 1.6 - along * 4.0).sin());
             let target = match self.mode {
-                Mode::Resting => breathing,
-                Mode::Listening => self.targets[index].max(breathing * 0.8),
+                Mode::Listening => self.targets[index],
                 Mode::Writing => {
                     let swell = 0.5 + 0.5 * (seconds * TAU * 0.8 - along * 6.0).sin();
                     0.05 + 0.32 * swell.powi(3)
                 }
-                Mode::Done | Mode::Off => 0.0,
+                // At rest the even breathing line is drawn on its own; nothing swells.
+                Mode::Resting | Mode::Done | Mode::Off => 0.0,
             };
             // Rising is quick and falling slower, as a voice meter feels right.
             let ease = if target > *shown { 0.4 } else { 0.16 };
@@ -189,27 +198,51 @@ fn draw(
     let length = width - room;
     let middle = height / 2.0;
     let count = wave.shown.len();
-    // Never thinner than a hairline, so silence still reads as a line.
-    let half = |level: f64| (level * height / 2.0).max(0.8);
+    let rest = (height * 0.026).max(1.1) * wave.presence;
+    let room_above = (middle - rest - 1.5).max(0.0);
     #[expect(clippy::cast_precision_loss, reason = "a handful of points")]
     let points: Vec<(f64, f64)> = wave
         .shown
         .iter()
         .enumerate()
         .map(|(index, level)| {
-            let x = index as f64 * length / (count - 1) as f64;
-            (x, half(level * taper(index, count)))
+            let along = index as f64 / (count - 1) as f64;
+            let breathing = 1.0 + wave.breath * 2.0 * (wave.now * 1.6 - along * 6.3).sin();
+            let voice = level * memory(along) * settle(along);
+            let half =
+                ((rest * breathing + room_above * voice) * ends(along)).max(0.6 * wave.presence);
+            (along * length, half)
         })
         .collect();
-    cairo.move_to(0.0, middle - points[0].1);
+    let (start_r, end_r) = (points[0].1, points[count - 1].1);
+    if end_r <= 0.0 {
+        return;
+    }
+    cairo.move_to(0.0, middle - start_r);
     smooth(cairo, &points, |(x, h)| (x, middle - h));
+    // Round caps: a half circle at each end, drawn as one curve each.
+    cairo.curve_to(
+        length + end_r * 1.33,
+        middle - end_r,
+        length + end_r * 1.33,
+        middle + end_r,
+        length,
+        middle + end_r,
+    );
     let below: Vec<(f64, f64)> = points.iter().rev().copied().collect();
-    cairo.line_to(below[0].0, middle + below[0].1);
     smooth(cairo, &below, |(x, h)| (x, middle + h));
+    cairo.curve_to(
+        -start_r * 1.33,
+        middle + start_r,
+        -start_r * 1.33,
+        middle - start_r,
+        0.0,
+        middle - start_r,
+    );
     cairo.close_path();
     let fade = gtk::cairo::LinearGradient::new(0.0, 0.0, length, 0.0);
     let left = if wave.mode == Mode::Listening {
-        0.14
+        0.22
     } else {
         0.55
     };
@@ -241,15 +274,24 @@ fn draw(
     }
 }
 
-/// Narrows the line to a point at both ends, more gently on the left.
-fn taper(index: usize, count: usize) -> f64 {
-    #[expect(clippy::cast_precision_loss, reason = "a handful of points")]
-    let along = index as f64 / (count - 1) as f64;
-    let ease = |t: f64| {
-        let t = t.clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    ease(along / 0.3) * ease((1.0 - along) / 0.12)
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Older speech (left) is quieter, so the swell never piles up at the newest edge.
+fn memory(along: f64) -> f64 {
+    0.3 + 0.7 * ease(along / 0.8)
+}
+
+/// The voice settles just before the right-hand cap.
+fn settle(along: f64) -> f64 {
+    ease((1.0 - along) / 0.14)
+}
+
+/// Both ends narrow to a small round cap, the left (oldest) one more.
+fn ends(along: f64) -> f64 {
+    (0.35 + 0.65 * ease(along / 0.16)) * (0.55 + 0.45 * ease((1.0 - along) / 0.1))
 }
 
 /// Continues the path through `points` as a smooth curve (Catmull-Rom).
@@ -271,5 +313,26 @@ fn smooth(
             to.0,
             to.1,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ends, memory, settle};
+
+    #[test]
+    fn ends_narrow_to_round_caps_but_never_to_a_point() {
+        assert!(ends(0.0) > 0.3);
+        assert!(ends(1.0) > 0.5);
+        assert!((ends(0.5) - 1.0).abs() < 1e-9);
+        assert!(ends(0.0) < ends(1.0));
+    }
+
+    #[test]
+    fn older_speech_is_quieter_and_settles_before_the_end() {
+        assert!(memory(0.0) < memory(0.5));
+        assert!(memory(0.5) < memory(0.8));
+        assert!(settle(1.0).abs() < 1e-9);
+        assert!((settle(0.5) - 1.0).abs() < 1e-9);
     }
 }

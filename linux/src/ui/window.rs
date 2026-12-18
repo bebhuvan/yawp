@@ -593,9 +593,10 @@ impl Desk {
         let button = gtk::Button::builder().halign(gtk::Align::Start).build();
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
         widget.add_css_class("desk");
-        widget.append(line.widget());
+        // The line sits under the words, inside the card (DECISIONS.md D38).
         widget.append(&title);
         widget.append(&body);
+        widget.append(line.widget());
         widget.append(&button);
         Self {
             widget,
@@ -606,7 +607,7 @@ impl Desk {
         }
     }
 
-    /// Shows `title` and `body` over the line in `mode`, and the button
+    /// Shows `title` and `body` above the line in `mode`, and the button
     /// `(label, action, primary)` if there is something to do.
     fn show(&self, mode: Mode, title: &str, body: &str, action: Option<(&str, &str, bool)>) {
         self.line.set_mode(mode);

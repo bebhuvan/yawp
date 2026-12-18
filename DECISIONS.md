@@ -574,3 +574,25 @@ handler now survives the change; the press decision is a pure function with unit
 Rejected: beige or warm paper (cliché), a "y" monogram (cliché), a second typeface for chrome
 (D27), and a separate microphone screen per press (the listening view only appears for notes taken
 in the app; in other apps the keyboard listens in place).
+
+## D39. The voice ribbon refined; the mark in the speak button; pills and one icon set (amends D38)
+
+The owner asked whether the buttons, icons and voice line were clumsy or clichéd, and chose to keep
+the ribbon ("a little cool and a little whimsical") but refine it. Both apps change together:
+
+- **Ribbon.** At rest it is an even line that breathes, not a hairline with a drifting lump. Speech
+  swells it, older speech quieter toward the left (`memory`), settling just before the newest end
+  (`settle`); both ends finish in round caps, never points (`ends`). The line now sits under the
+  words: below the live transcript on the phone, inside the speak area of the keyboard, and inside
+  the desktop's listening card. The shape rules are pure functions with unit tests in both apps.
+- **Speak button.** The app icon's mark (cursor and three coral strokes) on a plain ink circle,
+  with no halo ring and no sound bars; it presses in slightly while held. "Hold to talk".
+- **Buttons.** Pills. The secondary button is a soft grey fill instead of a hairline outline; small
+  actions are words with a hairline underline (the unfinished-recording line is now one quiet row:
+  "Transcribe", "Delete"). The listening screen ends with a matched pair, "Discard" and "Done".
+- **Icons.** One set on a 24-unit grid, 1.7 stroke, round caps and joins; unused icons removed and
+  the three-dot menu replaced by two uneven lines. The keyboard's pin is a quiet toggle, not an ink
+  circle, and its status row loses the dot.
+
+Rejected: replacing the ribbon with a listening cursor (round 2; the owner preferred the ribbon),
+bars of any kind (D27), and a coloured or haloed speak button (too loud beside reading text).
