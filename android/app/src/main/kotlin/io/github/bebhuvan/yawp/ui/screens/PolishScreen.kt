@@ -23,13 +23,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,29 +67,20 @@ fun PolishScreen(
     var newPresetName by remember { mutableStateOf("") }
     var newPresetInstruction by remember { mutableStateOf("") }
 
-    var baseUrlDraft by remember(settings.transform.baseUrl) { mutableStateOf(settings.transform.baseUrl) }
-    var modelDraft by remember(settings.transform.model) { mutableStateOf(settings.transform.model) }
-    var apiKeyDraft by remember(settings.transform.apiKey) { mutableStateOf(settings.transform.apiKey) }
-
-    fun flushTransformDraft() {
-        val next = settings.transform.copy(
-            baseUrl = baseUrlDraft,
-            model = modelDraft,
-            apiKey = apiKeyDraft,
-        )
-        if (next != settings.transform) {
-            onUpdateSettings { it.copy(transform = next) }
+    fun updateTransform(
+        baseUrl: String = settings.transform.baseUrl,
+        model: String = settings.transform.model,
+        apiKey: String = settings.transform.apiKey,
+    ) {
+        onUpdateSettings { current ->
+            current.copy(
+                transform = current.transform.copy(
+                    baseUrl = baseUrl,
+                    model = model,
+                    apiKey = apiKey,
+                ),
+            )
         }
-    }
-
-    LaunchedEffect(baseUrlDraft, modelDraft, apiKeyDraft) {
-        delay(400)
-        flushTransformDraft()
-    }
-
-    val latestFlush by androidx.compose.runtime.rememberUpdatedState(::flushTransformDraft)
-    DisposableEffect(Unit) {
-        onDispose { latestFlush() }
     }
 
     Column(
@@ -114,7 +102,7 @@ fun PolishScreen(
                 YawpPageHeader(
                     title = "Pages and Polish",
                     onBack = onBack,
-                    intro = "Pages are longer pieces you write by talking, kept as plain Markdown files. Polish asks an AI model of your choice to tidy one, only when you tap it.",
+                    intro = "Pages are longer pieces you write by talking, kept as plain Markdown files. Polish uses your own AI model on tap, or after each dictation when Auto-clean is on.",
                 )
                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                 YawpSectionTitle("Where pages are kept", modifier = Modifier.padding(top = 30.dp))
@@ -149,7 +137,7 @@ fun PolishScreen(
                 YawpSectionTitle("Polish", modifier = Modifier.padding(top = 34.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Uses your own account with one of these, or Ollama on your network. Never used while you dictate.",
+                    text = "Uses your own account with one of these, or Ollama on your network. Runs on tap for Pages, and after dictation only if you turn on Auto-clean in Settings.",
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     color = colors.dim,
@@ -162,74 +150,56 @@ fun PolishScreen(
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                 ) {
-                    ProviderChip("OpenRouter") {
-                        baseUrlDraft = "https://openrouter.ai/api/v1"
-                        modelDraft = "google/gemini-2.5-flash"
-                        onUpdateSettings {
-                            it.copy(
-                                transform = it.transform.copy(
-                                    baseUrl = "https://openrouter.ai/api/v1",
-                                    model = "google/gemini-2.5-flash",
-                                    apiKey = apiKeyDraft,
-                                ),
-                            )
-                        }
-                    }
                     ProviderChip("Gemini") {
-                        baseUrlDraft = "https://generativelanguage.googleapis.com/v1beta/openai"
-                        modelDraft = "gemini-2.5-flash"
-                        onUpdateSettings {
-                            it.copy(
-                                transform = it.transform.copy(
-                                    baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
-                                    model = "gemini-2.5-flash",
-                                    apiKey = apiKeyDraft,
-                                ),
-                            )
-                        }
+                        updateTransform(
+                            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
+                            model = "gemini-flash-lite-latest",
+                        )
+                    }
+                    ProviderChip("DeepSeek") {
+                        updateTransform(
+                            baseUrl = "https://api.deepseek.com/v1",
+                            model = "deepseek-chat",
+                        )
+                    }
+                    ProviderChip("OpenRouter") {
+                        updateTransform(
+                            baseUrl = "https://openrouter.ai/api/v1",
+                            model = "deepseek/deepseek-v4.1-flash",
+                        )
                     }
                     ProviderChip("OpenAI") {
-                        baseUrlDraft = "https://api.openai.com/v1"
-                        modelDraft = "gpt-4o-mini"
-                        onUpdateSettings {
-                            it.copy(
-                                transform = it.transform.copy(
-                                    baseUrl = "https://api.openai.com/v1",
-                                    model = "gpt-4o-mini",
-                                    apiKey = apiKeyDraft,
-                                ),
-                            )
-                        }
+                        updateTransform(
+                            baseUrl = "https://api.openai.com/v1",
+                            model = "gpt-4o-mini",
+                        )
                     }
                     ProviderChip("Local Ollama") {
-                        baseUrlDraft = "http://127.0.0.1:11434/v1"
-                        modelDraft = "llama3.2"
-                        apiKeyDraft = ""
-                        onUpdateSettings {
-                            it.copy(
-                                transform = it.transform.copy(
-                                    baseUrl = "http://127.0.0.1:11434/v1",
-                                    model = "llama3.2",
-                                    apiKey = "",
-                                ),
-                            )
-                        }
+                        updateTransform(
+                            baseUrl = "http://127.0.0.1:11434/v1",
+                            model = "llama3.2",
+                            apiKey = "",
+                        )
                     }
                 }
 
                 Spacer(Modifier.height(16.dp))
                 PolishField(
                     label = "Base URL",
-                    value = baseUrlDraft,
-                    placeholder = "https://openrouter.ai/api/v1",
-                    onValueChange = { baseUrlDraft = it },
+                    value = settings.transform.baseUrl,
+                    placeholder = "https://generativelanguage.googleapis.com/v1beta/openai",
+                    onValueChange = { value ->
+                        updateTransform(baseUrl = value.replace("\r", "").replace("\n", ""))
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
                 PolishField(
                     label = "Model",
-                    value = modelDraft,
-                    placeholder = "google/gemini-2.5-flash",
-                    onValueChange = { modelDraft = it },
+                    value = settings.transform.model,
+                    placeholder = "gemini-flash-lite-latest",
+                    onValueChange = { value ->
+                        updateTransform(model = value.replace("\r", "").replace("\n", ""))
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -238,11 +208,17 @@ fun PolishScreen(
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
                         PolishField(
-                            label = "API key, kept on this phone (not needed for Ollama)",
-                            value = apiKeyDraft,
-                            placeholder = "sk-…",
+                            label = if (settings.transform.apiKey.trim().isNotEmpty()) {
+                                "API key · saved on this phone"
+                            } else {
+                                "API key, kept on this phone (not needed for Ollama)"
+                            },
+                            value = settings.transform.apiKey,
+                            placeholder = "Paste key…",
                             masked = !showApiKey,
-                            onValueChange = { apiKeyDraft = it },
+                            onValueChange = { value ->
+                                updateTransform(apiKey = value.replace("\r", "").replace("\n", ""))
+                            },
                         )
                     }
                     Spacer(Modifier.width(8.dp))

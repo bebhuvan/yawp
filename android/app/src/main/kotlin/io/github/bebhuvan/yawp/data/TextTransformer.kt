@@ -36,8 +36,74 @@ data class TransformPreset(
 object TextTransformer {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 60_000
+    private const val AUTO_CLEAN_CONNECT_TIMEOUT_MS = 2_500
+    private const val AUTO_CLEAN_READ_TIMEOUT_MS = 4_500
     private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
     private const val MAX_ERROR_BYTES = 256 * 1024
+
+    private const val AUTO_CLEAN_BASE_INSTRUCTION =
+        "You clean up raw speech-to-text transcripts for a voice keyboard. " +
+            "The speaker may use non-US or Indian English accents, proper names, or technical terms " +
+            "that the speech recognizer phonetically mangled into unrelated words. " +
+            "Fix phonetic mishearings using sentence context, restore proper names and technical terms, " +
+            "fix punctuation (including question marks) and capitalization, and remove verbal fillers " +
+            "and mid-sentence false starts. " +
+            "Keep the speaker's exact wording, tone, and meaning. " +
+            "Do not add new ideas, explanations, markdown, or surrounding quotes. " +
+            "Return only the cleaned text."
+
+    fun buildAutoCleanInstruction(vocabulary: List<String>): String {
+        val terms = vocabulary
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (terms.isEmpty()) return AUTO_CLEAN_BASE_INSTRUCTION
+        return buildString {
+            append(AUTO_CLEAN_BASE_INSTRUCTION)
+            append("\n\nPersonal vocabulary (prefer these spellings when phonetically close in context):\n")
+            append(terms.joinToString(", "))
+        }
+    }
+
+    fun canAutoClean(config: TransformConfig): Boolean {
+        val base = config.baseUrl.trim()
+        val model = config.model.trim()
+        if (base.isEmpty() || model.isEmpty()) return false
+        return isLocalHttp(base) || config.apiKey.trim().isNotEmpty()
+    }
+
+    fun autoClean(
+        config: TransformConfig,
+        text: String,
+        vocabulary: List<String>,
+        connectTimeoutMs: Int = AUTO_CLEAN_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = AUTO_CLEAN_READ_TIMEOUT_MS,
+    ): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return trimmed
+        val instruction = buildAutoCleanInstruction(vocabulary)
+        val cleaned = run(
+            config = config,
+            instruction = instruction,
+            text = trimmed,
+            connectTimeoutMs = connectTimeoutMs,
+            readTimeoutMs = readTimeoutMs,
+            temperature = 0.0,
+            disableReasoning = true,
+        ).trim()
+        return acceptAutoCleanOutput(raw = trimmed, cleaned = cleaned)
+    }
+
+    /**
+     * Guardrail against empty or runaway model replies (e.g. answering a dictated question
+     * instead of cleaning it): rejects blank output or replies > 3x + 80 chars of the input.
+     */
+    internal fun acceptAutoCleanOutput(raw: String, cleaned: String): String {
+        if (cleaned.isEmpty()) return raw
+        val maxLen = raw.length * 3 + 80
+        if (cleaned.length > maxLen) return raw
+        return cleaned
+    }
 
     fun defaultPresets(): List<TransformPreset> = listOf(
         TransformPreset(
@@ -65,7 +131,15 @@ object TextTransformer {
         ),
     )
 
-    fun run(config: TransformConfig, instruction: String, text: String): String {
+    fun run(
+        config: TransformConfig,
+        instruction: String,
+        text: String,
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
+        temperature: Double? = null,
+        disableReasoning: Boolean = false,
+    ): String {
         if (text.trim().isEmpty()) {
             throw IOException("There is no text to polish")
         }
@@ -75,7 +149,14 @@ object TextTransformer {
             throw IOException("Set a model name in Preferences › Polish")
         }
         val key = config.apiKey.trim().takeIf { it.isNotEmpty() }
-        val payload = buildChatRequest(model, instruction, text)
+        val payload = buildChatRequest(
+            model = model,
+            instruction = instruction,
+            text = text,
+            endpoint = endpoint,
+            temperature = temperature,
+            disableReasoning = disableReasoning,
+        )
 
         val local = isLocalHttp(endpoint)
         val conn = (URL(endpoint).openConnection() as? HttpURLConnection)
@@ -86,8 +167,8 @@ object TextTransformer {
         }
         conn.requestMethod = "POST"
         conn.instanceFollowRedirects = false
-        conn.connectTimeout = CONNECT_TIMEOUT_MS
-        conn.readTimeout = READ_TIMEOUT_MS
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
         conn.setRequestProperty("User-Agent", "yawp-android/0.1.0")
@@ -175,29 +256,47 @@ object TextTransformer {
         return out.toString(Charsets.UTF_8.name())
     }
 
-    internal fun buildChatRequest(model: String, instruction: String, text: String): String {
-        val body = JsonObject(
-            mapOf(
-                "model" to JsonPrimitive(model),
-                "messages" to JsonArray(
-                    listOf(
-                        JsonObject(
-                            mapOf(
-                                "role" to JsonPrimitive("system"),
-                                "content" to JsonPrimitive(instruction),
-                            ),
-                        ),
-                        JsonObject(
-                            mapOf(
-                                "role" to JsonPrimitive("user"),
-                                "content" to JsonPrimitive(text),
-                            ),
-                        ),
+    internal fun buildChatRequest(
+        model: String,
+        instruction: String,
+        text: String,
+        endpoint: String = "",
+        temperature: Double? = null,
+        disableReasoning: Boolean = false,
+    ): String {
+        val fields = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
+        fields["model"] = JsonPrimitive(model)
+        if (temperature != null) {
+            fields["temperature"] = JsonPrimitive(temperature)
+        }
+        if (disableReasoning) {
+            val lowerEndpoint = endpoint.lowercase()
+            when {
+                lowerEndpoint.contains("generativelanguage.googleapis.com") -> {
+                    fields["reasoning_effort"] = JsonPrimitive("none")
+                }
+                lowerEndpoint.contains("openrouter.ai") -> {
+                    fields["reasoning"] = JsonObject(mapOf("effort" to JsonPrimitive("none")))
+                }
+            }
+        }
+        fields["messages"] = JsonArray(
+            listOf(
+                JsonObject(
+                    mapOf(
+                        "role" to JsonPrimitive("system"),
+                        "content" to JsonPrimitive(instruction),
+                    ),
+                ),
+                JsonObject(
+                    mapOf(
+                        "role" to JsonPrimitive("user"),
+                        "content" to JsonPrimitive(text),
                     ),
                 ),
             ),
         )
-        return Json.encodeToString(JsonObject.serializer(), body)
+        return Json.encodeToString(JsonObject.serializer(), JsonObject(fields))
     }
 
     internal fun parseChatResponse(raw: String): String {

@@ -7,20 +7,24 @@ package io.github.bebhuvan.yawp.core
 class ChunkedAudioBuffer(
     private val chunkSize: Int = SAMPLE_RATE,
 ) {
-    private val chunks = ArrayList<FloatArray>()
+    private val chunks = ArrayDeque<FloatArray>()
     private var tailOffset = 0
+    var baseSample: Int = 0
+        private set
     var totalSamples: Int = 0
         private set
+
+    fun retainedSamples(): Int = totalSamples - baseSample
 
     fun append(samples: FloatArray, count: Int = samples.size) {
         var srcOffset = 0
         val limit = count.coerceIn(0, samples.size)
         while (srcOffset < limit) {
             if (chunks.isEmpty() || tailOffset == chunkSize) {
-                chunks.add(FloatArray(chunkSize))
+                chunks.addLast(FloatArray(chunkSize))
                 tailOffset = 0
             }
-            val current = chunks[chunks.lastIndex]
+            val current = chunks.last()
             val toCopy = minOf(chunkSize - tailOffset, limit - srcOffset)
             System.arraycopy(samples, srcOffset, current, tailOffset, toCopy)
             tailOffset += toCopy
@@ -29,8 +33,24 @@ class ChunkedAudioBuffer(
         }
     }
 
+    /**
+     * Releases complete leading chunks strictly before [sampleIndex] so long recordings keep
+     * bounded RAM while preserving global sample offsets for [slice].
+     */
+    fun discardBefore(sampleIndex: Int) {
+        val target = sampleIndex.coerceIn(baseSample, totalSamples)
+        val fullChunksToDrop = (target - baseSample) / chunkSize
+        if (fullChunksToDrop <= 0) return
+        val dropCount = minOf(fullChunksToDrop, chunks.size)
+        repeat(dropCount) { chunks.removeFirst() }
+        baseSample += dropCount * chunkSize
+        if (chunks.isEmpty()) {
+            tailOffset = 0
+        }
+    }
+
     fun slice(fromSample: Int, toSample: Int): FloatArray {
-        val from = fromSample.coerceIn(0, totalSamples)
+        val from = fromSample.coerceIn(baseSample, totalSamples)
         val to = toSample.coerceIn(from, totalSamples)
         val length = to - from
         if (length == 0) return FloatArray(0)
@@ -40,8 +60,9 @@ class ChunkedAudioBuffer(
         var remaining = length
         var pos = from
         while (remaining > 0) {
-            val chunkIdx = pos / chunkSize
-            val inChunk = pos % chunkSize
+            val relative = pos - baseSample
+            val chunkIdx = relative / chunkSize
+            val inChunk = relative % chunkSize
             val copyLen = minOf(chunkSize - inChunk, remaining)
             System.arraycopy(chunks[chunkIdx], inChunk, out, dst, copyLen)
             dst += copyLen
@@ -51,10 +72,11 @@ class ChunkedAudioBuffer(
         return out
     }
 
-    fun toFloatArray(): FloatArray = slice(0, totalSamples)
+    fun toFloatArray(): FloatArray = slice(baseSample, totalSamples)
 
     fun clear() {
         chunks.clear()
+        baseSample = 0
         tailOffset = 0
         totalSamples = 0
     }

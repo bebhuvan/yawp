@@ -57,6 +57,8 @@ class PersistenceStoresTest {
             threads = 6,
             appearance = Appearance.DARK,
             replacements = listOf(WordReplacement("handy hex", "Handy, Hex")),
+            vocabulary = listOf("Bhuvan", "Bengaluru"),
+            autoClean = true,
             sounds = false,
             spokenCommands = false,
             dropFillers = true,
@@ -199,6 +201,72 @@ class PersistenceStoresTest {
     }
 
     @Test
+    fun finalDecodePlannerRedecodesSplitUtterancesUpToThirtySecondsOnly() {
+        val thirtySec = LivePhrasePlanner.WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES
+
+        assertTrue(!LivePhrasePlanner.shouldDiscardDecodedAudio(thirtySec))
+        assertTrue(LivePhrasePlanner.shouldDiscardDecodedAudio(thirtySec + 1))
+
+        // Single phrase (either live or pending) avoids redundant re-decode.
+        assertEquals(
+            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
+            LivePhrasePlanner.planFinalDecode(
+                baseSample = 0,
+                totalSamples = 64_000,
+                alreadyDecodedPhrases = 0,
+                pendingSegments = 1,
+            ),
+        )
+        assertEquals(
+            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
+            LivePhrasePlanner.planFinalDecode(
+                baseSample = 0,
+                totalSamples = 64_000,
+                alreadyDecodedPhrases = 1,
+                pendingSegments = 0,
+            ),
+        )
+        // Multi-phrase split within 30 s triggers one clean whole-utterance decode.
+        assertEquals(
+            LivePhrasePlanner.FinalDecodeAction.DECODE_WHOLE_UTTERANCE,
+            LivePhrasePlanner.planFinalDecode(
+                baseSample = 0,
+                totalSamples = 160_000,
+                alreadyDecodedPhrases = 1,
+                pendingSegments = 1,
+            ),
+        )
+        assertEquals(
+            LivePhrasePlanner.FinalDecodeAction.DECODE_WHOLE_UTTERANCE,
+            LivePhrasePlanner.planFinalDecode(
+                baseSample = 0,
+                totalSamples = thirtySec,
+                alreadyDecodedPhrases = 3,
+                pendingSegments = 0,
+            ),
+        )
+        // Recordings past 30 s or with evicted prefix stay on incremental VAD chunks.
+        assertEquals(
+            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
+            LivePhrasePlanner.planFinalDecode(
+                baseSample = 0,
+                totalSamples = thirtySec + 1,
+                alreadyDecodedPhrases = 3,
+                pendingSegments = 1,
+            ),
+        )
+        assertEquals(
+            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
+            LivePhrasePlanner.planFinalDecode(
+                baseSample = 16_000,
+                totalSamples = 160_000,
+                alreadyDecodedPhrases = 2,
+                pendingSegments = 1,
+            ),
+        )
+    }
+
+    @Test
     fun crashedSpoolRecoversIntoPlayableWav() {
         val dir = temp.newFolder("spool")
         val store = UnfinishedStore(dir)
@@ -270,5 +338,59 @@ class PersistenceStoresTest {
         assertEquals(0, store.recoverSpools())
         val remainingSpools = dir.listFiles { f -> f.name.endsWith(".pcm") }.orEmpty()
         assertEquals(1, remainingSpools.size)
+    }
+
+    @Test
+    fun chunkedAudioBufferEvictsDecodedPrefixAndPreservesGlobalOffsets() {
+        val buffer = ChunkedAudioBuffer(chunkSize = 100)
+        buffer.append(FloatArray(350) { it.toFloat() })
+        assertEquals(350, buffer.totalSamples)
+        assertEquals(350, buffer.retainedSamples())
+
+        // Discarding before 240 drops the first two full chunks (0..199) and keeps 200..349.
+        buffer.discardBefore(240)
+        assertEquals(200, buffer.baseSample)
+        assertEquals(150, buffer.retainedSamples())
+
+        val slice = buffer.slice(240, 320)
+        assertEquals(80, slice.size)
+        for (i in slice.indices) {
+            assertEquals((240 + i).toFloat(), slice[i], 0.0001f)
+        }
+
+        // Appending after eviction continues seamlessly at global index 350.
+        buffer.append(FloatArray(50) { (350 + it).toFloat() })
+        assertEquals(400, buffer.totalSamples)
+        val tail = buffer.slice(340, 400)
+        assertEquals(60, tail.size)
+        for (i in tail.indices) {
+            assertEquals((340 + i).toFloat(), tail[i], 0.0001f)
+        }
+
+        // Discarding all chunks resets cleanly when exact multiple.
+        buffer.discardBefore(400)
+        assertEquals(400, buffer.baseSample)
+        assertEquals(0, buffer.retainedSamples())
+        buffer.append(FloatArray(10) { (400 + it).toFloat() })
+        assertEquals(410, buffer.totalSamples)
+        assertEquals(405f, buffer.slice(405, 406)[0], 0.0001f)
+    }
+
+    @Test
+    fun keepFromSpoolStreamsToWavAndRemovesSpool() {
+        val dir = temp.newFolder("spool-keep")
+        val store = UnfinishedStore(dir)
+        val spool = store.startSpool(1_800_000_002L)
+        val samples = FloatArray(40_000) { i -> ((i % 200).toFloat() / 200f) - 0.5f }
+        spool.append(samples)
+
+        val saved = store.keepFromSpool(spool, 1_800_000_002L)
+        assertNotNull(saved)
+        assertTrue(!spool.pcmFile.exists())
+        val back = WavCodec.readWav16kMono(saved!!)
+        assertEquals(samples.size, back.size)
+        for (i in samples.indices) {
+            assertTrue(abs(back[i] - samples[i]) < 1e-3f)
+        }
     }
 }

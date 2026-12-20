@@ -72,11 +72,22 @@ class ModelInstallerTest {
             url = "https://example.com/custom-ok.tar.bz2",
         )
         val staging = File(modelsDir, ".fetch.custom-ok").apply { mkdirs() }
-        installer.installOne(goodAsset, staging, {}, AtomicBoolean(false))
+        val phases = LinkedHashSet<InstallPhase>()
+        installer.installOne(
+            asset = goodAsset,
+            staging = staging,
+            onBytes = { phases.add(InstallPhase.DOWNLOADING) },
+            cancel = AtomicBoolean(false),
+            onPhaseProgress = { phase, _, _ -> phases.add(phase) },
+        )
         staging.deleteRecursively()
 
         assertTrue(ModelCatalog.isInstalled(modelsDir, "custom-ok"))
         assertTrue(File(modelsDir, "custom-ok/tokens.txt").isFile)
+        assertEquals(
+            setOf(InstallPhase.DOWNLOADING, InstallPhase.VERIFYING, InstallPhase.UNPACKING),
+            phases,
+        )
 
         // Wrong checksum must throw and discard
         val badAsset = goodAsset.copy(

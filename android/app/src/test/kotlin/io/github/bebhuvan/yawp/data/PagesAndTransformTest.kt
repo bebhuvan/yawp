@@ -134,4 +134,59 @@ class PagesAndTransformTest {
             assertTrue("completionsUrl must reject $bad", failed)
         }
     }
+
+    @Test
+    fun autoCleanBuildsVocabularyPromptDisablesReasoningPerProviderAndGuardsOutput() {
+        val noVocab = TextTransformer.buildAutoCleanInstruction(emptyList())
+        assertTrue(!noVocab.contains("Personal vocabulary"))
+
+        val withVocab = TextTransformer.buildAutoCleanInstruction(
+            listOf(" Bhuvan ", "Bengaluru", "Bhuvan", "", "Karthik"),
+        )
+        assertTrue(withVocab.contains("Bhuvan, Bengaluru, Karthik"))
+
+        assertTrue(!TextTransformer.canAutoClean(TransformConfig(baseUrl = "https://api.deepseek.com/v1", model = "deepseek-chat", apiKey = "")))
+        assertTrue(TextTransformer.canAutoClean(TransformConfig(baseUrl = "https://api.deepseek.com/v1", model = "deepseek-chat", apiKey = "sk-test")))
+        assertTrue(TextTransformer.canAutoClean(TransformConfig(baseUrl = "http://127.0.0.1:11434/v1", model = "llama3.2", apiKey = "")))
+
+        val gemReq = Json.parseToJsonElement(
+            TextTransformer.buildChatRequest(
+                model = "gemini-flash-lite-latest",
+                instruction = "clean",
+                text = "hi",
+                endpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                temperature = 0.0,
+                disableReasoning = true,
+            ),
+        ).jsonObject
+        assertEquals("none", gemReq["reasoning_effort"]?.jsonPrimitive?.content)
+
+        val orReq = Json.parseToJsonElement(
+            TextTransformer.buildChatRequest(
+                model = "deepseek/deepseek-v4.1-flash",
+                instruction = "clean",
+                text = "hi",
+                endpoint = "https://openrouter.ai/api/v1/chat/completions",
+                temperature = 0.0,
+                disableReasoning = true,
+            ),
+        ).jsonObject
+        assertEquals("none", orReq["reasoning"]?.jsonObject?.get("effort")?.jsonPrimitive?.content)
+
+        val dsReq = Json.parseToJsonElement(
+            TextTransformer.buildChatRequest(
+                model = "deepseek-chat",
+                instruction = "clean",
+                text = "hi",
+                endpoint = "https://api.deepseek.com/v1/chat/completions",
+                temperature = 0.0,
+                disableReasoning = true,
+            ),
+        ).jsonObject
+        assertTrue("reasoning_effort" !in dsReq && "reasoning" !in dsReq)
+
+        assertEquals("raw text", TextTransformer.acceptAutoCleanOutput("raw text", ""))
+        assertEquals("hi", TextTransformer.acceptAutoCleanOutput("hi", "a".repeat(200)))
+        assertEquals("Hi Gemini.", TextTransformer.acceptAutoCleanOutput("hi jaminin", "Hi Gemini."))
+    }
 }

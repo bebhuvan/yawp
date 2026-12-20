@@ -37,6 +37,7 @@ import io.github.bebhuvan.yawp.data.Appearance
 import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.data.Keep
 import io.github.bebhuvan.yawp.data.Settings
+import io.github.bebhuvan.yawp.data.TextTransformer
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.core.ExportFormat
@@ -132,11 +133,32 @@ fun PreferencesScreen(
             )
             YawpLinkRow(
                 title = "Words",
-                value = when (val n = settings.replacements.size) {
-                    0 -> "None yet. Teach yawp names and terms it mishears"
-                    else -> Formatters.plural(n, "word") + " taught"
+                value = run {
+                    val vocab = settings.vocabulary.size
+                    val taught = settings.replacements.size
+                    when {
+                        vocab == 0 && taught == 0 -> "None yet. Teach yawp names and terms it mishears"
+                        vocab > 0 && taught > 0 -> "${Formatters.plural(vocab, "name")}, ${Formatters.plural(taught, "replacement")}"
+                        vocab > 0 -> "${Formatters.plural(vocab, "name")} in vocabulary"
+                        else -> Formatters.plural(taught, "word") + " taught"
+                    }
                 },
                 onClick = onOpenWords,
+            )
+            val autoCleanReady = TextTransformer.canAutoClean(settings.transform)
+            YawpSwitchRow(
+                title = "Auto-clean dictations",
+                detail = when {
+                    settings.autoClean && !autoCleanReady -> "Add your API key and model in Pages and Polish"
+                    settings.autoClean -> "Uses ${settings.transform.model} after you stop; falls back offline"
+                    else -> "Off. Tidies names, punctuation and questions with your AI model"
+                },
+                detailColor = if (settings.autoClean && !autoCleanReady) colors.coralText else null,
+                checked = settings.autoClean,
+                onCheckedChange = { on ->
+                    onUpdateSettings { it.copy(autoClean = on) }
+                    if (on && !autoCleanReady) onOpenPolish()
+                },
             )
             YawpSwitchRow(
                 title = "Spoken commands",

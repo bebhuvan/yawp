@@ -449,6 +449,7 @@ private fun YawpRoot(
 
                 YawpRoute.WORDS -> WordsScreen(
                     replacements = state.settings.replacements,
+                    vocabulary = state.settings.vocabulary,
                     onBack = ::popBack,
                     onUpdateSettings = coordinator::updateSettings,
                 )

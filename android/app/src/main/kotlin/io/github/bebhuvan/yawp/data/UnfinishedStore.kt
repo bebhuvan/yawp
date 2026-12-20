@@ -3,6 +3,7 @@ package io.github.bebhuvan.yawp.data
 import io.github.bebhuvan.yawp.core.WavCodec
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -44,6 +45,9 @@ class RecordingSpool private constructor(
             pending.reset()
         }
     }
+
+    val pcmFile: File
+        get() = file
 
     fun closeWithoutDeleting() {
         runCatching {
@@ -108,12 +112,15 @@ class UnfinishedStore(private val dir: File) {
             }
             val rest = name.removePrefix(".recording-").removeSuffix(".pcm")
             val at = rest.substringBefore('-').toLongOrNull() ?: continue
-            val raw = runCatching { file.readBytes() }.getOrNull() ?: continue
-            val evenLen = raw.size and 1.inv()
+            val rawLen = file.length()
+            if (rawLen > Int.MAX_VALUE.toLong()) {
+                continue
+            }
+            val evenLen = rawLen.toInt() and 1.inv()
             var deleteSpool = true
             if (evenLen >= MIN_RECOVER_BYTES) {
                 val header = wavHeader(evenLen)
-                if (runCatching { writeNewWav(at, header, raw, evenLen) }.isSuccess) {
+                if (runCatching { writeNewWavFromPcmFile(at, header, file, evenLen) }.isSuccess) {
                     recovered += 1
                 } else {
                     deleteSpool = false
@@ -124,6 +131,29 @@ class UnfinishedStore(private val dir: File) {
             }
         }
         return recovered
+    }
+
+    /**
+     * Finalizes an active [RecordingSpool] into a playable `<ts>.wav` by streaming directly from
+     * disk so recovering a long recording never allocates the whole audio buffer in RAM.
+     */
+    fun keepFromSpool(spool: RecordingSpool, atEpochSeconds: Long): File? {
+        spool.closeWithoutDeleting()
+        val file = spool.pcmFile
+        if (!file.isFile) return null
+        val rawLen = file.length()
+        if (rawLen > Int.MAX_VALUE.toLong()) {
+            return null
+        }
+        val evenLen = rawLen.toInt() and 1.inv()
+        if (evenLen < MIN_RECOVER_BYTES) {
+            runCatching { file.delete() }
+            return null
+        }
+        val header = wavHeader(evenLen)
+        val saved = writeNewWavFromPcmFile(atEpochSeconds, header, file, evenLen)
+        runCatching { file.delete() }
+        return saved
     }
 
     fun keep(samples: FloatArray, atEpochSeconds: Long): File? {
@@ -172,7 +202,8 @@ class UnfinishedStore(private val dir: File) {
         }
     }
 
-    private fun writeNewWav(at: Long, header: ByteArray, pcm: ByteArray, length: Int): File {
+    private fun writeNewWavFromPcmFile(at: Long, header: ByteArray, pcmFile: File, length: Int): File {
+        val copyBuf = ByteArray(65_536)
         for (attempt in 1 until 100) {
             val name = if (attempt == 1) "$at.wav" else "$at-$attempt.wav"
             val target = File(dir, name)
@@ -181,7 +212,16 @@ class UnfinishedStore(private val dir: File) {
             try {
                 FileOutputStream(tmp).use { out ->
                     out.write(header)
-                    out.write(pcm, 0, length)
+                    FileInputStream(pcmFile).use { input ->
+                        var remaining = length
+                        while (remaining > 0) {
+                            val toRead = minOf(copyBuf.size, remaining)
+                            val read = input.read(copyBuf, 0, toRead)
+                            if (read <= 0) break
+                            out.write(copyBuf, 0, read)
+                            remaining -= read
+                        }
+                    }
                     out.fd.sync()
                 }
                 try {

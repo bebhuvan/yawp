@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.ModelCatalog
+import io.github.bebhuvan.yawp.data.InstallPhase
 import io.github.bebhuvan.yawp.engine.DownloadProgress
 import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
@@ -213,6 +214,13 @@ private fun CuratedModelRow(
                 )
             }
             if (download != null) {
+                val pct = (download.fraction * 100f).toInt().coerceIn(0, 100)
+                val statusLabel = when (download.phase) {
+                    InstallPhase.DOWNLOADING ->
+                        "Downloading · ${Formatters.size(download.doneBytes)} / ${Formatters.size(download.totalBytes)}"
+                    InstallPhase.VERIFYING -> "Checking fingerprint · $pct%"
+                    InstallPhase.UNPACKING -> "Unpacking · $pct%"
+                }
                 Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier
@@ -228,6 +236,12 @@ private fun CuratedModelRow(
                             .background(colors.ink),
                     )
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = statusLabel,
+                    fontSize = 12.sp,
+                    color = colors.dim,
+                )
             }
         }
 

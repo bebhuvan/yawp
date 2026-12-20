@@ -725,7 +725,7 @@ private fun FloatingCapsuleContent(
 
     if (!expanded) {
         // Waiting: the yawp mark on a small ink circle at the edge (DECISIONS.md D40).
-        // Tap = hands-free listening, Hold (>= 320ms still) = push-to-talk, Drag = reposition.
+        // Tap = hands-free listening, Hold (>= 220ms still) = push-to-talk, Drag = reposition.
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -735,6 +735,7 @@ private fun FloatingCapsuleContent(
                 .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape)
                 .pointerInput(Unit) {
                     val slop = viewConfiguration.touchSlop
+                    val holdThresholdMs = 220L
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val downTime = System.currentTimeMillis()
@@ -744,7 +745,18 @@ private fun FloatingCapsuleContent(
                         var holdStarted = false
 
                         while (true) {
-                            val event = awaitPointerEvent()
+                            val event = if (!dragging && !holdStarted) {
+                                val remaining = (holdThresholdMs - (System.currentTimeMillis() - downTime))
+                                    .coerceAtLeast(1L)
+                                withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                            } else {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                holdStarted = true
+                                latestOnPressDown()
+                                continue
+                            }
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             val delta = change.positionChange()
                             totalDx += delta.x
@@ -758,7 +770,7 @@ private fun FloatingCapsuleContent(
                                     change.consume()
                                     latestOnDragBy(delta.x, delta.y)
                                 }
-                            } else if (!holdStarted && System.currentTimeMillis() - downTime >= 320L) {
+                            } else if (!holdStarted && System.currentTimeMillis() - downTime >= holdThresholdMs) {
                                 holdStarted = true
                                 latestOnPressDown()
                             }

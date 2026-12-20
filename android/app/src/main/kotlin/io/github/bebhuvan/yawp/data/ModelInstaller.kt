@@ -8,13 +8,21 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
+
+enum class InstallPhase {
+    DOWNLOADING,
+    VERIFYING,
+    UNPACKING,
+}
 
 interface DownloadTransport {
     fun download(
@@ -109,6 +117,9 @@ class ModelInstaller(
         name: String,
         onProgress: (doneBytes: Long, totalBytes: Long) -> Unit,
         cancel: AtomicBoolean,
+        onPhaseProgress: (phase: InstallPhase, doneBytes: Long, totalBytes: Long) -> Unit = { phase, done, total ->
+            if (phase == InstallPhase.DOWNLOADING) onProgress(done, total)
+        },
     ) {
         synchronized(installLock) {
             if (!modelsDir.exists() && !modelsDir.mkdirs()) {
@@ -148,15 +159,18 @@ class ModelInstaller(
                     installOne(
                         asset = asset,
                         staging = staging,
-                        onBytes = { assetBytes -> onProgress(doneBytes + assetBytes, totalBytes) },
+                        onBytes = { assetBytes ->
+                            onPhaseProgress(InstallPhase.DOWNLOADING, doneBytes + assetBytes, totalBytes)
+                        },
                         cancel = cancel,
+                        onPhaseProgress = onPhaseProgress,
                     )
                 } finally {
                     staging.deleteRecursively()
                 }
                 doneBytes += asset.bytes
             }
-            onProgress(totalBytes, totalBytes)
+            onPhaseProgress(InstallPhase.UNPACKING, totalBytes, totalBytes)
         }
     }
 
@@ -181,6 +195,7 @@ class ModelInstaller(
         staging: File,
         onBytes: (Long) -> Unit,
         cancel: AtomicBoolean,
+        onPhaseProgress: (phase: InstallPhase, doneBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
     ) {
         val fileName = asset.url.substringAfterLast('/')
             .takeIf { it.isNotEmpty() && it != ".." }
@@ -189,7 +204,11 @@ class ModelInstaller(
         transport.download(asset.url, downloaded, onBytes, cancel)
         checkCancelled(cancel)
 
-        val actualSha = sha256(downloaded)
+        val archiveBytes = downloaded.length().coerceAtLeast(1L)
+        onPhaseProgress(InstallPhase.VERIFYING, 0L, archiveBytes)
+        val actualSha = sha256(downloaded, cancel) { hashed ->
+            onPhaseProgress(InstallPhase.VERIFYING, hashed, archiveBytes)
+        }
         if (!actualSha.equals(asset.sha256, ignoreCase = true)) {
             downloaded.delete()
             throw IOException(
@@ -202,7 +221,10 @@ class ModelInstaller(
         if (!unpacked.mkdirs()) throw IOException("Cannot create unpack directory")
 
         val readyDir = if (fileName.contains(".tar.")) {
-            extractTarBz2Safely(downloaded, unpacked, cancel)
+            onPhaseProgress(InstallPhase.UNPACKING, 0L, archiveBytes)
+            extractTarBz2Safely(downloaded, unpacked, cancel) { compressedRead ->
+                onPhaseProgress(InstallPhase.UNPACKING, compressedRead, archiveBytes)
+            }
             downloaded.delete()
             singleDirectory(unpacked)
         } else {
@@ -231,10 +253,16 @@ class ModelInstaller(
         }
     }
 
-    internal fun extractTarBz2Safely(archive: File, destRoot: File, cancel: AtomicBoolean) {
+    internal fun extractTarBz2Safely(
+        archive: File,
+        destRoot: File,
+        cancel: AtomicBoolean,
+        onCompressedBytes: (Long) -> Unit = {},
+    ) {
         val canonicalRoot = destRoot.canonicalFile
         FileInputStream(archive).use { fis ->
-            BufferedInputStream(fis).use { bis ->
+            val counting = CountingInputStream(fis, onCompressedBytes)
+            BufferedInputStream(counting, 65_536).use { bis ->
                 BZip2CompressorInputStream(bis).use { bz ->
                     TarArchiveInputStream(bz).use { tar ->
                         while (true) {
@@ -305,17 +333,50 @@ class ModelInstaller(
             }
         }
 
-        fun sha256(file: File): String {
+        fun sha256(
+            file: File,
+            cancel: AtomicBoolean? = null,
+            onBytes: (Long) -> Unit = {},
+        ): String {
             val digest = MessageDigest.getInstance("SHA-256")
+            var total = 0L
             FileInputStream(file).use { input ->
                 val buf = ByteArray(65_536)
                 while (true) {
+                    if (cancel?.get() == true) throw InterruptedIOException("cancelled")
                     val read = input.read(buf)
                     if (read <= 0) break
                     digest.update(buf, 0, read)
+                    total += read
+                    onBytes(total)
                 }
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
+    }
+}
+
+private class CountingInputStream(
+    input: InputStream,
+    private val onTotal: (Long) -> Unit,
+) : FilterInputStream(input) {
+    private var total = 0L
+
+    override fun read(): Int {
+        val b = super.read()
+        if (b >= 0) {
+            total += 1L
+            onTotal(total)
+        }
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) {
+            total += n
+            onTotal(total)
+        }
+        return n
     }
 }

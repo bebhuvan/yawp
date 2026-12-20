@@ -18,6 +18,7 @@ import io.github.bebhuvan.yawp.core.TextProcessor
 import io.github.bebhuvan.yawp.core.WavCodec
 import io.github.bebhuvan.yawp.data.FilePagesRepository
 import io.github.bebhuvan.yawp.data.HistoryStore
+import io.github.bebhuvan.yawp.data.InstallPhase
 import io.github.bebhuvan.yawp.data.Keep
 import io.github.bebhuvan.yawp.data.ModelInstaller
 import io.github.bebhuvan.yawp.data.PagesRepository
@@ -57,6 +58,7 @@ sealed interface EngineStatus {
 data class DownloadProgress(
     val doneBytes: Long,
     val totalBytes: Long,
+    val phase: InstallPhase = InstallPhase.DOWNLOADING,
 ) {
     val fraction: Float
         get() = if (totalBytes > 0L) (doneBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -160,6 +162,7 @@ class YawpEngineCoordinator(private val context: Context) {
         val audio = ChunkedAudioBuffer()
         val text = StringBuilder()
         var decodedUntil = 0
+        var decodedPhraseCount = 0
         var fault: String? = null
         var decodeError: String? = null
         var stoppedByCap = false
@@ -357,13 +360,19 @@ class YawpEngineCoordinator(private val context: Context) {
         }
         detector.acceptWaveform(samples)
         decodeCompletedPhrases(session, rec, detector, livePreview = true)
+        if (LivePhrasePlanner.shouldDiscardDecodedAudio(session.audio.totalSamples)) {
+            session.audio.discardBefore(session.decodedUntil)
+        }
+        if (session.audio.retainedSamples() > MAX_RETAINED_UNDECODED_SAMPLES) {
+            session.audio.discardBefore(session.audio.totalSamples - MAX_RETAINED_UNDECODED_SAMPLES)
+        }
 
         if (!session.stoppedByCap &&
             prevSamples < MAX_RECORDING_SAMPLES &&
             session.audio.totalSamples >= MAX_RECORDING_SAMPLES
         ) {
             session.stoppedByCap = true
-            _toasts.trySend("Recording reached 10-minute limit and stopped")
+            _toasts.trySend("Recording reached 60-minute limit and stopped")
             stopDictation(overrideAsNote = session.isNote)
         }
     }
@@ -405,7 +414,7 @@ class YawpEngineCoordinator(private val context: Context) {
             else -> {
                 runCatching {
                     detector.flush()
-                    decodeCompletedPhrases(session, rec, detector, livePreview = false)
+                    finishSessionDecoding(session, rec, detector)
                     decodeQuietSpeechFallbackIfNeeded(session, rec)
                     session.decodeError?.let { throw IOException(it) }
                     session.text.toString()
@@ -421,23 +430,28 @@ class YawpEngineCoordinator(private val context: Context) {
                 spokenCommands = currentSettings.spokenCommands,
                 dropFillers = currentSettings.dropFillers,
             )
-            val displayText = tidied.trim()
-            val typingText = TextProcessor.forTyping(tidied)
-
-            if (displayText.isNotEmpty() && (isNote || currentSettings.keep != Keep.NOTHING)) {
-                val nowSec = System.currentTimeMillis() / 1000L
+            val localDisplay = tidied.trim()
+            val cleaned = if (localDisplay.isNotEmpty() &&
+                currentSettings.autoClean &&
+                TextTransformer.canAutoClean(currentSettings.transform)
+            ) {
                 runCatching {
-                    historyStore.add(
-                        at = nowSec,
-                        seconds = seconds,
-                        model = modelName,
-                        text = displayText,
-                        starred = isNote,
+                    TextTransformer.autoClean(
+                        config = currentSettings.transform,
+                        text = localDisplay,
+                        vocabulary = currentSettings.vocabulary,
                     )
-                    historyStore.prune(currentSettings.keep, nowSec)
-                }
-                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                }.onFailure { err ->
+                    val msg = err.message.orEmpty()
+                    if (msg.contains("(401)") || msg.contains("(403)")) {
+                        _toasts.trySend("Auto-clean key rejected; used local transcript")
+                    }
+                }.getOrDefault(localDisplay)
+            } else {
+                localDisplay
             }
+            val displayText = cleaned.trim()
+            val typingText = TextProcessor.forTyping(cleaned)
 
             _state.update {
                 it.copy(
@@ -446,7 +460,6 @@ class YawpEngineCoordinator(private val context: Context) {
                     lastDictationText = displayText.ifEmpty { it.lastDictationText },
                 )
             }
-            session.spool?.discard()
             val outcome = DictationOutcome(
                 text = displayText,
                 typingText = typingText,
@@ -454,10 +467,39 @@ class YawpEngineCoordinator(private val context: Context) {
                 model = modelName,
                 isNote = isNote,
             )
+            // Deliver text to the caller before disk I/O so typing/injection feels instant.
             onMain { session.callbacks.onFinished(outcome) }
+
+            val spoolToDiscard = session.spool
+            session.spool = null
+            val shouldSaveHistory = displayText.isNotEmpty() && (isNote || currentSettings.keep != Keep.NOTHING)
+            val nowSec = System.currentTimeMillis() / 1000L
+            settingsExecutor.execute {
+                spoolToDiscard?.discard()
+                if (shouldSaveHistory) {
+                    runCatching {
+                        historyStore.add(
+                            at = nowSec,
+                            seconds = seconds,
+                            model = modelName,
+                            text = displayText,
+                            starred = isNote,
+                        )
+                        historyStore.prune(currentSettings.keep, nowSec)
+                    }
+                    _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                }
+            }
         }.onFailure { err ->
-            val savedPath = keepUnfinishedAudio(session.audio.toFloatArray())
-            session.spool?.discard()
+            val spool = session.spool
+            session.spool = null
+            val savedPath = if (spool != null) {
+                runCatching {
+                    unfinishedStore.keepFromSpool(spool, System.currentTimeMillis() / 1000L)
+                }.getOrNull() ?: keepUnfinishedAudio(session.audio.toFloatArray())
+            } else {
+                keepUnfinishedAudio(session.audio.toFloatArray())
+            }
             val reason = err.message ?: "Could not transcribe recording"
             val userReason = if (savedPath != null) {
                 "$reason. Audio kept under Unfinished recordings."
@@ -477,6 +519,48 @@ class YawpEngineCoordinator(private val context: Context) {
         applyPendingReloadIfIdle()
     }
 
+    private fun finishSessionDecoding(
+        session: ActiveSession,
+        rec: OfflineRecognizer,
+        detector: Vad,
+    ) {
+        val pendingEnds = drainSegmentEnds(detector)
+        val action = LivePhrasePlanner.planFinalDecode(
+            baseSample = session.audio.baseSample,
+            totalSamples = session.audio.totalSamples,
+            alreadyDecodedPhrases = session.decodedPhraseCount,
+            pendingSegments = pendingEnds.size,
+        )
+        if (action == LivePhrasePlanner.FinalDecodeAction.DECODE_WHOLE_UTTERANCE) {
+            val fullAudio = session.audio.toFloatArray()
+            session.decodedUntil = session.audio.totalSamples
+            try {
+                val wholeText = transcribeSlice(rec, fullAudio).trim()
+                if (wholeText.isNotEmpty()) {
+                    session.text.clear()
+                    session.text.append(wholeText)
+                    session.decodeError = null
+                }
+            } catch (e: Throwable) {
+                session.decodeError = e.message ?: "Decoding failed"
+            }
+            return
+        }
+        for (segEnd in pendingEnds) {
+            decodeSegmentRange(session, rec, segEnd, livePreview = false)
+        }
+    }
+
+    private fun drainSegmentEnds(detector: Vad): List<Int> {
+        val ends = ArrayList<Int>()
+        while (!detector.empty()) {
+            val segment = detector.front()
+            ends.add(segment.start.toInt() + segment.samples.size)
+            detector.pop()
+        }
+        return ends
+    }
+
     private fun decodeCompletedPhrases(
         session: ActiveSession,
         rec: OfflineRecognizer,
@@ -487,35 +571,47 @@ class YawpEngineCoordinator(private val context: Context) {
             val segment = detector.front()
             val segEnd = segment.start.toInt() + segment.samples.size
             detector.pop()
+            decodeSegmentRange(session, rec, segEnd, livePreview)
+        }
+    }
 
-            val range = LivePhrasePlanner.nextContiguousRange(
-                segmentEndSample = segEnd,
-                totalSamples = session.audio.totalSamples,
-                decodedUntil = session.decodedUntil,
-            ) ?: continue
+    private fun decodeSegmentRange(
+        session: ActiveSession,
+        rec: OfflineRecognizer,
+        segEnd: Int,
+        livePreview: Boolean,
+    ) {
+        val range = LivePhrasePlanner.nextContiguousRange(
+            segmentEndSample = segEnd,
+            totalSamples = session.audio.totalSamples,
+            decodedUntil = session.decodedUntil,
+        ) ?: return
 
-            if (session.decodeError != null) {
-                session.decodedUntil = range.last + 1
-                continue
-            }
-
-            val slice = session.audio.slice(range.first, range.last + 1)
+        if (session.decodeError != null) {
             session.decodedUntil = range.last + 1
+            return
+        }
 
-            try {
-                val phraseText = transcribeSlice(rec, slice)
-                if (phraseText.isNotBlank()) {
-                    if (session.text.isNotEmpty()) session.text.append(' ')
-                    session.text.append(phraseText.trim())
-                    if (livePreview) {
-                        val preview = session.text.toString()
-                        _state.update { it.copy(livePreview = preview) }
-                        onMain { session.callbacks.onLivePreview(preview) }
-                    }
+        val slice = session.audio.slice(range.first, range.last + 1)
+        session.decodedUntil = range.last + 1
+        session.decodedPhraseCount += 1
+        if (LivePhrasePlanner.shouldDiscardDecodedAudio(session.audio.totalSamples)) {
+            session.audio.discardBefore(session.decodedUntil)
+        }
+
+        try {
+            val phraseText = transcribeSlice(rec, slice)
+            if (phraseText.isNotBlank()) {
+                if (session.text.isNotEmpty()) session.text.append(' ')
+                session.text.append(phraseText.trim())
+                if (livePreview) {
+                    val preview = session.text.toString()
+                    _state.update { it.copy(livePreview = preview) }
+                    onMain { session.callbacks.onLivePreview(preview) }
                 }
-            } catch (e: Throwable) {
-                session.decodeError = e.message ?: "Decoding failed"
             }
+        } catch (e: Throwable) {
+            session.decodeError = e.message ?: "Decoding failed"
         }
     }
 
@@ -553,21 +649,32 @@ class YawpEngineCoordinator(private val context: Context) {
             _state.update { it.copy(status = EngineStatus.Transcribing) }
             runCatching {
                 val samples = WavCodec.readWav16kMono(recording.file)
-                detector.reset()
                 val session = ActiveSession(isNote = true, callbacks = NoopCallbacks)
-                var offset = 0
-                val step = 1600
-                while (offset < samples.size) {
-                    val count = minOf(step, samples.size - offset)
-                    val chunk = samples.copyOfRange(offset, offset + count)
-                    session.audio.append(chunk)
-                    detector.acceptWaveform(chunk)
-                    decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                    offset += count
+                if (samples.isNotEmpty() &&
+                    samples.size <= LivePhrasePlanner.WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES
+                ) {
+                    if (LivePhrasePlanner.hasAudibleEnergy(samples)) {
+                        val wholeText = transcribeSlice(rec, samples).trim()
+                        if (wholeText.isNotEmpty()) {
+                            session.text.append(wholeText)
+                        }
+                    }
+                } else {
+                    detector.reset()
+                    var offset = 0
+                    val step = 1600
+                    while (offset < samples.size) {
+                        val count = minOf(step, samples.size - offset)
+                        val chunk = samples.copyOfRange(offset, offset + count)
+                        session.audio.append(chunk)
+                        detector.acceptWaveform(chunk)
+                        decodeCompletedPhrases(session, rec, detector, livePreview = false)
+                        offset += count
+                    }
+                    detector.flush()
+                    finishSessionDecoding(session, rec, detector)
+                    decodeQuietSpeechFallbackIfNeeded(session, rec)
                 }
-                detector.flush()
-                decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                decodeQuietSpeechFallbackIfNeeded(session, rec)
                 session.decodeError?.let { throw IOException(it) }
 
                 val currentSettings = _state.value.settings
@@ -709,17 +816,24 @@ class YawpEngineCoordinator(private val context: Context) {
         downloadExecutor.execute {
             var error: String? = null
             var lastProgressEmitMs = 0L
+            var lastPhase: InstallPhase? = null
             try {
                 installer.install(
                     name = name,
-                    onProgress = { done, total ->
+                    onProgress = { _, _ -> },
+                    cancel = cancel,
+                    onPhaseProgress = { phase, done, total ->
                         val nowMs = System.currentTimeMillis()
-                        if (done >= total || nowMs - lastProgressEmitMs >= 100L) {
+                        val phaseChanged = phase != lastPhase
+                        if (phaseChanged || done >= total || nowMs - lastProgressEmitMs >= 100L) {
                             lastProgressEmitMs = nowMs
+                            lastPhase = phase
                             _state.update { state ->
                                 if (name in state.downloads) {
                                     state.copy(
-                                        downloads = state.downloads + (name to DownloadProgress(done, total)),
+                                        downloads = state.downloads + (
+                                            name to DownloadProgress(done, total, phase)
+                                            ),
                                     )
                                 } else {
                                     state
@@ -727,7 +841,6 @@ class YawpEngineCoordinator(private val context: Context) {
                             }
                         }
                     },
-                    cancel = cancel,
                 )
             } catch (_: InterruptedIOException) {
                 error = null
@@ -910,7 +1023,7 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
             worker.execute {
                 if (activeSession == null && recognizer != null) {
                     releaseEngine()
@@ -1173,6 +1286,7 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     companion object {
-        const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 600 // 10 minutes
+        const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 3600 // 60 minutes
+        private const val MAX_RETAINED_UNDECODED_SAMPLES = WavCodec.SAMPLE_RATE * 60
     }
 }

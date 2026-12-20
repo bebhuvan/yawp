@@ -57,10 +57,13 @@ data class Settings(
     val model: String = ModelCatalog.DEFAULT_MODEL,
     val keep: Keep = Keep.MONTH,
     @SerialName("pause_seconds")
-    val pauseSeconds: Float = 0.4f,
+    val pauseSeconds: Float = 0.8f,
     val threads: Int = 4,
     val appearance: Appearance = Appearance.SYSTEM,
     val replacements: List<WordReplacement> = emptyList(),
+    val vocabulary: List<String> = emptyList(),
+    @SerialName("auto_clean")
+    val autoClean: Boolean = false,
     val sounds: Boolean = true,
     @SerialName("spoken_commands")
     val spokenCommands: Boolean = true,

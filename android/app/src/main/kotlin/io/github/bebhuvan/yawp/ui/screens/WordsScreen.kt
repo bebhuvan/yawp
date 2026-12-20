@@ -43,13 +43,33 @@ import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 @Composable
 fun WordsScreen(
     replacements: List<WordReplacement>,
+    vocabulary: List<String>,
     onBack: () -> Unit,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
+    var vocabInput by remember { mutableStateOf("") }
     var heardAs by remember { mutableStateOf("") }
     var writeInstead by remember { mutableStateOf("") }
+
+    fun submitVocabulary() {
+        val added = vocabInput
+            .split(',', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (added.isEmpty()) return
+        onUpdateSettings { settings ->
+            val existing = settings.vocabulary.toMutableList()
+            for (term in added) {
+                if (existing.none { it.equals(term, ignoreCase = true) }) {
+                    existing.add(term)
+                }
+            }
+            settings.copy(vocabulary = existing)
+        }
+        vocabInput = ""
+    }
 
     fun submit() {
         val from = heardAs.trim()
@@ -82,10 +102,67 @@ fun WordsScreen(
                 YawpPageHeader(
                     title = "Words",
                     onBack = onBack,
-                    intro = "Teach yawp names and terms it gets wrong. When it hears the first, it writes the second. Leave the second empty to drop a word.",
+                    intro = "Teach yawp names and terms you use. Vocabulary hints guide Auto-clean; exact replacements always swap one phrase for another.",
                 )
                 Spacer(Modifier.height(22.dp))
                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                    YawpSectionTitle("Personal vocabulary")
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Names, places and terms used by Auto-clean. Add one or separate with commas.",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = colors.dim,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    HairlineField(
+                        label = "Names or terms",
+                        value = vocabInput,
+                        placeholder = "e.g. Bhuvan, Bengaluru, Sanskrit, Karthik",
+                        onValueChange = { vocabInput = it },
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    YawpInkButton(
+                        text = "Add to vocabulary",
+                        enabled = vocabInput.trim().isNotEmpty(),
+                        onClick = ::submitVocabulary,
+                    )
+                }
+                if (vocabulary.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    for (term in vocabulary.asReversed()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 24.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+                        ) {
+                            Text(
+                                text = term,
+                                fontFamily = NewsreaderFontFamily,
+                                fontSize = 19.sp,
+                                color = colors.ink,
+                                modifier = Modifier.weight(1f),
+                            )
+                            YawpToolIconButton(
+                                iconRes = R.drawable.ic_delete,
+                                description = "Remove $term",
+                                onClick = {
+                                    onUpdateSettings { settings ->
+                                        settings.copy(
+                                            vocabulary = settings.vocabulary.filterNot { it == term },
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(32.dp))
+                Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                YawpSectionTitle("Exact replacements")
+                Spacer(Modifier.height(10.dp))
 
                 HairlineField(
                     label = "When yawp hears",
