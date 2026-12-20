@@ -283,6 +283,21 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         }
     });
     dictation.add(&fillers);
+    let auto_clean = adw::SwitchRow::builder()
+        .title("Auto-clean dictations")
+        .subtitle(
+            "Tidy names, punctuation, and questions with your AI Polish model after you stop; \
+             falls back offline",
+        )
+        .active(settings.auto_clean)
+        .build();
+    let weak = Rc::downgrade(app);
+    auto_clean.connect_active_notify(move |row| {
+        if let Some(app) = weak.upgrade() {
+            app.update_settings(|s| s.auto_clean = row.is_active());
+        }
+    });
+    dictation.add(&auto_clean);
     dictation
 }
 
@@ -730,11 +745,11 @@ fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     use crate::transform::TransformBackend;
 
     let ai_group = adw::PreferencesGroup::builder()
-        .title("AI Polish (on-demand)")
+        .title("AI Polish")
         .description(
-            "Runs only when you click Polish on a Page. Works with OpenRouter, NVIDIA Build \
-             (build.nvidia.com offers free models for personal use with limited usage), Gemini, \
-             local Ollama, or any local CLI pipe.",
+            "Runs when you click Polish on a Page, and after each dictation when Auto-clean is \
+             enabled. Works with Gemini, DeepSeek, OpenRouter, NVIDIA Build, local Ollama, or any \
+             local CLI pipe.",
         )
         .build();
 
@@ -751,12 +766,15 @@ fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         .build();
     let provider_row = adw::ComboRow::builder()
         .title("Provider preset")
-        .subtitle("Fills Base URL and key variable; click Fetch models for the live catalog")
+        .subtitle(
+            "Fills Base URL, model, and key variable; click Fetch models for the live catalog",
+        )
         .model(&gtk::StringList::new(&[
             "Custom",
+            "Google Gemini (fastest Flash-Lite)",
+            "DeepSeek",
             "OpenRouter",
             "NVIDIA Build (free personal tier)",
-            "Google Gemini",
             "Local Ollama",
         ]))
         .visible(!is_cli)
@@ -783,7 +801,7 @@ fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         .build();
 
     attach_model_fetcher(app, &base_url, &api_key, &model);
-    attach_provider_presets(&provider_row, &base_url, &api_key);
+    attach_provider_presets(&provider_row, &base_url, &api_key, &model);
 
     let save_backend = {
         let weak = Rc::downgrade(app);
@@ -839,23 +857,40 @@ fn attach_provider_presets(
     provider_row: &adw::ComboRow,
     base_url: &adw::EntryRow,
     api_key: &adw::EntryRow,
+    model: &adw::EntryRow,
 ) {
     let url = base_url.clone();
     let key = api_key.clone();
+    let mdl = model.clone();
     provider_row.connect_selected_notify(move |row| {
         let preset = match row.selected() {
-            1 => Some(("https://openrouter.ai/api/v1", "$OPENROUTER_API_KEY")),
-            2 => Some(("https://integrate.api.nvidia.com/v1", "$NVIDIA_API_KEY")),
-            3 => Some((
+            1 => Some((
                 "https://generativelanguage.googleapis.com/v1beta/openai",
                 "$GEMINI_API_KEY",
+                "gemini-flash-lite-latest",
             )),
-            4 => Some(("http://localhost:11434/v1", "")),
+            2 => Some((
+                "https://api.deepseek.com/v1",
+                "$DEEPSEEK_API_KEY",
+                "deepseek-chat",
+            )),
+            3 => Some((
+                "https://openrouter.ai/api/v1",
+                "$OPENROUTER_API_KEY",
+                "deepseek/deepseek-v4.1-flash",
+            )),
+            4 => Some((
+                "https://integrate.api.nvidia.com/v1",
+                "$NVIDIA_API_KEY",
+                "qwen/qwen4-35b-a3b",
+            )),
+            5 => Some(("http://localhost:11434/v1", "", "llama3.2")),
             _ => None,
         };
-        if let Some((u, k)) = preset {
+        if let Some((u, k, m)) = preset {
             url.set_text(u);
             key.set_text(k);
+            mdl.set_text(m);
         }
     });
 }

@@ -23,7 +23,7 @@ use crate::{
     control::{self, Command},
     history::History,
     models, paths, save,
-    service::{Config, Event, Outcome, Service},
+    service::{AutoCleanOptions, Config, Event, Outcome, Service},
     settings::{Appearance, Settings},
     sounds::{self, Cue},
     ui,
@@ -138,6 +138,7 @@ pub fn run(show: bool) -> io::Result<()> {
     let service = Service::start(config(&settings), events)?;
     service.set_words(words(&settings));
     service.set_text_options(settings.spoken_commands, settings.drop_fillers);
+    service.set_auto_clean(auto_clean_options(&settings));
     service.set_microphone(settings.microphone.clone());
 
     let gtk = adw::Application::builder()
@@ -236,6 +237,14 @@ fn words(settings: &Settings) -> Vec<(String, String)> {
         .iter()
         .map(|r| (r.from.clone(), r.to.clone()))
         .collect()
+}
+
+fn auto_clean_options(settings: &Settings) -> AutoCleanOptions {
+    AutoCleanOptions {
+        enabled: settings.auto_clean,
+        backend: settings.transform.clone(),
+        vocabulary: settings.vocabulary.clone(),
+    }
 }
 
 fn config(settings: &Settings) -> Config {
@@ -473,6 +482,12 @@ impl App {
         {
             self.service
                 .set_text_options(after.spoken_commands, after.drop_fillers);
+        }
+        if after.auto_clean != before.auto_clean
+            || after.transform != before.transform
+            || after.vocabulary != before.vocabulary
+        {
+            self.service.set_auto_clean(auto_clean_options(&after));
         }
         if after.microphone != before.microphone {
             self.service.set_microphone(after.microphone.clone());

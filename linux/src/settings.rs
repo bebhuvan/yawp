@@ -32,6 +32,10 @@ pub struct Settings {
     pub appearance: Appearance,
     /// Words the model gets wrong, and what to write instead.
     pub replacements: Vec<Replacement>,
+    /// Personal vocabulary (names, places, terms) shared with Auto-clean.
+    pub vocabulary: Vec<String>,
+    /// Automatically clean finished dictations with the configured AI backend.
+    pub auto_clean: bool,
     /// The microphone's name; `None` follows the system default.
     pub microphone: Option<String>,
     /// A soft sound when recording starts and stops.
@@ -82,10 +86,12 @@ impl Default for Settings {
             model: "parakeet-110m".into(),
             keep: Keep::Month,
             indicator: true,
-            pause_seconds: 0.4,
+            pause_seconds: 0.8,
             threads: 4,
             appearance: Appearance::System,
             replacements: Vec::new(),
+            vocabulary: Vec::new(),
+            auto_clean: false,
             microphone: None,
             sounds: true,
             spoken_commands: true,
@@ -261,6 +267,8 @@ mod tests {
                 from: "handy hex".into(),
                 to: "Handy, Hex".into(),
             }],
+            vocabulary: vec!["Bhuvan".into(), "Bengaluru".into()],
+            auto_clean: true,
             microphone: Some("USB Microphone".into()),
             sounds: false,
             spoken_commands: false,

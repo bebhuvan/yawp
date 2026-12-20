@@ -23,8 +23,8 @@ pub struct PhraseRules {
 impl Default for PhraseRules {
     fn default() -> Self {
         Self {
-            min_pause_seconds: 0.4,
-            max_phrase_seconds: 20.0,
+            min_pause_seconds: 0.8,
+            max_phrase_seconds: 25.0,
             threshold: 0.3,
         }
     }
@@ -77,6 +77,24 @@ impl PhraseDetector {
 /// boundary measurably raised the word error rate.
 const MARGIN: usize = SAMPLE_RATE as usize / 4;
 
+/// Maximum recording length (30 s) eligible for a single whole-utterance final
+/// decode when VAD split the recording across pauses. Stays inside Whisper's
+/// 30 s encoder window and keeps post-stop latency low.
+const WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES: usize = SAMPLE_RATE as usize * 30;
+
+/// Whether finishing a dictation should run one clean whole-utterance decode
+/// instead of stitching multiple isolated VAD chunks.
+#[must_use]
+const fn should_redecode_whole_utterance(
+    total_samples: usize,
+    already_decoded_phrases: usize,
+    pending_segments: usize,
+) -> bool {
+    total_samples > 0
+        && total_samples <= WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES
+        && (already_decoded_phrases + pending_segments) >= 2
+}
+
 /// One dictation in progress. Feed it audio as it arrives, then `finish`.
 ///
 /// It owns only the audio and text; the engine and detector are lent to each
@@ -89,6 +107,8 @@ pub struct Live {
     audio: Vec<f32>,
     /// Everything before this sample has been decoded; the next chunk starts here.
     decoded_until: usize,
+    /// Number of VAD chunks decoded so far during this dictation.
+    decoded_phrases: usize,
     text: String,
     error: Option<EngineError>,
 }
@@ -123,11 +143,31 @@ impl Live {
         detector: &mut PhraseDetector,
     ) -> Result<String, EngineError> {
         detector.vad.flush();
-        self.decode_finished_phrases(engine, detector);
-        // Safety net: decode trailing undecoded audio when it is at least 1 s
-        // and has audible energy (e.g. quiet speech below the 0.3 VAD threshold,
-        // even when earlier phrases were already decoded).
-        self.decode_trailing_audible(|chunk| engine.transcribe(chunk));
+        let pending_ends = drain_segment_ends(detector);
+        if should_redecode_whole_utterance(
+            self.audio.len(),
+            self.decoded_phrases,
+            pending_ends.len(),
+        ) {
+            self.decoded_until = self.audio.len();
+            match engine.transcribe(&self.audio) {
+                Ok(whole) => {
+                    if !whole.trim().is_empty() {
+                        self.text = whole;
+                        self.error = None;
+                    }
+                }
+                Err(error) => self.error = Some(error),
+            }
+        } else {
+            for end in pending_ends {
+                self.decode_segment_end(engine, end);
+            }
+            // Safety net: decode trailing undecoded audio when it is at least 1 s
+            // and has audible energy (e.g. quiet speech below the 0.3 VAD threshold,
+            // even when earlier phrases were already decoded).
+            self.decode_trailing_audible(|chunk| engine.transcribe(chunk));
+        }
         match self.error.take() {
             Some(error) => Err(error),
             None => Ok(std::mem::take(&mut self.text)),
@@ -145,26 +185,27 @@ impl Live {
     /// phrases is decoded too, so a quiet word it missed is not dropped. Only the
     /// silence after the last phrase is skipped.
     fn decode_finished_phrases(&mut self, engine: &Engine, detector: &mut PhraseDetector) {
-        while let Some(phrase) = detector.vad.front() {
-            let start = usize::try_from(phrase.start()).unwrap_or(0);
-            let end = start + phrase.samples().len();
-            drop(phrase);
-            detector.vad.pop();
-            // The detector has already heard the pause after a phrase, so its
-            // margin has arrived; `min` only matters for the final flush.
-            let to = (end + MARGIN).min(self.audio.len());
-            if self.error.is_some() || to <= self.decoded_until {
-                continue;
-            }
-            match engine.transcribe(&self.audio[self.decoded_until..to]) {
-                Ok(text) => {
-                    self.text.push_str(&text);
-                    self.text.push(' ');
-                }
-                Err(error) => self.error = Some(error),
-            }
-            self.decoded_until = to;
+        for end in drain_segment_ends(detector) {
+            self.decode_segment_end(engine, end);
         }
+    }
+
+    fn decode_segment_end(&mut self, engine: &Engine, end: usize) {
+        // The detector has already heard the pause after a phrase, so its
+        // margin has arrived; `min` only matters for the final flush.
+        let to = (end + MARGIN).min(self.audio.len());
+        if self.error.is_some() || to <= self.decoded_until {
+            return;
+        }
+        match engine.transcribe(&self.audio[self.decoded_until..to]) {
+            Ok(text) => {
+                self.text.push_str(&text);
+                self.text.push(' ');
+            }
+            Err(error) => self.error = Some(error),
+        }
+        self.decoded_until = to;
+        self.decoded_phrases += 1;
     }
 
     /// Decodes trailing undecoded audio that is at least 1 second long and has
@@ -202,6 +243,18 @@ impl Live {
     }
 }
 
+fn drain_segment_ends(detector: &mut PhraseDetector) -> Vec<usize> {
+    let mut ends = Vec::new();
+    while let Some(phrase) = detector.vad.front() {
+        let start = usize::try_from(phrase.start()).unwrap_or(0);
+        let end = start + phrase.samples().len();
+        drop(phrase);
+        detector.vad.pop();
+        ends.push(end);
+    }
+    ends
+}
+
 /// Returns `true` when at least one 100 ms window has RMS loudness above a
 /// minimal floor (-46 dBFS), distinguishing quiet speech from digital silence.
 fn has_audible_energy(samples: &[f32]) -> bool {
@@ -219,7 +272,21 @@ fn has_audible_energy(samples: &[f32]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{EngineError, Live, SAMPLE_RATE, has_audible_energy};
+    use super::{
+        EngineError, Live, SAMPLE_RATE, WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES, has_audible_energy,
+        should_redecode_whole_utterance,
+    };
+
+    #[test]
+    fn whole_utterance_redecode_runs_only_for_split_utterances_within_thirty_seconds() {
+        let thirty_sec = WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES;
+        assert!(!should_redecode_whole_utterance(0, 2, 0));
+        assert!(!should_redecode_whole_utterance(64_000, 0, 1));
+        assert!(!should_redecode_whole_utterance(64_000, 1, 0));
+        assert!(should_redecode_whole_utterance(160_000, 1, 1));
+        assert!(should_redecode_whole_utterance(thirty_sec, 3, 0));
+        assert!(!should_redecode_whole_utterance(thirty_sec + 1, 3, 1));
+    }
 
     #[test]
     fn audible_energy_rejects_silence_and_detects_quiet_speech() {
@@ -243,6 +310,7 @@ mod tests {
         let mut live = Live {
             audio,
             decoded_until: sr,
+            decoded_phrases: 1,
             text: "First phrase ".into(),
             error: None,
         };
@@ -268,6 +336,7 @@ mod tests {
         let mut live = Live {
             audio,
             decoded_until: sr,
+            decoded_phrases: 1,
             text: "First phrase ".into(),
             error: None,
         };
@@ -287,6 +356,7 @@ mod tests {
         let mut live = Live {
             audio: vec![0.05; sr * 2],
             decoded_until: 0,
+            decoded_phrases: 0,
             text: String::new(),
             error: Some(EngineError::NoResult),
         };

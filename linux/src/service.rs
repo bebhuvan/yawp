@@ -34,7 +34,9 @@ use crate::{
     app::now,
     capture,
     control::{self, Command},
-    models, paths, typing, unfinished,
+    models, paths,
+    transform::{self, TransformBackend},
+    typing, unfinished,
 };
 
 /// A recording this long is stopped and typed automatically: the key release
@@ -101,6 +103,14 @@ pub struct Config {
     pub pause_seconds: f32,
 }
 
+/// Settings for opt-in AI Auto-clean after local transcription finishes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AutoCleanOptions {
+    pub enabled: bool,
+    pub backend: TransformBackend,
+    pub vocabulary: Vec<String>,
+}
+
 enum Job {
     Configure(Config),
     Begin(Sender<Result<(), String>>),
@@ -117,6 +127,8 @@ enum Job {
         spoken_commands: bool,
         drop_fillers: bool,
     },
+    /// Opt-in AI Auto-clean applied after local transcription finishes.
+    AutoClean(AutoCleanOptions),
     /// Decode a kept recording again.
     Retry(PathBuf),
 }
@@ -221,6 +233,13 @@ impl Service {
             })
             .is_err()
         {
+            eprintln!("yawp: {TRANSCRIBER_GONE}");
+        }
+    }
+
+    /// Updates opt-in AI Auto-clean and personal vocabulary for subsequent dictations.
+    pub fn set_auto_clean(&self, options: AutoCleanOptions) {
+        if self.jobs.send(Job::AutoClean(options)).is_err() {
             eprintln!("yawp: {TRANSCRIBER_GONE}");
         }
     }
@@ -715,6 +734,7 @@ fn transcribe(
         words: Vec::new(),
         spoken_commands: true,
         drop_fillers: false,
+        auto_clean: AutoCleanOptions::default(),
     };
     for job in inbox {
         transcriber.handle(job);
@@ -736,6 +756,7 @@ struct Transcriber<'a> {
     words: Vec<(String, String)>,
     spoken_commands: bool,
     drop_fillers: bool,
+    auto_clean: AutoCleanOptions,
 }
 
 impl Transcriber<'_> {
@@ -803,6 +824,7 @@ impl Transcriber<'_> {
                 self.spoken_commands = spoken_commands;
                 self.drop_fillers = drop_fillers;
             }
+            Job::AutoClean(options) => self.auto_clean = options,
             Job::Retry(path) => self.retry(&path),
         }
         if self.live.is_none()
@@ -855,12 +877,14 @@ impl Transcriber<'_> {
         let words = &self.words;
         let spoken_commands = self.spoken_commands;
         let drop_fillers = self.drop_fillers;
+        let auto_clean = &self.auto_clean;
         let result = match (self.fault.take(), self.loaded.as_mut()) {
             (Some(fault), _) => Err(fault),
             (None, Some(l)) => dictation
                 .finish(&l.engine, &mut l.detector)
                 .map(|text| {
                     let text = tidy_text(&text, words, spoken_commands, drop_fillers);
+                    let text = apply_auto_clean(text, auto_clean);
                     (text, samples, l.config.model.clone())
                 })
                 .map_err(|e| e.to_string()),
@@ -903,6 +927,7 @@ impl Transcriber<'_> {
         let words = &self.words;
         let spoken_commands = self.spoken_commands;
         let drop_fillers = self.drop_fillers;
+        let auto_clean = &self.auto_clean;
         let Some(l) = self.loaded.as_mut() else {
             emit(
                 self.events,
@@ -917,10 +942,8 @@ impl Transcriber<'_> {
             }
             live.finish(&l.engine, &mut l.detector)
                 .map(|text| {
-                    (
-                        tidy_text(&text, words, spoken_commands, drop_fillers),
-                        audio.len(),
-                    )
+                    let text = tidy_text(&text, words, spoken_commands, drop_fillers);
+                    (apply_auto_clean(text, auto_clean), audio.len())
                 })
                 .map_err(|e| e.to_string())
         });
@@ -947,6 +970,23 @@ impl Transcriber<'_> {
                     "Trying the recording again failed ({why}). It is still kept."
                 )),
             ),
+        }
+    }
+}
+
+fn apply_auto_clean(local_text: String, options: &AutoCleanOptions) -> String {
+    if !options.enabled
+        || local_text.trim().is_empty()
+        || !transform::can_auto_clean(&options.backend)
+    {
+        return local_text;
+    }
+    match transform::auto_clean(&options.backend, &local_text, &options.vocabulary) {
+        Ok(cleaned) if !cleaned.trim().is_empty() => cleaned,
+        Ok(_) => local_text,
+        Err(e) => {
+            eprintln!("yawp: auto-clean skipped ({e}); keeping local transcript");
+            local_text
         }
     }
 }
@@ -1139,6 +1179,7 @@ mod tests {
             words: vec![("proprietor".into(), "owner".into())],
             spoken_commands: true,
             drop_fillers: false,
+            auto_clean: super::AutoCleanOptions::default(),
         };
         transcriber.handle(Job::Configure(Config {
             model: "parakeet-110m".into(),
@@ -1202,6 +1243,7 @@ mod tests {
             words: Vec::new(),
             spoken_commands: true,
             drop_fillers: false,
+            auto_clean: super::AutoCleanOptions::default(),
         };
         transcriber.handle(Job::Configure(Config {
             model: "../nonexistent".into(),

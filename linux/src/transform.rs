@@ -24,6 +24,19 @@ use serde::{Deserialize, Serialize};
 /// Maximum time an external transform may take before being stopped.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Tight timeout for opt-in Auto-clean after dictation stops (falls back to raw text).
+const AUTO_CLEAN_TIMEOUT: Duration = Duration::from_secs(5);
+
+const AUTO_CLEAN_BASE_INSTRUCTION: &str = "You clean up raw speech-to-text transcripts for a voice keyboard. \
+     The speaker may use non-US or Indian English accents, proper names, or technical terms \
+     that the speech recognizer phonetically mangled into unrelated words. \
+     Fix phonetic mishearings using sentence context, restore proper names and technical terms, \
+     fix punctuation (including question marks) and capitalization, and remove verbal fillers \
+     and mid-sentence false starts. \
+     Keep the speaker's exact wording, tone, and meaning. \
+     Do not add new ideas, explanations, markdown, or surrounding quotes. \
+     Return only the cleaned text.";
+
 /// Upper bound on stdout captured from an external transform or HTTP response (16 MiB).
 const MAX_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -132,6 +145,102 @@ pub fn list_models(base_url: &str, api_key: &str) -> io::Result<Vec<String>> {
     parse_models_response(&output)
 }
 
+/// Builds the Auto-clean system instruction, appending the user's personal
+/// vocabulary when non-empty.
+#[must_use]
+pub fn build_auto_clean_instruction(vocabulary: &[String]) -> String {
+    let mut terms: Vec<&str> = Vec::new();
+    for raw in vocabulary {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty()
+            && !terms
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
+            terms.push(trimmed);
+        }
+    }
+    if terms.is_empty() {
+        return AUTO_CLEAN_BASE_INSTRUCTION.to_owned();
+    }
+    format!(
+        "{AUTO_CLEAN_BASE_INSTRUCTION}\n\n\
+         Personal vocabulary (prefer these spellings when phonetically close in context):\n{}",
+        terms.join(", ")
+    )
+}
+
+/// Whether `backend` has enough configuration to attempt Auto-clean.
+#[must_use]
+pub fn can_auto_clean(backend: &TransformBackend) -> bool {
+    match backend {
+        TransformBackend::OpenAiCompatible {
+            base_url,
+            model,
+            api_key,
+        } => {
+            let base = base_url.trim();
+            let model = model.trim();
+            if base.is_empty() || model.is_empty() {
+                return false;
+            }
+            is_local_http(base) || !api_key.trim().is_empty()
+        }
+        TransformBackend::Cli { command } => !command.trim().is_empty(),
+    }
+}
+
+/// Runs fast Auto-clean on a finished dictation, disabling hidden reasoning on
+/// providers that support it and falling back safely on degenerate replies.
+///
+/// # Errors
+/// When the backend is misconfigured, times out, or fails.
+pub fn auto_clean(
+    backend: &TransformBackend,
+    text: &str,
+    vocabulary: &[String],
+) -> io::Result<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let instruction = build_auto_clean_instruction(vocabulary);
+    let cleaned = match backend {
+        TransformBackend::OpenAiCompatible {
+            base_url,
+            model,
+            api_key,
+        } => run_openai_with_options(
+            base_url,
+            model,
+            api_key,
+            &instruction,
+            trimmed,
+            AUTO_CLEAN_TIMEOUT,
+            Some(0.0),
+            true,
+        )?,
+        TransformBackend::Cli { command } => {
+            run_cli_with_timeout(command, &instruction, trimmed, AUTO_CLEAN_TIMEOUT)?
+        }
+    };
+    Ok(accept_auto_clean_output(trimmed, cleaned.trim()).to_owned())
+}
+
+/// Guardrail against blank or runaway model replies (e.g. answering a dictated
+/// question instead of cleaning it).
+#[must_use]
+fn accept_auto_clean_output<'a>(raw: &'a str, cleaned: &'a str) -> &'a str {
+    if cleaned.is_empty() {
+        return raw;
+    }
+    let max_len = raw.len().saturating_mul(3).saturating_add(80);
+    if cleaned.len() > max_len {
+        return raw;
+    }
+    cleaned
+}
+
 /// Runs `instruction` over `text` using `backend` and returns the edited text.
 ///
 /// # Errors
@@ -149,17 +258,35 @@ pub fn run(backend: &TransformBackend, instruction: &str, text: &str) -> io::Res
             base_url,
             model,
             api_key,
-        } => run_openai(base_url, model, api_key, instruction, text),
-        TransformBackend::Cli { command } => run_cli(command, instruction, text),
+        } => run_openai_with_options(
+            base_url,
+            model,
+            api_key,
+            instruction,
+            text,
+            TIMEOUT,
+            None,
+            false,
+        ),
+        TransformBackend::Cli { command } => {
+            run_cli_with_timeout(command, instruction, text, TIMEOUT)
+        }
     }
 }
 
-fn run_openai(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper shared by Polish and fast Auto-clean"
+)]
+fn run_openai_with_options(
     base_url: &str,
     model: &str,
     api_key: &str,
     instruction: &str,
     text: &str,
+    timeout: Duration,
+    temperature: Option<f64>,
+    disable_reasoning: bool,
 ) -> io::Result<String> {
     let endpoint = completions_url(base_url)?;
     let local = is_local_http(&endpoint);
@@ -171,8 +298,17 @@ fn run_openai(
         ));
     }
 
-    let payload = build_chat_request(model.trim(), instruction, text)?;
+    let payload = build_chat_request_with_options(
+        model.trim(),
+        instruction,
+        text,
+        &endpoint,
+        temperature,
+        disable_reasoning,
+    )?;
     let config = SecretConfig::create(&endpoint, key.as_deref())?;
+    let max_time = timeout.as_secs().max(1).to_string();
+    let connect_time = timeout.as_secs().clamp(1, 15).to_string();
 
     let mut cmd = Command::new("curl");
     cmd.args([
@@ -180,9 +316,9 @@ fn run_openai(
         "--show-error",
         "--fail-with-body",
         "--max-time",
-        "60",
+        &max_time,
         "--connect-timeout",
-        "15",
+        &connect_time,
         "--config",
     ])
     .arg(&config.path)
@@ -190,11 +326,16 @@ fn run_openai(
     if !local {
         cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
     }
-    let output = run_with_stdin(&mut cmd, payload.as_bytes(), "curl")?;
+    let output = run_with_stdin_timeout(&mut cmd, payload.as_bytes(), "curl", timeout)?;
     parse_chat_response(&output)
 }
 
-fn run_cli(command: &str, instruction: &str, text: &str) -> io::Result<String> {
+fn run_cli_with_timeout(
+    command: &str,
+    instruction: &str,
+    text: &str,
+    timeout: Duration,
+) -> io::Result<String> {
     if command.trim().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -205,7 +346,7 @@ fn run_cli(command: &str, instruction: &str, text: &str) -> io::Result<String> {
     cmd.arg("-c")
         .arg(command)
         .env("YAWP_INSTRUCTION", instruction);
-    let out = run_with_stdin(&mut cmd, text.as_bytes(), "polish command")?;
+    let out = run_with_stdin_timeout(&mut cmd, text.as_bytes(), "polish command", timeout)?;
     let trimmed = out.trim();
     if trimmed.is_empty() {
         return Err(io::Error::other("polish command returned empty output"));
@@ -493,15 +634,45 @@ fn resolve_secret(raw: &str) -> io::Result<Option<String>> {
     Ok(Some(resolved))
 }
 
+#[cfg(test)]
 fn build_chat_request(model: &str, instruction: &str, text: &str) -> io::Result<String> {
-    let body = serde_json::json!({
-        "model": model,
-        "messages": [
+    build_chat_request_with_options(model, instruction, text, "", None, false)
+}
+
+fn build_chat_request_with_options(
+    model: &str,
+    instruction: &str,
+    text: &str,
+    endpoint: &str,
+    temperature: Option<f64>,
+    disable_reasoning: bool,
+) -> io::Result<String> {
+    let mut map = serde_json::Map::new();
+    map.insert("model".into(), serde_json::Value::String(model.to_owned()));
+    if let Some(temp) = temperature
+        && let Some(num) = serde_json::Number::from_f64(temp)
+    {
+        map.insert("temperature".into(), serde_json::Value::Number(num));
+    }
+    if disable_reasoning {
+        let lower = endpoint.to_ascii_lowercase();
+        if lower.contains("generativelanguage.googleapis.com") {
+            map.insert(
+                "reasoning_effort".into(),
+                serde_json::Value::String("none".into()),
+            );
+        } else if lower.contains("openrouter.ai") {
+            map.insert("reasoning".into(), serde_json::json!({ "effort": "none" }));
+        }
+    }
+    map.insert(
+        "messages".into(),
+        serde_json::json!([
             { "role": "system", "content": instruction },
             { "role": "user", "content": text }
-        ]
-    });
-    serde_json::to_string(&body).map_err(io::Error::other)
+        ]),
+    );
+    serde_json::to_string(&serde_json::Value::Object(map)).map_err(io::Error::other)
 }
 
 fn parse_chat_response(raw: &str) -> io::Result<String> {
@@ -556,6 +727,61 @@ mod tests {
         };
         let out = run(&backend, "uppercase", "hello world")?;
         assert_eq!(out, "HELLO WORLD");
+        Ok(())
+    }
+
+    #[test]
+    fn auto_clean_prompt_reasoning_flags_and_output_guard() -> io::Result<()> {
+        let plain = build_auto_clean_instruction(&[]);
+        assert!(!plain.contains("Personal vocabulary"));
+        let with_vocab = build_auto_clean_instruction(&[
+            " Bhuvan ".into(),
+            "Bengaluru".into(),
+            "bhuvan".into(),
+            String::new(),
+        ]);
+        assert!(with_vocab.contains("Bhuvan, Bengaluru"));
+
+        let gem: serde_json::Value = serde_json::from_str(&build_chat_request_with_options(
+            "gemini-flash-lite-latest",
+            "clean",
+            "hi",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            Some(0.0),
+            true,
+        )?)
+        .map_err(io::Error::other)?;
+        assert_eq!(gem["reasoning_effort"], "none");
+
+        let or_req: serde_json::Value = serde_json::from_str(&build_chat_request_with_options(
+            "deepseek/deepseek-v4.1-flash",
+            "clean",
+            "hi",
+            "https://openrouter.ai/api/v1/chat/completions",
+            Some(0.0),
+            true,
+        )?)
+        .map_err(io::Error::other)?;
+        assert_eq!(or_req["reasoning"]["effort"], "none");
+
+        let ds: serde_json::Value = serde_json::from_str(&build_chat_request_with_options(
+            "deepseek-chat",
+            "clean",
+            "hi",
+            "https://api.deepseek.com/v1/chat/completions",
+            Some(0.0),
+            true,
+        )?)
+        .map_err(io::Error::other)?;
+        assert!(ds.get("reasoning_effort").is_none());
+        assert!(ds.get("reasoning").is_none());
+
+        assert_eq!(accept_auto_clean_output("raw", ""), "raw");
+        assert_eq!(accept_auto_clean_output("hi", &"a".repeat(200)), "hi");
+        assert_eq!(
+            accept_auto_clean_output("hi jaminin", "Hi Gemini."),
+            "Hi Gemini."
+        );
         Ok(())
     }
 
