@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.0.0 (unreleased)
+
+A new app under the old name. yawp has been written again from nothing, as a native Linux app and an
+Android app. It shares no code, settings or history with versions 0.2 and 0.3.
+
+- Speech recognition on your own device with NVIDIA's Parakeet models, most of it done while you are still
+  speaking.
+- Linux: hold a key and speak into any window on Hyprland, Sway and similar desktops.
+- Android: a voice keyboard, a floating button for any app, and quick notes.
+- Your own vocabulary, word replacements and spoken commands.
+- History you can search, star and export, and long-form pages kept as Markdown files.
+- Optional clean-up of the text by an AI provider you choose, off by default.
+- A recording that fails, or is cut short by a crash, is kept so you can try it again.

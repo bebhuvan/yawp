@@ -1,0 +1,36 @@
+# Third-party work in yawp
+
+yawp itself is MIT (see [LICENSE](LICENSE)). It would not exist without these.
+
+## Speech models (downloaded when you choose them, not included)
+
+| Model | By | Licence |
+| --- | --- | --- |
+| [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and [v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Silero VAD](https://github.com/snakers4/silero-vad) | Silero Team | MIT |
+
+yawp uses the sherpa-onnx project's conversions of these models to the ONNX format, with 8-bit numbers.
+
+## Built into both apps
+
+| Component | By | Licence |
+| --- | --- | --- |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | the k2-fsa project | Apache-2.0 |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Microsoft | MIT |
+| [Newsreader](https://github.com/productiontype/Newsreader) typeface | Production Type | SIL Open Font License 1.1 ([text](linux/src/ui/fonts/OFL.txt)) |
+
+## Linux app
+
+Rust libraries, each at the exact version in `Cargo.lock`; `cargo deny list` prints every licence, all
+of them permissive. The app uses the system's GTK 4 and libadwaita (LGPL-2.1-or-later), gtk4-layer-shell
+(MIT) and PipeWire (MIT), and runs `wtype` (MIT) and `wl-clipboard` (GPL-3.0-or-later) as separate
+programs.
+
+## Android app
+
+Kotlin, AndroidX and Jetpack Compose (Apache-2.0) and Apache Commons Compress (Apache-2.0).
+
+## Measuring
+
+[LibriSpeech](https://www.openslr.org/12) (CC BY 4.0) is downloaded by the benchmark, not included.

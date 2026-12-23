@@ -4,9 +4,6 @@ Things that were not obvious and cost time. Add to it when something surprises y
 
 ## Tooling
 
-- **OpenCode and the free Meta model.** The key added in the OpenCode web console shows up in the
-  CLI as the `opencode/` provider: `opencode run -m opencode/muse-ember-1.1-free "..."`. The
-  `opencode-go/` models need a separate Go subscription and fail with "subscription has ended".
 - **Pipes hide failures.** `scripts/fetch ... | grep -v '#'` exited 0 although fetch failed. Any
   shell pipeline whose exit status matters needs `set -o pipefail`.
 - **Do not edit a file a running script reads.** Changing `assets.tsv` while a fetch was running

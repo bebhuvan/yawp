@@ -1,91 +1,129 @@
 # yawp
 
-Fast, private voice typing. Hold a key, speak, let go: your words are typed into whatever window
-has focus. Speech recognition runs entirely on your own computer: no account, no cloud, no
-network except to download a model you choose.
+**Voice typing that keeps your voice on your own device.** Hold a key, speak, let go: your words are
+typed into whatever window has focus. For Linux and Android, free and open source, no account.
 
-A small native app keeps your dictations to search, star, copy and export, downloads and switches
-models, and shows a recording pill while you speak. History stays on your computer, readable only
-by you, for as long as you choose (a month by default; starred dictations are always kept).
+- **Accurate and quick.** It runs NVIDIA's Parakeet on your own processor, no graphics card needed, and
+  does most of the work while you are still speaking.
+- **It learns your words.** List the names and terms you use and the model listens for them.
+- **Nothing gets lost.** Everything you say is kept in a history you can search and export. A recording
+  that fails, or is cut short by a crash, is kept to try again.
+- **Yours to clean up.** Spoken commands ("new paragraph", "scratch that"), filler-word removal and
+  replacements work offline. Tidying by an AI model of your choice is there if you want it.
 
-Linux (Wayland) and Android (`android/`), sharing one Rust speech-to-text core (`core/`).
+## Privacy, exactly
 
-## Why it is fast
+Speech recognition is always local, and **audio never leaves your device**. yawp has no account, no
+analytics and no server of its own. It uses the network for two things only:
 
-- **The model stays loaded.** yawp runs in the background and holds it in memory; pressing the
-  key costs milliseconds, not the seconds a model takes to load.
-- **It transcribes while you speak.** A voice-activity detector finds each pause, and the phrase
-  before it is decoded while you are already saying the next one. When you let go, only the last
-  phrase is left, so the wait stays short however long you talk.
-- **Nothing in the way.** One native binary (GTK 4 and libadwaita, no browser engine, no
-  Python), no resampling (the sound server delivers 16 kHz audio directly), and text pasted in one
-  keystroke (`Shift+Insert`, clipboard and primary selection saved and restored in the background),
-  so long dictations arrive instantaneously across terminals, browsers, and editors.
-- **Measured, not claimed.** `scripts/bench` reproduces every number below on your own machine.
+1. **Downloading a speech model** when you ask for one.
+2. **AI clean-up, if you use it.** Two optional features send *text* to a provider you choose and pay, or
+   to a model on your own computer: **Polish**, when you press it, and **Auto-clean**, which is off until
+   you switch it on and then sends every dictation with your vocabulary list. Auto-clean starts while you
+   are still speaking, so a dictation you cancel may already have been sent.
 
-## Benchmarks
+History stays on your device for as long as you choose (a month by default; starred items stay). More in
+[SECURITY.md](SECURITY.md).
 
-Provisional: every tenth utterance of LibriSpeech test-clean (262 utterances, 32 minutes),
-on an Intel Core Ultra 7 155H laptop (mains power, balanced profile) **with other heavy work
-running**. "Wait" is the
-time from the end of speech to finished text. Numbers for a quiet machine are coming.
+## How fast, how accurate
 
-| Model | Word error rate | Wait, median | Wait, 95th percentile | Memory |
-| --- | --- | --- | --- | --- |
-| `parakeet-110m` (default) | 2.77 % | 143 ms | 428 ms | 0.5 GB |
-| `parakeet-v2` (most accurate) | 2.30 % | 481 ms | 1823 ms | 1.5 GB |
+Measured with Parakeet Accurate on recordings from LibriSpeech, a public set of people reading
+audiobooks. "Wait" runs from the end of speech to finished text, before any AI clean-up.
 
-How these were chosen, and what was measured and rejected, is in
-[DECISIONS.md](DECISIONS.md) (D14 to D16). Reproduce them with [`scripts/bench`](#benchmark).
+| Device | Words wrong | Usual wait (median) | 95 in 100 within |
+| --- | --- | --- | --- |
+| Laptop, Intel Core Ultra 7 155H | 15 of 1,212 (1.2 %) | 0.7 s | 1.6 s |
+| Laptop, speech with long pauses | 8 of 875 (0.9 %) | 0.6 s | 1.3 s |
+| Pixel 9 Pro XL | 13 of 1,217 (1.1 %) | 0.9 s | 2.7 s (90 in 100) |
 
-## Install (Linux)
+Audiobook readers are easier than real life. Your accent, microphone and names will change these
+numbers, so [measure your own voice](#measure-it-yourself). The Fast model waits less and makes a few
+more mistakes. How each choice was made is in [DECISIONS.md](DECISIONS.md) (D14 to D16, D43 to D48).
 
-Needs a Wayland desktop, PipeWire, `wtype`, `wl-clipboard` and Pango 1.56 or newer (Debian 13, Arch). To build:
-Rust, `clang`, and the PipeWire, GTK 4, libadwaita and gtk4-layer-shell development files.
+## Install on Linux
+
+**Which desktops.** yawp needs Wayland and a desktop that lets programs press keys through the
+virtual-keyboard protocol: Hyprland (where it is used daily), Sway and others built on wlroots. GNOME
+does not offer that protocol; there, and on KDE, which has not been tried, expect yawp to leave the text on the
+clipboard for you to paste with Ctrl+V. It also needs an x86-64 processor, PipeWire, and Debian 13, Arch or
+something as recent (Pango 1.56).
+
+### From a release
+
+Install what it runs on, then download `yawp-…-linux-x86_64.tar.gz` from
+[Releases](https://github.com/bebhuvan/yawp/releases):
 
 ```bash
 # Arch
-sudo pacman -S --needed rust clang pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
-# Debian 13 / Ubuntu 25.10+
-sudo apt install rustup clang libclang-dev pkg-config libpipewire-0.3-dev libasound2-dev \
-  libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype wl-clipboard
+sudo pacman -S --needed pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
+# Debian 13
+sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl
+```
+
+```bash
+tar -xzf yawp-*-linux-x86_64.tar.gz
+yawp-*-linux-x86_64/install
+```
+
+### From source
+
+```bash
+# Arch
+sudo pacman -S --needed base-devel git curl rustup clang pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
+# Debian 13
+sudo apt install build-essential git curl bzip2 ca-certificates pkg-config rustup clang libclang-dev \
+  libpipewire-0.3-dev libasound2-dev libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype wl-clipboard
 ```
 
 ```bash
 git clone https://github.com/bebhuvan/yawp && cd yawp
-scripts/fetch sherpa-onnx-lib          # the speech engine, checked against its SHA-256
-cargo build --release
-install -Dm755 target/release/yawp ~/.local/bin/yawp
-install -Dm644 dist/io.github.bebhuvan.Yawp.desktop ~/.local/share/applications/io.github.bebhuvan.Yawp.desktop
-install -Dm644 dist/io.github.bebhuvan.Yawp.svg ~/.local/share/icons/hicolor/scalable/apps/io.github.bebhuvan.Yawp.svg
+scripts/fetch sherpa-onnx-lib     # the speech engine, checked against its SHA-256
+cargo build --release --locked
+scripts/install                   # copies it into ~/.local, for you only
 ```
 
-Open **yawp** from your app launcher (or run `yawp`). On first run it offers to download a speech
-model; every download is checked against the SHA-256 recorded in `assets.tsv` and refused if it
-differs. Then, in Preferences:
+### First run
 
-- **General › Start at login** keeps yawp ready in the background from the moment you log in
-  (a systemd user service; `journalctl --user -u yawp` shows timings, never your words).
+Open **yawp** from your app launcher. It offers to download a speech model: **Parakeet Accurate** (480 MB,
+uses about 1.5 GB of memory) or **Parakeet Fast** (110 MB, about 0.5 GB). Then, in Preferences:
+
+- **General › Start at login** keeps yawp ready in the background.
 - **Shortcut** lists the commands to bind, with copy buttons.
-
-The background service needs the session's `WAYLAND_DISPLAY`; desktops started through `uwsm`
-(Omarchy, recent Hyprland setups) provide it. Otherwise run
-`systemctl --user import-environment WAYLAND_DISPLAY` once per login.
 
 ### Bind a key
 
-Hold-to-talk on Hyprland (`hyprland.conf` syntax):
+Hold to talk, on Hyprland:
 
 ```ini
-bind  = , F9, exec, yawp start
-bindr = , F9, exec, yawp stop
+bind  = , F9, exec, yawp-ctl start
+bindr = , F9, exec, yawp-ctl stop
 ```
 
-Or one key that toggles: `bind = , F9, exec, yawp toggle`. `yawp cancel` throws a recording away.
-Toggling suits hands-free dictation: tap, walk away (Bluetooth earbuds work as the microphone),
-tap again. A recording stops itself after 10 minutes. The text is typed into whatever window is
-in front when it stops; it is always in history too.
-Prefer a key without modifiers: text typed while a modifier is still held could trigger shortcuts.
+On Sway:
+
+```text
+bindsym --no-repeat F9 exec yawp-ctl start
+bindsym --release F9 exec yawp-ctl stop
+```
+
+Or one key that starts and stops: `yawp-ctl toggle`. `yawp-ctl` is a tiny program that starts at once;
+`yawp start` does the same but loads the whole app first. Prefer a key without modifiers: text typed while
+Ctrl or Super is held can trigger shortcuts. A recording stops by itself after 10 minutes. You can start the
+next one while the last is still being written.
+
+**If shortcuts do nothing**, `~/.local/bin` is probably not in your desktop's `PATH`: use the full path,
+`~/.local/bin/yawp-ctl`. **If the login service cannot type**, your desktop did not pass on its Wayland
+session: add `exec-once = yawp daemon` (Hyprland) or `exec yawp daemon` (Sway) to its settings instead of
+using Start at login. `journalctl --user -u yawp` shows what happened, never your words.
+
+## Install on Android
+
+A voice keyboard, a floating button that types into any app, and a quick-note tile. It needs Android 8 or
+newer and a 64-bit ARM phone; Parakeet Accurate wants about 2 GB of free memory.
+
+Download the `.apk` from [Releases](https://github.com/bebhuvan/yawp/releases), open it, and allow
+your browser or file manager to install apps when asked. yawp then walks you through the microphone, a
+model, and switching on the keyboard. To build it yourself, see [android/README.md](android/README.md).
 
 ## Use
 
@@ -93,9 +131,9 @@ Prefer a key without modifiers: text typed while a modifier is still held could 
 | --- | --- |
 | `yawp` | Open the window, starting yawp if it is not running |
 | `yawp daemon` | Run in the background, waiting for the shortcut (what the login service runs) |
-| `yawp start` / `stop` / `toggle` / `cancel` | Control the running yawp |
-| `yawp note` | Start a note, or stop and save it: kept (starred) in history (and appended to any open Page), never typed |
-| `yawp paste-last` | Paste the last completed dictation again into the focused window |
+| `yawp-ctl start` / `stop` / `toggle` / `cancel` | Control the running yawp |
+| `yawp-ctl note` | Start a note, or stop and save it: kept (starred) in history (and appended to any open Page), never typed |
+| `yawp-ctl paste-last` | Paste the last completed dictation again into the focused window |
 | `yawp fetch [NAME...]` | List models (including custom ones), or download and verify them |
 | `yawp transcribe FILE.wav...` | Print the text of 16 kHz WAV files |
 | `yawp bench [--live [--pause S] [--join S]] [--vocabulary FILE] DIR` | Accuracy and speed over `DIR/*.wav` with `.txt` references |
@@ -106,7 +144,8 @@ must match), click a dictation to copy it, star the ones to keep, and export wha
 Markdown, plain text, JSON or CSV from the menu.
 
 Text reaches the focused window by pasting: yawp puts it on the clipboard, presses Shift+Insert,
-and puts back what you had copied a quarter-second later.
+and half a second later puts back what you had copied, as plain text if it had formatting. A copied password is cleared
+instead of being put back.
 
 Preferences:
 
@@ -125,6 +164,10 @@ Preferences:
   **AI Polish** runs only when clicked (on selected text or the whole page, with 1-click Revert)
   via either an OpenAI-compatible HTTP endpoint (BYOK: OpenRouter, Gemini, OpenAI, Ollama) or a
   local CLI pipe (`stdin` → `stdout`).
+  **Auto-clean** (under General) uses the same provider to tidy every dictation before it is typed; if
+  the provider fails, is slow or returns something odd, your words are typed as heard. The API key is kept as plain text
+  in `settings.json`, readable only by you; to keep it elsewhere, enter `$NAME` to use an environment
+  variable (for the login service, set it in `~/.config/environment.d/`).
 - **Words**: your vocabulary, the names and terms Parakeet listens for and Auto-clean spells right
   (Latin letters only: Parakeet cannot write other scripts); and replacements, what to write
   instead of something the model gets wrong, such as
@@ -145,50 +188,59 @@ Models: `parakeet-110m` (Parakeet Fast, the default), `parakeet-v2` (Parakeet Ac
 `cohere_transcribe`, `whisper`, `moonshine`, `sense_voice`, or `qwen3_asr`) under
 `~/.local/share/yawp/models/<name>/` and select it in Preferences › Models.
 
-## Benchmark
-
-```bash
-LIVE=1 EVERY=10 scripts/bench librispeech-test-clean parakeet-110m parakeet-v2   # the table above
-scripts/bench librispeech-test-clean parakeet-110m       # whole test set, whole-utterance decoding
-```
-
-Downloads and verifies whatever is missing, converts the test set once, and prints word error
-rate, the wait after speech ends (median and 95th percentile), speed and peak memory per model,
-with the machine, power state and load. `LIVE=1` decodes phrase by phrase as the app does,
-`EVERY=N` uses every Nth utterance, `THREADS=N` sets decoder threads.
-
-Audiobook readers say nothing about your accent or your names, so measure those on your own voice:
+## Measure it yourself
 
 ```bash
 scripts/voice-test record            # read the 40 sentences in voice-test/ aloud, about 10 minutes
 scripts/voice-test run parakeet-v2   # word error rate, without and with voice-test/vocabulary.txt
 ```
 
-The recordings stay in `~/.local/share/yawp/bench/my-voice`, readable only by you.
+The recordings stay in `~/.local/share/yawp/bench/my-voice`, readable only by you. For the public set:
+
+```bash
+LIVE=1 EVERY=10 scripts/bench librispeech-test-clean parakeet-110m parakeet-v2
+```
+
+It downloads and checks whatever is missing, then prints accuracy, the wait after speech ends, speed and
+memory, with the machine, power state and load. `LIVE=1` decodes while "listening", as the app does;
+`EVERY=N` uses every Nth recording; `THREADS=N` sets decoder threads. On a busy computer the waits mean
+little; the accuracy does not change.
 
 ## Develop
 
 `scripts/verify` is the one quality gate (format, lints as errors, tests, dependency audit, shell
-checks); CI runs it on every push. Tools are pinned in `mise.toml` (`mise install`). Enable the
+checks); CI runs it, and the Android tests, on every push. Tools are pinned in `mise.toml` (`mise install`). Enable the
 secret-scanning pre-commit hook once per clone: `git config core.hooksPath .githooks`.
 
 ```text
-core/          what every platform shares: multi-family engine, live phrase decoding,
+core/          the Linux app's logic without a desktop: engine, live phrase decoding,
                history search and export, spoken commands/text, scoring
-linux/         the Linux app: background service, microphone, control socket, pasting,
+ctl/           yawp-ctl, the small shortcut program, and the socket both ends speak over
+linux/         the Linux app: background service, microphone, pasting,
                models, settings, history, Pages, AI Polish transforms, benchmark
 linux/src/ui/  the Desk window, Pages editor, preferences, recording pill, stylesheets
-android/       the Android IME & companion app (Kotlin + Jetpack Compose)
-scripts/       fetch (build inputs and datasets), bench, voice-test, verify
+android/       the Android app: keyboard, floating button, notes. Kotlin, with the same rules
+               as core/ written again (DECISIONS.md D37)
+scripts/       fetch (build inputs and datasets), bench, voice-test, verify, install, package
 voice-test/    sentences and vocabulary for measuring accuracy on your own voice
 dist/          systemd unit, launcher entry, icon
 ```
 
 Before changing anything, read [DECISIONS.md](DECISIONS.md) (why it is built this way) and
-[LEARNINGS.md](LEARNINGS.md) (what surprised us).
+[LEARNINGS.md](LEARNINGS.md) (what surprised us). [CONTRIBUTING.md](CONTRIBUTING.md) says what a change
+needs.
+
+### Release
+
+1. Set the same version in `Cargo.toml` and `android/app/build.gradle.kts` (raise `versionCode` too), and
+   date the entry in `CHANGELOG.md`.
+2. Push a tag such as `v1.0.0`. CI builds the Linux archive and puts it in a draft release.
+3. Build and sign the Android app on your own computer ([android/README.md](android/README.md)), add it to
+   the draft, and publish.
+
+The Android signing key must never be lost or shared: without it, people cannot update the app they have.
 
 ## Licence
 
-MIT. Models carry their own licences (Parakeet: CC BY 4.0, by NVIDIA; Silero VAD: MIT);
-LibriSpeech is CC BY 4.0. The bundled Newsreader typeface, by Production Type, is under the SIL Open
-Font License 1.1 (`linux/src/ui/fonts/OFL.txt`).
+[MIT](LICENSE). The speech models, engine and typeface have licences of their own, listed with thanks in
+[THIRD-PARTY.md](THIRD-PARTY.md).
