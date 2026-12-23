@@ -18,6 +18,9 @@ pub struct PhraseRules {
     /// Speech probability above which audio counts as speech. Low, because a missed
     /// quiet word is lost text, while a little extra silence only costs a few milliseconds.
     pub threshold: f32,
+    /// Neighbouring phrases are decoded together until they span this long, so a
+    /// pause for thought does not end a sentence. 0 decodes every phrase alone.
+    pub join_seconds: f32,
 }
 
 impl Default for PhraseRules {
@@ -26,6 +29,7 @@ impl Default for PhraseRules {
             min_pause_seconds: 0.8,
             max_phrase_seconds: 25.0,
             threshold: 0.3,
+            join_seconds: 12.0,
         }
     }
 }
@@ -34,6 +38,8 @@ impl Default for PhraseRules {
 /// every dictation reuses it.
 pub struct PhraseDetector {
     vad: VoiceActivityDetector,
+    /// `PhraseRules::join_seconds`, in samples.
+    join: usize,
 }
 
 impl fmt::Debug for PhraseDetector {
@@ -68,7 +74,14 @@ impl PhraseDetector {
         let buffer_seconds = rules.max_phrase_seconds + 10.0;
         let vad = VoiceActivityDetector::create(&config, buffer_seconds)
             .ok_or_else(|| EngineError::Rejected(path.to_owned()))?;
-        Ok(Self { vad })
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a few seconds of samples, never negative"
+        )]
+        let join = (rules.join_seconds.max(0.0) * SAMPLE_RATE as f32) as usize;
+        Ok(Self { vad, join })
     }
 }
 
@@ -77,23 +90,9 @@ impl PhraseDetector {
 /// boundary measurably raised the word error rate.
 const MARGIN: usize = SAMPLE_RATE as usize / 4;
 
-/// Maximum recording length (30 s) eligible for a single whole-utterance final
-/// decode when VAD split the recording across pauses. Stays inside Whisper's
-/// 30 s encoder window and keeps post-stop latency low.
-const WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES: usize = SAMPLE_RATE as usize * 30;
-
-/// Whether finishing a dictation should run one clean whole-utterance decode
-/// instead of stitching multiple isolated VAD chunks.
-#[must_use]
-const fn should_redecode_whole_utterance(
-    total_samples: usize,
-    already_decoded_phrases: usize,
-    pending_segments: usize,
-) -> bool {
-    total_samples > 0
-        && total_samples <= WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES
-        && (already_decoded_phrases + pending_segments) >= 2
-}
+/// Longest audio decoded in one go when joining phrases. Stays inside Whisper's
+/// 30 s window and bounds the work left when the speaker stops.
+const MAX_JOINED: usize = SAMPLE_RATE as usize * 30;
 
 /// One dictation in progress. Feed it audio as it arrives, then `finish`.
 ///
@@ -105,11 +104,15 @@ pub struct Live {
     /// Everything heard so far. The detector only chooses where to cut; the
     /// model always decodes this audio itself, so nothing between phrases is lost.
     audio: Vec<f32>,
-    /// Everything before this sample has been decoded; the next chunk starts here.
+    /// Everything before this sample has been decoded at least once.
     decoded_until: usize,
-    /// Number of VAD chunks decoded so far during this dictation.
-    decoded_phrases: usize,
-    text: String,
+    /// Text that will not change any more.
+    settled: String,
+    /// Where the open passage starts. Its phrases are decoded again, together,
+    /// each time another one joins them.
+    open_from: usize,
+    /// The open passage's text so far.
+    open: String,
     error: Option<EngineError>,
 }
 
@@ -132,6 +135,12 @@ impl Live {
         self.audio.len()
     }
 
+    /// The text so far that later speech can no longer change.
+    #[must_use]
+    pub fn settled(&self) -> &str {
+        &self.settled
+    }
+
     /// Decodes whatever is still pending and returns the whole dictation's text.
     ///
     /// # Errors
@@ -143,34 +152,16 @@ impl Live {
         detector: &mut PhraseDetector,
     ) -> Result<String, EngineError> {
         detector.vad.flush();
-        let pending_ends = drain_segment_ends(detector);
-        if should_redecode_whole_utterance(
-            self.audio.len(),
-            self.decoded_phrases,
-            pending_ends.len(),
-        ) {
-            self.decoded_until = self.audio.len();
-            match engine.transcribe(&self.audio) {
-                Ok(whole) => {
-                    if !whole.trim().is_empty() {
-                        self.text = whole;
-                        self.error = None;
-                    }
-                }
-                Err(error) => self.error = Some(error),
-            }
-        } else {
-            for end in pending_ends {
-                self.decode_segment_end(engine, end);
-            }
-            // Safety net: decode trailing undecoded audio when it is at least 1 s
-            // and has audible energy (e.g. quiet speech below the 0.3 VAD threshold,
-            // even when earlier phrases were already decoded).
-            self.decode_trailing_audible(|chunk| engine.transcribe(chunk));
-        }
+        let ends = drain_segment_ends(detector);
+        self.decode_phrases(&ends, detector.join, |audio| engine.transcribe(audio));
+        // Safety net: decode trailing undecoded audio when it is at least 1 s
+        // and has audible energy (e.g. quiet speech below the 0.3 VAD threshold,
+        // even when earlier phrases were already decoded).
+        self.decode_trailing_audible(|audio| engine.transcribe(audio));
+        self.settle();
         match self.error.take() {
             Some(error) => Err(error),
-            None => Ok(std::mem::take(&mut self.text)),
+            None => Ok(std::mem::take(&mut self.settled)),
         }
     }
 
@@ -181,31 +172,63 @@ impl Live {
     }
 
     /// Decodes up to the end of each phrase the detector has finished, plus a
-    /// margin. Chunks are contiguous: audio the detector judged silent between
-    /// phrases is decoded too, so a quiet word it missed is not dropped. Only the
-    /// silence after the last phrase is skipped.
+    /// margin. Audio the detector judged silent between phrases is decoded too, so
+    /// a quiet word it missed is not dropped. Only the silence after the last
+    /// phrase is skipped.
     fn decode_finished_phrases(&mut self, engine: &Engine, detector: &mut PhraseDetector) {
-        for end in drain_segment_ends(detector) {
-            self.decode_segment_end(engine, end);
+        let ends = drain_segment_ends(detector);
+        self.decode_phrases(&ends, detector.join, |audio| engine.transcribe(audio));
+    }
+
+    /// Brings the text up to date with phrases ending at `ends`. Each decode
+    /// covers the whole open passage, so the model hears across the pauses in it;
+    /// once the passage spans `join` samples it settles and a new one starts.
+    fn decode_phrases<F>(&mut self, ends: &[usize], join: usize, mut transcribe: F)
+    where
+        F: FnMut(&[f32]) -> Result<String, EngineError>,
+    {
+        for (i, end) in ends.iter().enumerate() {
+            // The detector has already heard the pause after a phrase, so its
+            // margin has arrived; `min` only matters for the final flush.
+            let to = (end + MARGIN).min(self.audio.len());
+            if self.error.is_some() || to <= self.decoded_until {
+                continue;
+            }
+            if to - self.open_from > MAX_JOINED {
+                self.settle();
+            }
+            // Several phrases waiting at once need one decode, not one each.
+            if ends
+                .get(i + 1)
+                .is_some_and(|next| next + MARGIN - self.open_from <= join)
+            {
+                continue;
+            }
+            match transcribe(&self.audio[self.open_from..to]) {
+                // A joined decode that hears nothing must not erase words already heard.
+                Ok(text) if text.trim().is_empty() => {}
+                Ok(text) => self.open = text,
+                Err(error) => self.error = Some(error),
+            }
+            self.decoded_until = to;
+            if to - self.open_from >= join {
+                self.settle();
+            }
         }
     }
 
-    fn decode_segment_end(&mut self, engine: &Engine, end: usize) {
-        // The detector has already heard the pause after a phrase, so its
-        // margin has arrived; `min` only matters for the final flush.
-        let to = (end + MARGIN).min(self.audio.len());
-        if self.error.is_some() || to <= self.decoded_until {
-            return;
+    /// Closes the open passage: its text is final and the next one starts after it.
+    fn settle(&mut self) {
+        let text = std::mem::take(&mut self.open);
+        self.push_settled(&text);
+        self.open_from = self.decoded_until;
+    }
+
+    fn push_settled(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            self.settled.push_str(text.trim());
+            self.settled.push(' ');
         }
-        match engine.transcribe(&self.audio[self.decoded_until..to]) {
-            Ok(text) => {
-                self.text.push_str(&text);
-                self.text.push(' ');
-            }
-            Err(error) => self.error = Some(error),
-        }
-        self.decoded_until = to;
-        self.decoded_phrases += 1;
     }
 
     /// Decodes trailing undecoded audio that is at least 1 second long and has
@@ -221,17 +244,13 @@ impl Live {
         {
             return;
         }
+        self.settle();
         let max_chunk = SAMPLE_RATE as usize * 20;
         let mut start = from;
         while start < self.audio.len() {
             let end = (start + max_chunk).min(self.audio.len());
             match transcribe(&self.audio[start..end]) {
-                Ok(text) => {
-                    if !text.trim().is_empty() {
-                        self.text.push_str(&text);
-                        self.text.push(' ');
-                    }
-                }
+                Ok(text) => self.push_settled(&text),
                 Err(error) => {
                     self.error = Some(error);
                     break;
@@ -272,20 +291,72 @@ fn has_audible_energy(samples: &[f32]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        EngineError, Live, SAMPLE_RATE, WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES, has_audible_energy,
-        should_redecode_whole_utterance,
-    };
+    use super::{EngineError, Live, MARGIN, SAMPLE_RATE, has_audible_energy};
+
+    const SECOND: usize = SAMPLE_RATE as usize;
+
+    /// Feeds phrase ends one call at a time, as pauses arrive, and returns the
+    /// audio lengths decoded, in seconds. Each decode's text is its length.
+    fn decode_each(live: &mut Live, ends: &[usize], join: usize) -> Vec<usize> {
+        let mut decoded = Vec::new();
+        for end in ends {
+            live.decode_phrases(&[end * SECOND - MARGIN], join * SECOND, |audio| {
+                decoded.push(audio.len() / SECOND);
+                Ok(format!("{}s", audio.len() / SECOND))
+            });
+        }
+        decoded
+    }
+
+    fn seconds_of_audio(seconds: usize) -> Live {
+        Live {
+            audio: vec![0.0; seconds * SECOND],
+            ..Live::default()
+        }
+    }
 
     #[test]
-    fn whole_utterance_redecode_runs_only_for_split_utterances_within_thirty_seconds() {
-        let thirty_sec = WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES;
-        assert!(!should_redecode_whole_utterance(0, 2, 0));
-        assert!(!should_redecode_whole_utterance(64_000, 0, 1));
-        assert!(!should_redecode_whole_utterance(64_000, 1, 0));
-        assert!(should_redecode_whole_utterance(160_000, 1, 1));
-        assert!(should_redecode_whole_utterance(thirty_sec, 3, 0));
-        assert!(!should_redecode_whole_utterance(thirty_sec + 1, 3, 1));
+    fn phrases_join_until_the_passage_is_long_enough_then_settle() {
+        let mut live = seconds_of_audio(40);
+        assert_eq!(decode_each(&mut live, &[4, 9, 13, 18], 12), [4, 9, 13, 5]);
+        assert_eq!(live.settled(), "13s ");
+        assert_eq!(live.open, "5s");
+    }
+
+    #[test]
+    fn joining_nothing_decodes_each_phrase_once() {
+        let mut live = seconds_of_audio(40);
+        assert_eq!(decode_each(&mut live, &[4, 9, 13], 0), [4, 5, 4]);
+        assert_eq!(live.settled(), "4s 5s 4s ");
+    }
+
+    #[test]
+    fn a_passage_never_grows_past_the_longest_decode() {
+        let mut live = seconds_of_audio(60);
+        assert_eq!(decode_each(&mut live, &[10, 35], 12), [10, 25]);
+        assert_eq!(live.settled(), "10s 25s ");
+    }
+
+    #[test]
+    fn phrases_waiting_together_are_decoded_once() {
+        let mut live = seconds_of_audio(10);
+        let mut decodes = 0;
+        let ends = [2 * SECOND, 5 * SECOND, 8 * SECOND];
+        live.decode_phrases(&ends, 12 * SECOND, |_| {
+            decodes += 1;
+            Ok("all".into())
+        });
+        assert_eq!(decodes, 1);
+        assert_eq!(live.open, "all");
+    }
+
+    #[test]
+    fn a_joined_decode_that_hears_nothing_keeps_the_earlier_words() {
+        let mut live = seconds_of_audio(10);
+        decode_each(&mut live, &[4], 12);
+        live.decode_phrases(&[8 * SECOND], 12 * SECOND, |_| Ok(" ".into()));
+        live.settle();
+        assert_eq!(live.settled(), "4s ");
     }
 
     #[test]
@@ -310,8 +381,9 @@ mod tests {
         let mut live = Live {
             audio,
             decoded_until: sr,
-            decoded_phrases: 1,
-            text: "First phrase ".into(),
+            open_from: 0,
+            settled: String::new(),
+            open: "First phrase".into(),
             error: None,
         };
         let mut seen_ranges = Vec::new();
@@ -321,7 +393,7 @@ mod tests {
         });
         assert_eq!(seen_ranges, vec![sr * 2]);
         assert_eq!(live.decoded_until, sr * 3);
-        assert_eq!(live.text, "First phrase quiet tail ");
+        assert_eq!(live.settled(), "First phrase quiet tail ");
         assert!(live.error.is_none());
     }
 
@@ -336,8 +408,9 @@ mod tests {
         let mut live = Live {
             audio,
             decoded_until: sr,
-            decoded_phrases: 1,
-            text: "First phrase ".into(),
+            open_from: 0,
+            settled: String::new(),
+            open: "First phrase".into(),
             error: None,
         };
         let mut called = false;
@@ -347,7 +420,7 @@ mod tests {
         });
         assert!(!called);
         assert_eq!(live.decoded_until, sr);
-        assert_eq!(live.text, "First phrase ");
+        assert_eq!(live.open, "First phrase");
     }
 
     #[test]
@@ -356,9 +429,8 @@ mod tests {
         let mut live = Live {
             audio: vec![0.05; sr * 2],
             decoded_until: 0,
-            decoded_phrases: 0,
-            text: String::new(),
             error: Some(EngineError::NoResult),
+            ..Live::default()
         };
         let mut called = false;
         live.decode_trailing_audible(|_| {
@@ -379,7 +451,8 @@ mod tests {
         let models = PathBuf::from(
             std::env::var("YAWP_MODELS").map_err(|_| "set YAWP_MODELS to models dir")?,
         );
-        let engine = Engine::load(&models.join("parakeet-110m"), 4).map_err(|e| e.to_string())?;
+        let engine =
+            Engine::load(&models.join("parakeet-110m"), 4).map_err(|e| e.to_string())?;
         let mut detector = PhraseDetector::load(
             &models.join("silero-vad/silero_vad.onnx"),
             PhraseRules::default(),
