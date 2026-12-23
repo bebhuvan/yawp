@@ -132,7 +132,9 @@ mod tests {
         let (failed, failures) = std::sync::mpsc::channel();
         let microphone = super::start(
             Some(&name),
-            move |_| drop(heard.send(())),
+            move |_| {
+                let _ = heard.send(());
+            },
             move |why| drop(failed.send(why)),
         )?;
         pieces.recv_timeout(std::time::Duration::from_secs(3))?;
