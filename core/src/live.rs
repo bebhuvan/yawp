@@ -29,7 +29,7 @@ impl Default for PhraseRules {
             min_pause_seconds: 0.8,
             max_phrase_seconds: 25.0,
             threshold: 0.3,
-            join_seconds: 12.0,
+            join_seconds: 8.0,
         }
     }
 }
@@ -196,6 +196,12 @@ impl Live {
             }
             if to - self.open_from > MAX_JOINED {
                 self.settle();
+                // A long silence came first. The phrase itself is shorter than this, so
+                // the cut falls before it, and the silence is decoded only if audible.
+                let from = to.saturating_sub(MAX_JOINED);
+                if from > self.open_from {
+                    self.decode_quiet(from, &mut transcribe);
+                }
             }
             // Several phrases waiting at once need one decode, not one each.
             if ends
@@ -237,28 +243,36 @@ impl Live {
     where
         F: FnMut(&[f32]) -> Result<String, EngineError>,
     {
-        let from = self.decoded_until;
+        let to = self.audio.len();
         if self.error.is_some()
-            || self.audio.len().saturating_sub(from) < SAMPLE_RATE as usize
-            || !has_audible_energy(&self.audio[from..])
+            || to.saturating_sub(self.decoded_until) < SAMPLE_RATE as usize
+            || !has_audible_energy(&self.audio[self.decoded_until..])
         {
             return;
         }
+        self.decode_quiet(to, &mut transcribe);
+    }
+
+    /// Settles the open passage, then decodes the audible parts of what the
+    /// detector called silence, up to `to`.
+    fn decode_quiet<F>(&mut self, to: usize, transcribe: &mut F)
+    where
+        F: FnMut(&[f32]) -> Result<String, EngineError>,
+    {
+        const CHUNK: usize = SAMPLE_RATE as usize * 20;
         self.settle();
-        let max_chunk = SAMPLE_RATE as usize * 20;
-        let mut start = from;
-        while start < self.audio.len() {
-            let end = (start + max_chunk).min(self.audio.len());
-            match transcribe(&self.audio[start..end]) {
-                Ok(text) => self.push_settled(&text),
-                Err(error) => {
-                    self.error = Some(error);
-                    break;
+        while self.error.is_none() && self.decoded_until < to {
+            let end = (self.decoded_until + CHUNK).min(to);
+            let audio = &self.audio[self.decoded_until..end];
+            if has_audible_energy(audio) {
+                match transcribe(audio) {
+                    Ok(text) => self.push_settled(&text),
+                    Err(error) => self.error = Some(error),
                 }
             }
-            start = end;
+            self.decoded_until = end;
         }
-        self.decoded_until = self.audio.len();
+        self.open_from = self.decoded_until;
     }
 }
 
@@ -328,6 +342,16 @@ mod tests {
         let mut live = seconds_of_audio(40);
         assert_eq!(decode_each(&mut live, &[4, 9, 13], 0), [4, 5, 4]);
         assert_eq!(live.settled(), "4s 5s 4s ");
+    }
+
+    #[test]
+    fn a_long_silence_is_not_decoded_with_the_phrase_after_it() {
+        let mut live = seconds_of_audio(100);
+        assert_eq!(decode_each(&mut live, &[13, 58], 12), [13, 30]);
+        // Something audible in the silence is still decoded, on its own.
+        live.audio[60 * SECOND..61 * SECOND].fill(0.1);
+        assert_eq!(decode_each(&mut live, &[98], 12), [10, 30]);
+        assert_eq!(live.settled(), "13s 30s 10s 30s ");
     }
 
     #[test]

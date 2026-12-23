@@ -21,9 +21,11 @@ pub struct Engine {
     /// The personal vocabulary in the engine's `A/B/C` form; `None` when empty
     /// or when the model family cannot be told what to listen for.
     hotwords: Option<String>,
+    /// What the model can spell; `None` when it takes no vocabulary.
+    tokens: Option<String>,
 }
 
-/// How strongly a vocabulary term is favoured. Measured in DECISIONS.md D43.
+/// How strongly a vocabulary term is favoured. Measured in DECISIONS.md D44.
 const HOTWORDS_SCORE: f32 = 1.5;
 /// Alternatives kept open while decoding with a vocabulary (the engine's default).
 const BEAM: i32 = 4;
@@ -87,13 +89,25 @@ impl Engine {
     /// When the model is not fully installed or the engine rejects its files.
     pub fn load(dir: &Path, threads: u16, vocabulary: &[String]) -> Result<Self, EngineError> {
         let mut config = build_config(dir, threads)?;
-        let hotwords = listen_for(&mut config, dir, vocabulary)?;
+        let tokens = read_tokens(&config, dir)?;
+        let hotwords = match &tokens {
+            Some(tokens) => listen_for(&mut config, dir, vocabulary, tokens)?,
+            None => None,
+        };
         let recognizer =
             OfflineRecognizer::create(&config).ok_or_else(|| EngineError::Rejected(dir.into()))?;
         Ok(Self {
             recognizer,
             hotwords,
+            tokens,
         })
+    }
+
+    /// Whether loading again with `vocabulary` would change nothing.
+    #[must_use]
+    pub fn already_listens_for(&self, vocabulary: &[String]) -> bool {
+        let wanted = self.tokens.as_deref().and_then(|t| hotwords(vocabulary, t));
+        wanted == self.hotwords
     }
 
     /// Transcribes 16 kHz mono samples in `[-1, 1]`.
@@ -114,23 +128,33 @@ impl Engine {
     }
 }
 
+/// What a transducer can spell. Other families take no vocabulary: `None`.
+fn read_tokens(
+    config: &OfflineRecognizerConfig,
+    dir: &Path,
+) -> Result<Option<String>, EngineError> {
+    if config.model_config.transducer.encoder.is_none() {
+        return Ok(None);
+    }
+    let path = dir.join("tokens.txt");
+    fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|_| EngineError::MissingFile(path))
+}
+
 /// Sets `config` up to favour `vocabulary` and returns the terms in the engine's
 /// form, or `None` (leaving the faster greedy decoding) when there is nothing to do.
 fn listen_for(
     config: &mut OfflineRecognizerConfig,
     dir: &Path,
     vocabulary: &[String],
+    tokens: &str,
 ) -> Result<Option<String>, EngineError> {
-    if config.model_config.transducer.encoder.is_none() {
-        return Ok(None);
-    }
-    let path = dir.join("tokens.txt");
-    let tokens = fs::read_to_string(&path).map_err(|_| EngineError::MissingFile(path))?;
-    let Some(hotwords) = hotwords(vocabulary, &tokens) else {
+    let Some(hotwords) = hotwords(vocabulary, tokens) else {
         return Ok(None);
     };
     let pieces = dir.join("bpe.vocab");
-    write_pieces(&pieces, &tokens).map_err(|source| EngineError::Vocabulary {
+    write_pieces(&pieces, tokens).map_err(|source| EngineError::Vocabulary {
         path: pieces.clone(),
         source,
     })?;
@@ -376,17 +400,18 @@ mod tests {
         touch(&dir, "tokens.txt", TOKENS)?;
         let names = ["Bhuvan".to_owned()];
 
-        let mut whisper = OfflineRecognizerConfig::default();
-        assert_eq!(listen_for(&mut whisper, &dir, &names)?, None);
+        let whisper = OfflineRecognizerConfig::default();
+        assert_eq!(read_tokens(&whisper, &dir)?, None);
 
         let mut parakeet = OfflineRecognizerConfig::default();
         parakeet.model_config.transducer.encoder = Some("encoder".into());
+        assert_eq!(read_tokens(&parakeet, &dir)?.as_deref(), Some(TOKENS));
         let greedy = parakeet.decoding_method.clone();
-        assert_eq!(listen_for(&mut parakeet, &dir, &[])?, None);
+        assert_eq!(listen_for(&mut parakeet, &dir, &[], TOKENS)?, None);
         assert_eq!(parakeet.decoding_method, greedy);
 
         assert_eq!(
-            listen_for(&mut parakeet, &dir, &names)?.as_deref(),
+            listen_for(&mut parakeet, &dir, &names, TOKENS)?.as_deref(),
             Some("Bhuvan")
         );
         assert_eq!(

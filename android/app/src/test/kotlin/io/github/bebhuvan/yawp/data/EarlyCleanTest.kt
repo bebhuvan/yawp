@@ -42,6 +42,13 @@ class EarlyCleanTest {
     }
 
     @Test
+    fun aFailedPartDoesNotSpoilTheOthers() {
+        val early = EarlyClean(executor) { if ("One" in it) throw IOException("offline") else "<$it>" }
+        early.hear("One. ", asIs)
+        assertEquals(Cleaned("One. <Two.>", "offline"), early.finish("One. Two."))
+    }
+
+    @Test
     fun waitsLongerForLongerTextButNeverLong() {
         assertEquals(2_500L, EarlyClean.timeoutMs(""))
         assertEquals(3_500L, EarlyClean.timeoutMs("a".repeat(200)))

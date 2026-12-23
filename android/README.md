@@ -14,7 +14,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `ModelCatalog.kt` (SHA-256 pinned curated catalog from `assets.tsv`, custom model discovery & family detection)
   - `ChunkedAudioBuffer.kt` (1-second fixed chunks instead of a growing array, WAV header/PCM16 codec)
   - `LivePhrasePlanner.kt` (VAD rules, the 0.25 s margin, audible-energy check for quiet speech)
-  - `JoinedPhrases.kt` (decodes neighbouring phrases together until 12 s of speech settles; D43)
+  - `JoinedPhrases.kt` (decodes neighbouring phrases together until 8 s of speech settles; D43)
   - `Hotwords.kt` (the vocabulary terms Parakeet can spell, in the engine's form; D44)
   - `WavCodec.kt` (16 kHz mono 16-bit PCM WAV read/write)
 - `data/` — Private app storage & settings (`filesDir/yawp/`):

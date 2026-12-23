@@ -45,7 +45,7 @@ yawp: fast local voice typing
                   [--vocabulary FILE] DIR
                   accuracy and speed on DIR/*.wav + *.txt; --live decodes phrase by phrase
                   --pause S: silence that ends a phrase (default 0.8 s)
-                  --join S: decode phrases together until they span this long (default 12 s)
+                  --join S: decode phrases together until they span this long (default 8 s)
                   --vocabulary FILE: names and terms to listen for, one per line
 
 Models live in $XDG_DATA_HOME/yawp/models (default ~/.local/share/yawp/models);

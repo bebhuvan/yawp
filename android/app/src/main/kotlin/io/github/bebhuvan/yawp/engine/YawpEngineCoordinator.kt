@@ -163,7 +163,8 @@ class YawpEngineCoordinator(private val context: Context) {
     private var loadedModelName: String? = null
     private var loadedThreads: Int = 0
     private var loadedPauseSeconds: Float = 0f
-    private var loadedVocabulary: List<String> = emptyList()
+    /** What the loaded model can spell; empty when it takes no vocabulary. */
+    private var loadedTokens = ""
     private var hotwords = ""
     private var lastCleanProblem: String? = null
     private var recognizer: OfflineRecognizer? = null
@@ -184,6 +185,9 @@ class YawpEngineCoordinator(private val context: Context) {
 
         /** Set while Auto-clean is on. */
         var early: EarlyClean? = null
+
+        fun audible(from: Int, to: Int): Boolean =
+            LivePhrasePlanner.hasAudibleEnergy(audio.slice(from, to))
         var fault: String? = null
         var decodeError: String? = null
         var stoppedByCap = false
@@ -565,7 +569,7 @@ class YawpEngineCoordinator(private val context: Context) {
         val ends = drainSegmentEnds(detector)
         if (ends.isEmpty() || session.decodeError != null) return
         val decoded = try {
-            session.phrases.decode(ends, session.audio.totalSamples) { from, to ->
+            session.phrases.decode(ends, session.audio.totalSamples, session::audible) { from, to ->
                 transcribeSlice(rec, session.audio.slice(from, to))
             }
         } catch (e: Throwable) {
@@ -618,7 +622,9 @@ class YawpEngineCoordinator(private val context: Context) {
                     samples.size <= JoinedPhrases.MAX_JOINED_SAMPLES
                 ) {
                     if (LivePhrasePlanner.hasAudibleEnergy(samples)) {
-                        session.phrases.append(transcribeSlice(rec, samples), until = samples.size)
+                        session.phrases.decode(listOf(samples.size), samples.size, session::audible) { _, _ ->
+                            transcribeSlice(rec, samples)
+                        }
                     }
                 } else {
                     detector.reset()
@@ -1051,11 +1057,9 @@ class YawpEngineCoordinator(private val context: Context) {
         val from = session.phrases.decodedUntil
         val total = session.audio.totalSamples
         if (session.decodeError != null || total - from < WavCodec.SAMPLE_RATE) return
-        if (!LivePhrasePlanner.hasAudibleEnergy(session.audio.slice(from, total))) return
         try {
-            for (start in from until total step LivePhrasePlanner.FALLBACK_MAX_CHUNK_SAMPLES) {
-                val end = minOf(start + LivePhrasePlanner.FALLBACK_MAX_CHUNK_SAMPLES, total)
-                session.phrases.append(transcribeSlice(rec, session.audio.slice(start, end)), until = end)
+            session.phrases.decodeQuiet(total, session::audible) { start, end ->
+                transcribeSlice(rec, session.audio.slice(start, end))
             }
         } catch (e: Throwable) {
             session.decodeError = e.message ?: "Decoding failed"
@@ -1067,14 +1071,19 @@ class YawpEngineCoordinator(private val context: Context) {
      * empty string (leaving the faster greedy decoding) when the model cannot use any.
      */
     private fun prepareHotwords(spec: ResolvedModelSpec, modelDir: File, vocabulary: List<String>): String {
-        if (spec !is ResolvedModelSpec.Transducer || vocabulary.isEmpty()) return ""
-        val tokens = File(spec.tokensPath).readText()
-        val terms = Hotwords.from(vocabulary, tokens)
-        if (terms.isNotEmpty()) {
-            val pieces = Hotwords.pieces(tokens).toByteArray(Charsets.UTF_8)
+        if (spec !is ResolvedModelSpec.Transducer) return ""
+        loadedTokens = File(spec.tokensPath).readText()
+        val terms = Hotwords.from(vocabulary, loadedTokens)
+        if (terms.isEmpty()) return ""
+        val pieces = Hotwords.pieces(loadedTokens).toByteArray(Charsets.UTF_8)
+        return try {
             AtomicFileOps.replaceAtomically(File(modelDir, SherpaConfigBuilder.PIECES_FILENAME), pieces)
+            terms
+        } catch (e: IOException) {
+            // Dictation without the vocabulary beats no dictation.
+            _toasts.trySend("Couldn't prepare your vocabulary (${e.message}); dictating without it")
+            ""
         }
-        return terms
     }
 
     private fun tidy(raw: String): String {
@@ -1155,7 +1164,7 @@ class YawpEngineCoordinator(private val context: Context) {
             vad != null &&
             loadedModelName == config.model &&
             loadedThreads == config.threads &&
-            loadedVocabulary == config.vocabulary
+            hotwords == Hotwords.from(config.vocabulary, loadedTokens)
         ) {
             if (loadedPauseSeconds != config.pauseSeconds) {
                 runCatching {
@@ -1214,7 +1223,6 @@ class YawpEngineCoordinator(private val context: Context) {
             vad = newVad
             loadedModelName = config.model
             loadedThreads = config.threads
-            loadedVocabulary = config.vocabulary
             loadedPauseSeconds = config.pauseSeconds
             _state.update { it.copy(status = EngineStatus.Ready(config.model)) }
         } catch (e: Throwable) {
@@ -1252,7 +1260,7 @@ class YawpEngineCoordinator(private val context: Context) {
         loadedModelName = null
         loadedThreads = 0
         loadedPauseSeconds = 0f
-        loadedVocabulary = emptyList()
+        loadedTokens = ""
         hotwords = ""
     }
 

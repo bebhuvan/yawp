@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.data
 
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -37,40 +38,52 @@ class EarlyClean(
     /**
      * Puts the cleaned parts together and cleans the rest of [whole], the finished and tidied
      * dictation. A part that no longer matches (a spoken "scratch that" reached back into it) is
-     * cleaned again with the rest. A failure keeps the words as heard rather than asking again.
+     * cleaned again with the rest. A part that failed is kept as heard.
      */
     fun finish(whole: String): Cleaned {
         var rest = whole.trim()
-        val out = StringBuilder()
-        try {
-            for (part in parts) {
-                if (!rest.startsWith(part.sent)) break
-                out.append(await(part.reply, part.sent))
-                val after = rest.substring(part.sent.length)
-                rest = after.trimStart()
-                // Keep the space or paragraph break between the parts.
-                out.append(after, 0, after.length - rest.length)
-            }
-            if (rest.isNotEmpty()) {
-                val last = rest
-                out.append(await(executor.submit<String> { clean(last) }, last))
-            }
-        } catch (e: IOException) {
-            return Cleaned(out.toString() + rest, e.message ?: "no reply")
+        if (rest.isEmpty()) return Cleaned(rest)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs(rest))
+        // Each piece: its reply, its words as heard, and the space or paragraph break after it.
+        val pieces = ArrayList<Triple<Future<String>, String, String>>()
+        for (part in parts) {
+            if (!rest.startsWith(part.sent)) break
+            val after = rest.substring(part.sent.length)
+            rest = after.trimStart()
+            pieces.add(Triple(part.reply, part.sent, after.substring(0, after.length - rest.length)))
         }
-        return Cleaned(out.toString().trimEnd())
+        // Asked for before waiting on the earlier parts, so the waits overlap.
+        if (rest.isNotEmpty()) {
+            val last = rest
+            pieces.add(Triple(executor.submit<String> { clean(last) }, last, ""))
+        }
+        val out = StringBuilder()
+        var problem: String? = null
+        for ((reply, heard, space) in pieces) {
+            try {
+                out.append(await(reply, deadline))
+            } catch (e: IOException) {
+                out.append(heard)
+                problem = problem ?: e.message ?: "no reply"
+            }
+            out.append(space)
+        }
+        return Cleaned(out.toString().trimEnd(), problem)
     }
 
-    private fun await(reply: Future<String>, text: String): String = try {
-        reply.get(timeoutMs(text), TimeUnit.MILLISECONDS)
+    private fun await(reply: Future<String>, deadline: Long): String = try {
+        reply.get(maxOf(deadline - System.nanoTime(), 0L), TimeUnit.NANOSECONDS)
     } catch (e: TimeoutException) {
         reply.cancel(true)
-        throw IOException("no reply in time", e)
+        throw IOException(TOO_SLOW, e)
     } catch (e: ExecutionException) {
-        throw IOException(e.cause?.message ?: "the clean-up failed", e)
+        val why = if (e.cause is SocketTimeoutException) TOO_SLOW else e.cause?.message
+        throw IOException(why ?: "the clean-up failed", e)
     }
 
     companion object {
+        private const val TOO_SLOW = "no reply in time"
+
         /**
          * How long Auto-clean may keep the user waiting before the words are typed as heard.
          * Longer text takes a model longer to write out.

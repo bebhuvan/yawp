@@ -26,8 +26,8 @@ use std::{
 
 use cpal::Stream;
 use yawp_core::{
-    Engine, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, apply_spoken_commands, for_typing,
-    read_wav, replace_words,
+    Engine, EngineError, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, apply_spoken_commands,
+    for_typing, read_wav, replace_words,
 };
 
 use crate::{
@@ -648,7 +648,7 @@ struct Loaded {
     detector: PhraseDetector,
 }
 
-fn load(config: &Config) -> Result<Loaded, String> {
+fn load(config: &Config, events: &async_channel::Sender<Event>) -> Result<Loaded, String> {
     let models_dir = paths::models().map_err(|e| e.to_string())?;
     if !models::installed(&config.model).map_err(|e| e.to_string())? {
         return Err(format!(
@@ -656,11 +656,18 @@ fn load(config: &Config) -> Result<Loaded, String> {
             config.model
         ));
     }
-    let engine = Engine::load(
-        &models_dir.join(&config.model),
-        config.threads,
-        &config.vocabulary,
-    )
+    let dir = models_dir.join(&config.model);
+    let engine = match Engine::load(&dir, config.threads, &config.vocabulary) {
+        // Dictation without the vocabulary beats no dictation.
+        Err(why @ EngineError::Vocabulary { .. }) => {
+            emit(
+                events,
+                Event::Notice(format!("{why}; dictating without it")),
+            );
+            Engine::load(&dir, config.threads, &[])
+        }
+        loaded => loaded,
+    }
     .map_err(|e| e.to_string())?;
     let detector = detector(config)?;
     // The first decode pays one-off setup inside the engine; pay it now, not on
@@ -702,7 +709,7 @@ fn configure(
     if let Some(l) = loaded.as_mut()
         && l.config.model == config.model
         && l.config.threads == config.threads
-        && l.config.vocabulary == config.vocabulary
+        && l.engine.already_listens_for(&config.vocabulary)
     {
         if l.config != config {
             match detector(&config) {
@@ -719,7 +726,7 @@ fn configure(
     // Free the old model before loading the next, so both never sit in memory.
     *loaded = None;
     emit(events, Event::Loading(config.model.clone()));
-    match load(&config) {
+    match load(&config, events) {
         Ok(l) => {
             emit(events, Event::Ready(config.model.clone()));
             *loaded = Some(l);
@@ -835,6 +842,7 @@ impl Transcriber<'_> {
             }
             Job::Abort => {
                 self.live = None;
+                self.early = EarlyClean::default();
                 self.fault = None;
                 if let Some(spool) = self.spool.take() {
                     spool.discard();
@@ -991,6 +999,8 @@ impl Transcriber<'_> {
             );
             return;
         };
+        // Whatever the failed dictation had begun to clean is out of date.
+        self.early = EarlyClean::default();
         let decoded = read_wav(path).map_err(|e| e.to_string()).and_then(|audio| {
             let mut live = Live::begin(&mut l.detector);
             for piece in audio.chunks(SAMPLE_RATE as usize / 10) {

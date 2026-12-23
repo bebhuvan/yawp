@@ -421,10 +421,7 @@ impl Running {
                 break status;
             }
             if started.elapsed() > timeout {
-                return Err(io::Error::other(format!(
-                    "{label} timed out after {:.1} s",
-                    timeout.as_secs_f32()
-                )));
+                return Err(io::Error::other(format!("{label} timed out")));
             }
             thread::sleep(Duration::from_millis(10));
         };

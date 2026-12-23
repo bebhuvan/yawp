@@ -137,7 +137,7 @@ fun PolishScreen(
                 YawpSectionTitle("Polish", modifier = Modifier.padding(top = 34.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Uses your own account with one of these, or Ollama on your network. Runs on tap for Pages, and after dictation only if you turn on Auto-clean in Settings.",
+                    text = "Uses your own account with one of these, or Ollama on your network. Runs on tap for Pages, and after dictation only if you turn on Auto-clean in Settings; sentences are then sent as you speak, so cancelling may not stop them.",
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     color = colors.dim,

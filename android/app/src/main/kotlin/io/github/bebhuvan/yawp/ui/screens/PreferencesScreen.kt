@@ -152,7 +152,7 @@ fun PreferencesScreen(
                 title = "Auto-clean dictations",
                 detail = when {
                     settings.autoClean && !autoCleanReady -> "Add your API key and model in Pages and Polish"
-                    settings.autoClean -> "Uses ${settings.transform.model} after you stop; falls back offline"
+                    settings.autoClean -> "Uses ${settings.transform.model}, sentence by sentence as you speak; cancelling may not stop them"
                     else -> "Off. Tidies names, punctuation and questions with your AI model"
                 },
                 detailColor = if (settings.autoClean && !autoCleanReady) colors.coralText else null,

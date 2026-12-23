@@ -29,12 +29,23 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
      * Brings the text up to date with phrases ending at [ends], calling [transcribe] with
      * sample ranges. Returns whether anything was decoded.
      */
-    fun decode(ends: List<Int>, totalSamples: Int, transcribe: (from: Int, to: Int) -> String): Boolean {
+    fun decode(
+        ends: List<Int>,
+        totalSamples: Int,
+        audible: (from: Int, to: Int) -> Boolean,
+        transcribe: (from: Int, to: Int) -> String,
+    ): Boolean {
         var decoded = false
         ends.forEachIndexed { i, end ->
             val to = minOf(end + LivePhrasePlanner.MARGIN_SAMPLES, totalSamples)
             if (to <= decodedUntil) return@forEachIndexed
-            if (to - openFrom > MAX_JOINED_SAMPLES) settle()
+            if (to - openFrom > MAX_JOINED_SAMPLES) {
+                settle()
+                // A long silence came first. The phrase itself is shorter than this, so the cut
+                // falls before it, and the silence is decoded only if audible.
+                val from = to - MAX_JOINED_SAMPLES
+                if (from > openFrom) decodeQuiet(from, audible, transcribe)
+            }
             // Several phrases waiting at once need one decode, not one each.
             val next = ends.getOrNull(i + 1)
             if (next != null && next + LivePhrasePlanner.MARGIN_SAMPLES - openFrom <= joinSamples) {
@@ -50,12 +61,22 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
         return decoded
     }
 
-    /** Adds text for audio up to [until] that was decoded outside any detected phrase. */
-    fun append(heard: String, until: Int) {
+    /**
+     * Settles the open passage, then decodes the audible parts of what the detector called
+     * silence, up to [until].
+     */
+    fun decodeQuiet(
+        until: Int,
+        audible: (from: Int, to: Int) -> Boolean,
+        transcribe: (from: Int, to: Int) -> String,
+    ) {
         settle()
-        open = heard.trim()
-        decodedUntil = until
-        settle()
+        while (decodedUntil < until) {
+            val end = minOf(decodedUntil + LivePhrasePlanner.FALLBACK_MAX_CHUNK_SAMPLES, until)
+            if (audible(decodedUntil, end)) open = transcribe(decodedUntil, end).trim()
+            decodedUntil = end
+            settle()
+        }
     }
 
     private fun settle() {
@@ -65,7 +86,7 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
     }
 
     companion object {
-        const val JOIN_SAMPLES = LivePhrasePlanner.SAMPLE_RATE * 12
+        const val JOIN_SAMPLES = LivePhrasePlanner.SAMPLE_RATE * 8
 
         /** Stays inside Whisper's 30 s window and bounds the work left at the end. */
         const val MAX_JOINED_SAMPLES = LivePhrasePlanner.SAMPLE_RATE * 30

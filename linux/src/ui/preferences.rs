@@ -286,8 +286,9 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     let auto_clean = adw::SwitchRow::builder()
         .title("Auto-clean dictations")
         .subtitle(
-            "Tidy names, punctuation, and questions with your AI Polish model after you stop; \
-             falls back offline",
+            "Tidy names, punctuation, and questions with your AI Polish model. Sentences are \
+             sent as you speak, so cancelling may not stop them; without a reply your words \
+             stay as heard",
         )
         .active(settings.auto_clean)
         .build();
