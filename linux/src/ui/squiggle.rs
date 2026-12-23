@@ -112,12 +112,13 @@ impl Page {
         if self.bleeds { -self.gap() } else { self.nib }
     }
 
-    /// Where the pen is.
+    /// Where the pen is, with room to its right for the widest loop.
     pub fn pen(&self) -> f64 {
+        let furthest = self.width - self.nib - self.height * 0.28;
         if self.bleeds {
-            self.width * 0.9
+            furthest.min(self.width * 0.9)
         } else {
-            self.width - self.nib - self.height * 0.28
+            furthest
         }
     }
 }
@@ -278,13 +279,21 @@ mod tests {
 
     #[test]
     fn even_shouting_stays_on_the_page() {
-        let mut voice = heard(3.0, 1.0);
-        for _ in 0..600 {
-            voice.listen(1.0 / 60.0, 1.0);
-            let (above, below) = edges(&centre(&PAGE, &voice, 1.0, NO_KNOT), PAGE.nib);
-            for (x, y) in above.into_iter().chain(below) {
-                assert!(x.is_finite() && x < PAGE.width, "x {x}");
-                assert!(y > 0.0 && y < PAGE.height, "y {y}");
+        // The second is a phone's listening page: narrow, tall and off the edge.
+        let narrow = Page {
+            width: 215.0,
+            bleeds: true,
+            ..PAGE
+        };
+        for page in [PAGE, narrow] {
+            let mut voice = heard(3.0, 1.0);
+            for _ in 0..600 {
+                voice.listen(1.0 / 60.0, 1.0);
+                let (above, below) = edges(&centre(&page, &voice, 1.0, NO_KNOT), page.nib);
+                for (x, y) in above.into_iter().chain(below) {
+                    assert!(x.is_finite() && x < page.width, "x {x}");
+                    assert!(y > 0.0 && y < page.height, "y {y}");
+                }
             }
         }
     }
