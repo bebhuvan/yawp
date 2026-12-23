@@ -189,24 +189,26 @@ pub fn write(path: &Path, content: &str) -> io::Result<()> {
     save::replace(path, content.as_bytes())
 }
 
-/// Appends `paragraph` to `path` separated by a blank line, writing atomically
-/// and returning the updated page text.
+/// `note` as it goes at the end of `text`: a paragraph of its own.
+pub fn as_paragraph(text: &str, note: &str) -> String {
+    let gap = match text {
+        _ if text.trim().is_empty() => "",
+        _ if text.ends_with("\n\n") => "",
+        _ if text.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    format!("{gap}{}\n", note.trim())
+}
+
+/// Adds `note` to the end of the page at `path` and returns the page's text.
 ///
 /// # Errors
 /// When the page cannot be read or written.
-pub fn append_paragraph(path: &Path, paragraph: &str) -> io::Result<String> {
-    let addition = paragraph.trim();
-    let existing = read(path)?;
-    if addition.is_empty() {
-        return Ok(existing);
-    }
-    let updated = if existing.trim().is_empty() {
-        format!("{addition}\n")
-    } else {
-        format!("{}\n\n{addition}\n", existing.trim_end())
-    };
-    write(path, &updated)?;
-    Ok(updated)
+pub fn append_paragraph(path: &Path, note: &str) -> io::Result<String> {
+    let mut text = read(path)?;
+    text.push_str(&as_paragraph(&text, note));
+    write(path, &text)?;
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -217,6 +219,14 @@ mod tests {
         let dir = env::temp_dir().join(format!("yawp-pages-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_note_becomes_a_paragraph_of_its_own() {
+        assert_eq!(as_paragraph("", " Note. "), "Note.\n");
+        assert_eq!(as_paragraph("Text", "Note."), "\n\nNote.\n");
+        assert_eq!(as_paragraph("Text\n", "Note."), "\nNote.\n");
+        assert_eq!(as_paragraph("Text\n\n", "Note."), "Note.\n");
     }
 
     #[test]

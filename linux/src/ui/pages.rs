@@ -36,14 +36,16 @@ pub struct PagesWindow {
     /// Guards programmatic buffer updates from triggering redundant disk writes.
     suppress_save: RefCell<bool>,
     /// Guards async Polish completion against page switches and concurrent edits.
-    polish_guard: RefCell<PolishGuard>,
+    polish_guard: PolishGuard,
 }
 
+/// Counts changes, so a reply that took seconds is applied only to the text it
+/// was asked for. In cells, because applying one is itself a change.
 #[derive(Debug, Default)]
 struct PolishGuard {
-    page: u64,
-    buffer: u64,
-    polish: u64,
+    page: Cell<u64>,
+    buffer: Cell<u64>,
+    polish: Cell<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,22 +65,22 @@ enum PolishDecision {
 }
 
 impl PolishGuard {
-    fn on_page_changed(&mut self) {
-        self.page = self.page.wrapping_add(1);
-        self.buffer = self.buffer.wrapping_add(1);
-        self.polish = self.polish.wrapping_add(1);
+    fn on_page_changed(&self) {
+        self.page.update(|n| n + 1);
+        self.buffer.update(|n| n + 1);
+        self.polish.update(|n| n + 1);
     }
 
-    fn on_buffer_changed(&mut self) {
-        self.buffer = self.buffer.wrapping_add(1);
+    fn on_buffer_changed(&self) {
+        self.buffer.update(|n| n + 1);
     }
 
-    fn begin_polish(&mut self, path: PathBuf, snapshot: String) -> PolishTicket {
-        self.polish = self.polish.wrapping_add(1);
+    fn begin_polish(&self, path: PathBuf, snapshot: String) -> PolishTicket {
+        self.polish.update(|n| n + 1);
         PolishTicket {
-            page: self.page,
-            buffer: self.buffer,
-            polish: self.polish,
+            page: self.page.get(),
+            buffer: self.buffer.get(),
+            polish: self.polish.get(),
             path,
             snapshot,
         }
@@ -90,13 +92,13 @@ impl PolishGuard {
         current_path: Option<&PathBuf>,
         current_text: &str,
     ) -> PolishDecision {
-        if self.page != ticket.page
-            || self.polish != ticket.polish
+        if self.page.get() != ticket.page
+            || self.polish.get() != ticket.polish
             || current_path != Some(&ticket.path)
         {
             return PolishDecision::StalePage;
         }
-        if self.buffer != ticket.buffer || current_text != ticket.snapshot {
+        if self.buffer.get() != ticket.buffer || current_text != ticket.snapshot {
             return PolishDecision::BufferModified;
         }
         PolishDecision::Apply
@@ -151,7 +153,7 @@ impl PagesWindow {
             on_disk: Cell::new(None),
             before_polish: RefCell::new(None),
             suppress_save: RefCell::new(false),
-            polish_guard: RefCell::new(PolishGuard::default()),
+            polish_guard: PolishGuard::default(),
         });
 
         Self::connect(&this, &journal_btn, &new_btn, &back_btn);
@@ -168,24 +170,20 @@ impl PagesWindow {
         self.window.clone()
     }
 
-    /// Reloads the open page from disk after a voice note is appended to it.
-    pub fn reload_if_open(&self, path: &Path) {
-        let is_open = self
-            .current
-            .borrow()
-            .as_ref()
-            .is_some_and(|open| open == path);
-        if !is_open {
-            return;
+    /// Adds a voice note to the end of `path` if it is the open page, as if it
+    /// were typed there, so saving treats both alike. Returns whether it was.
+    pub fn append_if_open(&self, path: &Path, note: &str) -> bool {
+        if self.current.borrow().as_deref() != Some(path) {
+            return false;
         }
-        if let Ok(content) = pages::read(path) {
-            self.on_disk.set(pages::modified(path));
-            self.forget_polish();
-            self.polish_guard.borrow_mut().on_buffer_changed();
-            *self.suppress_save.borrow_mut() = true;
-            self.buffer.set_text(&content);
-            *self.suppress_save.borrow_mut() = false;
-        }
+        let text = self
+            .buffer
+            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
+        self.buffer.insert(
+            &mut self.buffer.end_iter(),
+            &pages::as_paragraph(&text, note),
+        );
+        true
     }
 
     fn connect(
@@ -223,7 +221,7 @@ impl PagesWindow {
         back_btn.connect_clicked(move |_| {
             let Some(this) = weak.upgrade() else { return };
             this.current.replace(None);
-            this.polish_guard.borrow_mut().on_page_changed();
+            this.polish_guard.on_page_changed();
             this.polish_button.set_sensitive(true);
             this.polish_button.set_label("Polish");
             if let Some(app) = this.app.upgrade() {
@@ -239,7 +237,7 @@ impl PagesWindow {
             if *this.suppress_save.borrow() {
                 return;
             }
-            this.polish_guard.borrow_mut().on_buffer_changed();
+            this.polish_guard.on_buffer_changed();
             // Reverting now would also throw away what was typed since.
             this.forget_polish();
             this.save(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false));
@@ -251,7 +249,7 @@ impl PagesWindow {
             let Some(previous) = this.before_polish.take() else {
                 return;
             };
-            this.polish_guard.borrow_mut().on_buffer_changed();
+            this.polish_guard.on_buffer_changed();
             *this.suppress_save.borrow_mut() = true;
             this.buffer.set_text(&previous);
             *this.suppress_save.borrow_mut() = false;
@@ -262,7 +260,7 @@ impl PagesWindow {
         let weak = Rc::downgrade(this);
         this.window.connect_close_request(move |_| {
             if let Some(this) = weak.upgrade() {
-                this.polish_guard.borrow_mut().on_page_changed();
+                this.polish_guard.on_page_changed();
                 if let Some(app) = this.app.upgrade() {
                     app.set_active_page(None);
                 }
@@ -358,7 +356,7 @@ impl PagesWindow {
             }
         };
         self.current.replace(Some(path.to_owned()));
-        self.polish_guard.borrow_mut().on_page_changed();
+        self.polish_guard.on_page_changed();
         self.polish_button.set_sensitive(true);
         self.polish_button.set_label("Polish");
         self.on_disk.set(pages::modified(path));
@@ -436,10 +434,7 @@ impl PagesWindow {
             return;
         }
 
-        let ticket = self
-            .polish_guard
-            .borrow_mut()
-            .begin_polish(page_path, full.clone());
+        let ticket = self.polish_guard.begin_polish(page_path, full.clone());
         self.polish_button.set_sensitive(false);
         self.polish_button.set_label("Polishing…");
         let (tx, rx) = async_channel::bounded(1);
@@ -471,11 +466,10 @@ impl PagesWindow {
             .buffer
             .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
             .to_string();
-        match self.polish_guard.borrow().check_completion(
-            ticket,
-            current_path.as_ref(),
-            &current_text,
-        ) {
+        match self
+            .polish_guard
+            .check_completion(ticket, current_path.as_ref(), &current_text)
+        {
             PolishDecision::StalePage => {}
             PolishDecision::BufferModified => {
                 self.polish_button.set_sensitive(true);
@@ -494,7 +488,7 @@ impl PagesWindow {
                 self.polish_button.set_label("Polish");
                 match result {
                     Ok(edited) => {
-                        self.polish_guard.borrow_mut().on_buffer_changed();
+                        self.polish_guard.on_buffer_changed();
                         self.before_polish.replace(Some(ticket.snapshot.clone()));
                         self.revert_button.set_visible(true);
                         *self.suppress_save.borrow_mut() = true;
@@ -713,7 +707,7 @@ mod tests {
 
     #[test]
     fn polish_guard_rejects_stale_page_switches_and_concurrent_edits() {
-        let mut guard = PolishGuard::default();
+        let guard = PolishGuard::default();
         let page_a = PathBuf::from("/tmp/pages/a.md");
         let page_b = PathBuf::from("/tmp/pages/b.md");
 

@@ -43,6 +43,17 @@ pub struct Microphone {
     closing: Arc<AtomicBool>,
 }
 
+#[cfg(test)]
+impl Microphone {
+    /// One that hears nothing, for tests without a device.
+    pub fn closed() -> Self {
+        Self {
+            stream: None,
+            closing: Arc::default(),
+        }
+    }
+}
+
 impl fmt::Debug for Microphone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Microphone")

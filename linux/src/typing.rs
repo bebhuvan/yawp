@@ -220,80 +220,7 @@ fn has_wl_clipboard() -> bool {
         .get_or_init(|| check_wl_clipboard(|tool| run_quietly(tool, &["--version"]).is_ok()))
 }
 
-/// A clipboard snapshot prepared in the background while the final phrase is
-/// decoding, hiding `wl-paste` latency behind transcription.
-pub struct PreparedPaste {
-    inner: Option<PreparedInner>,
-}
-
-impl std::fmt::Debug for PreparedPaste {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PreparedPaste")
-            .field("active", &self.inner.is_some())
-            .finish()
-    }
-}
-
-struct PreparedInner {
-    restorer: &'static Restorer,
-    generation: u64,
-    snapshot: PreparedSnapshot,
-}
-
-enum PreparedSnapshot {
-    /// Reused from a cancelled pending restore; must be re-scheduled if dropped unused.
-    Reused(Snapshot),
-    /// Being read from the compositor off-thread; clipboard was not modified.
-    Fetching(thread::JoinHandle<Snapshot>),
-}
-
-impl Drop for PreparedPaste {
-    fn drop(&mut self) {
-        if let Some(PreparedInner {
-            restorer,
-            generation,
-            snapshot: PreparedSnapshot::Reused(saved),
-        }) = self.inner.take()
-        {
-            restorer.schedule(generation, saved);
-        }
-    }
-}
-
-/// Begins saving both Wayland selections off-thread so the work overlaps with
-/// final-phrase decoding. If the returned handle is dropped without pasting
-/// (e.g. empty or failed dictation), any cancelled pending restore is put back.
-#[must_use]
-pub fn prepare_paste() -> PreparedPaste {
-    if !has_wl_clipboard() {
-        return PreparedPaste { inner: None };
-    }
-    let restorer = Restorer::global();
-    let (generation, reused) = restorer.begin_paste();
-    let snapshot = match reused {
-        Some(saved) => PreparedSnapshot::Reused(saved),
-        None => match thread::Builder::new()
-            .name("clipboard-prefetch".into())
-            .spawn(save_both)
-        {
-            Ok(handle) => PreparedSnapshot::Fetching(handle),
-            Err(_) => return PreparedPaste { inner: None },
-        },
-    };
-    PreparedPaste {
-        inner: Some(PreparedInner {
-            restorer,
-            generation,
-            snapshot,
-        }),
-    }
-}
-
 pub fn type_text(text: &str) -> io::Result<()> {
-    type_text_prepared(text, None)
-}
-
-pub fn type_text_prepared(text: &str, prepared: Option<PreparedPaste>) -> io::Result<()> {
     if text.is_empty() {
         return Ok(());
     }
@@ -306,37 +233,19 @@ pub fn type_text_prepared(text: &str, prepared: Option<PreparedPaste>) -> io::Re
         });
         return feed_with_timeout("wtype", &TYPE_ARGS, text.as_bytes(), typing_timeout(text));
     }
-    paste(text, prepared)
+    paste(text)
 }
 
-fn paste(text: &str, prepared: Option<PreparedPaste>) -> io::Result<()> {
+fn paste(text: &str) -> io::Result<()> {
     let restorer = Restorer::global();
     let _paste_guard = restorer
         .paste_lock
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let (generation, saved) = match prepared.and_then(|mut p| p.inner.take()) {
-        Some(PreparedInner {
-            generation,
-            snapshot: PreparedSnapshot::Reused(saved),
-            ..
-        }) => (generation, saved),
-        Some(PreparedInner {
-            generation,
-            snapshot: PreparedSnapshot::Fetching(handle),
-            ..
-        }) => (
-            generation,
-            handle
-                .join()
-                .unwrap_or([SavedSlot::Unknown, SavedSlot::Unknown]),
-        ),
-        None => {
-            let (generation, reused) = restorer.begin_paste();
-            let saved = reused.unwrap_or_else(save_both);
-            (generation, saved)
-        }
-    };
+    // Saved only now, not when the dictation stopped: what the user copied while
+    // the words were being written must survive too.
+    let (generation, pending) = restorer.begin_paste();
+    let saved = pending.unwrap_or_else(save_both);
     if let Err(e) = copy_both(text.as_bytes()) {
         restorer.schedule(generation, saved);
         return Err(e);
@@ -355,6 +264,8 @@ fn paste(text: &str, prepared: Option<PreparedPaste>) -> io::Result<()> {
 /// Puts `text` on the clipboard to stay: the last resort for words that could
 /// be neither typed nor saved.
 pub fn copy(text: &str) -> io::Result<()> {
+    // A restore still due from the last paste would replace it.
+    drop(Restorer::global().begin_paste());
     copy_selection(Selection::Clipboard, text.as_bytes())
 }
 

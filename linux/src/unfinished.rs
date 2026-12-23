@@ -37,6 +37,7 @@ const MIN_RECOVER_BYTES: usize = SAMPLE_RATE as usize;
 /// wraps the leftover `.pcm` into a normal `.wav` on the next startup.
 pub struct Spool {
     path: PathBuf,
+    at: i64,
     file: File,
     pending: Vec<u8>,
 }
@@ -64,6 +65,7 @@ impl Spool {
                 Ok(file) => {
                     return Ok(Self {
                         path,
+                        at,
                         file,
                         pending: Vec::with_capacity(SPOOL_FLUSH_BYTES),
                     });
@@ -90,6 +92,28 @@ impl Spool {
         Ok(())
     }
 
+    /// Writes out what is still in memory and leaves the file for
+    /// [`recover_spools`] at the next start.
+    ///
+    /// # Errors
+    /// When the last seconds cannot be written; what was written before stays.
+    pub fn leave(mut self) -> io::Result<()> {
+        self.file.write_all(&self.pending)?;
+        self.file.sync_all()
+    }
+
+    /// Turns the recording into a WAV file now; `None` when it is too short to
+    /// be worth keeping. On failure the spool stays, as with [`Self::leave`].
+    ///
+    /// # Errors
+    /// When the disk cannot be read or written.
+    pub fn into_wav(self) -> io::Result<Option<PathBuf>> {
+        let path = self.path.clone();
+        let at = self.at;
+        self.leave()?;
+        to_wav(&path, at)
+    }
+
     /// Removes the spool file after a dictation finishes cleanly or is cancelled.
     pub fn discard(self) {
         drop(self.file);
@@ -99,8 +123,33 @@ impl Spool {
     }
 }
 
-/// Converts any `.recording-<ts>.pcm` files left behind by a crash into normal
-/// `<ts>.wav` files in `dir` so they appear in Unfinished recordings.
+/// Turns the spool file at `path` into a normal WAV file beside it and returns
+/// that, or `None` when it holds too little to be worth keeping.
+fn to_wav(path: &Path, at: i64) -> io::Result<Option<PathBuf>> {
+    let raw = fs::read(path)?;
+    // Trim any stray odd byte if a write was torn mid-sample.
+    let whole = &raw[..raw.len() & !1];
+    let wav = if whole.len() < MIN_RECOVER_BYTES {
+        None
+    } else {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        Some(write_new_wav(dir, at, &wav_header(whole.len())?, whole)?)
+    };
+    if let Err(e) = remove(path) {
+        eprintln!("yawp: could not remove spool {}: {e}", path.display());
+    }
+    Ok(wav)
+}
+
+/// When the spool file called `name` was started; `None` for other files.
+fn spool_time(name: &str) -> Option<i64> {
+    let rest = name.strip_prefix(".recording-")?.strip_suffix(".pcm")?;
+    rest.split('-').next()?.parse().ok()
+}
+
+/// Converts any `.recording-<ts>.pcm` files left behind by a crash or a full
+/// disk into normal `<ts>.wav` files in `dir`, so they appear in Unfinished
+/// recordings.
 ///
 /// # Errors
 /// When `dir` exists but cannot be read.
@@ -112,66 +161,18 @@ pub fn recover_spools(dir: &Path) -> io::Result<usize> {
     };
     let mut recovered = 0;
     for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(e) => {
-                eprintln!("yawp: could not read entry in {}: {e}", dir.display());
-                continue;
-            }
-        };
-        let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(e) => {
-                eprintln!("yawp: could not inspect {}: {e}", path.display());
-                continue;
-            }
-        };
-        if !file_type.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let Some(rest) = name
-            .strip_prefix(".recording-")
-            .and_then(|s| s.strip_suffix(".pcm"))
-        else {
-            continue;
-        };
-        let Some(at) = rest.split('-').next().and_then(|s| s.parse::<i64>().ok()) else {
-            continue;
-        };
-        let raw = match fs::read(&path) {
-            Ok(raw) => raw,
-            Err(e) => {
-                eprintln!("yawp: could not read spool {}: {e}", path.display());
-                continue;
-            }
-        };
-        // Trim any stray odd byte if a write was torn mid-sample.
-        let even_len = raw.len() & !1;
-        if even_len < MIN_RECOVER_BYTES {
-            if let Err(e) = remove(&path) {
-                eprintln!("yawp: could not remove short spool {}: {e}", path.display());
-            }
-            continue;
-        }
-        match wav_header(even_len)
-            .and_then(|header| write_new_wav(dir, at, &header, &raw[..even_len]))
-        {
-            Ok(_) => {
-                recovered += 1;
-                if let Err(e) = remove(&path) {
-                    eprintln!(
-                        "yawp: could not remove recovered spool {}: {e}",
-                        path.display()
-                    );
-                }
-            }
-            Err(e) => {
-                eprintln!("yawp: could not recover spool {}: {e}", path.display());
-            }
+        let recording = entry.map(|entry| {
+            let at = entry.file_name().to_str().and_then(spool_time);
+            at.filter(|_| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                .map(|at| (entry.path(), at))
+        });
+        match recording {
+            Ok(None) => {}
+            Ok(Some((path, at))) => match to_wav(&path, at) {
+                Ok(wav) => recovered += usize::from(wav.is_some()),
+                Err(e) => eprintln!("yawp: could not recover spool {}: {e}", path.display()),
+            },
+            Err(e) => eprintln!("yawp: could not read entry in {}: {e}", dir.display()),
         }
     }
     Ok(recovered)

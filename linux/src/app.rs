@@ -89,6 +89,8 @@ pub struct App {
     notices: RefCell<Vec<String>>,
     /// Counts setting changes, so only the last of a quick run reloads the model.
     reconfigure: Cell<u64>,
+    /// Dictations that have stopped and whose words are not there yet.
+    writing: Cell<u32>,
     /// A failed dictation's kept audio, offered for a retry with its failure.
     kept: RefCell<Option<PathBuf>>,
     _hold: gio::ApplicationHoldGuard,
@@ -291,6 +293,7 @@ impl App {
             indicator: ui::indicator::Indicator::new(),
             notices: RefCell::new(notices),
             reconfigure: Cell::new(0),
+            writing: Cell::new(0),
             kept: RefCell::new(None),
             _hold: gtk.hold(),
         });
@@ -367,7 +370,8 @@ impl App {
     }
 
     pub fn show_pages(self: &Rc<Self>) {
-        if let Some(existing) = self.pages.borrow().as_ref().cloned() {
+        let open = self.pages.borrow().clone();
+        if let Some(existing) = open {
             existing.present();
             return;
         }
@@ -556,10 +560,10 @@ impl App {
         }
     }
 
-    /// Goes back to showing the engine's own state, unless a recording is
-    /// running: news of the dictation before it must not make it look stopped.
+    /// Goes back to showing the engine's own state, unless a later dictation is
+    /// recording or being written: news of the one before must not end it.
     fn rest(&self) {
-        if !self.recording() {
+        if !self.recording() && self.writing.get() == 0 {
             self.set_status(self.engine.borrow().clone());
         }
     }
@@ -573,8 +577,8 @@ impl App {
             .indicator
             .as_ref()
             .filter(|_| self.settings.borrow().indicator);
-        // While the next dictation records, the pill belongs to it.
-        let about_last = indicator.filter(|_| !self.recording());
+        // The pill belongs to the latest dictation until it is written.
+        let about_last = indicator.filter(|_| !self.recording() && self.writing.get() == 0);
         match event {
             Event::Loading(model) => {
                 self.engine.replace(Status::Loading(model));
@@ -605,7 +609,9 @@ impl App {
                     window.level(level);
                 }
             }
+            Event::Written => self.writing.set(self.writing.get().saturating_sub(1)),
             Event::Transcribing => {
+                self.writing.update(|n| n + 1);
                 self.set_status(Status::Transcribing);
                 self.cue(Cue::Stop);
                 if let Some(indicator) = indicator {
@@ -619,10 +625,19 @@ impl App {
                 outcome,
             } => self.finished(&text, seconds, &model, outcome, about_last),
             Event::Cancelled => {
-                self.set_status(self.engine.borrow().clone());
+                let writing = self.writing.get() > 0;
+                self.set_status(if writing {
+                    Status::Transcribing
+                } else {
+                    self.engine.borrow().clone()
+                });
                 self.cue(Cue::Stop);
                 if let Some(indicator) = indicator {
-                    indicator.hide();
+                    if writing {
+                        indicator.transcribing();
+                    } else {
+                        indicator.hide();
+                    }
                 }
             }
             Event::Kept(path) => {
@@ -738,17 +753,16 @@ impl App {
                 }
             }
             Outcome::Note => {
+                // Out of their cells first: saving the page can change which page
+                // is active.
+                let page = self.active_page.borrow().clone();
+                let window = self.pages.borrow().clone();
                 if !text.is_empty()
-                    && let Some(page_path) = self.active_page.borrow().clone()
+                    && let Some(page) = page
+                    && !window.is_some_and(|window| window.append_if_open(&page, text))
+                    && let Err(e) = crate::pages::append_paragraph(&page, text)
                 {
-                    match crate::pages::append_paragraph(&page_path, text) {
-                        Ok(_) => {
-                            if let Some(pages_win) = self.pages.borrow().as_ref() {
-                                pages_win.reload_if_open(&page_path);
-                            }
-                        }
-                        Err(e) => self.toast(&format!("Could not append to page: {e}")),
-                    }
+                    self.toast(&format!("Could not append to page: {e}"));
                 }
                 if let Some(indicator) = indicator {
                     if kept {
@@ -886,8 +900,7 @@ impl App {
 }
 
 /// Saves recovered transcription `text` to `history` (if non-empty) and only
-/// deletes `wav_path` once the text is safely stored (or when `text` held no
-/// words). Returns `(message, saved_to_history)`.
+/// deletes `wav_path` once the text is safely stored. Returns `(message, saved_to_history)`.
 fn complete_recovered(
     wav_path: &Path,
     text: &str,
@@ -896,10 +909,12 @@ fn complete_recovered(
     history: Option<&mut History>,
 ) -> (String, bool) {
     if text.is_empty() {
-        if let Err(e) = crate::unfinished::remove(wav_path) {
-            eprintln!("yawp: could not delete an empty recovered recording: {e}");
-        }
-        return ("The recording held no words.".into(), false);
+        return (
+            "No words were recognised. The recording is still kept, so you can try another \
+             model or delete it."
+                .into(),
+            false,
+        );
     }
     let Some(history) = history else {
         return (
@@ -993,13 +1008,13 @@ mod tests {
         assert!(ok_history.items()[0].starred);
         assert!(msg.contains("starred"));
 
-        // Empty recovered transcription: deletes WAV and says no words.
+        // No words: another model may still hear them, so the audio stays.
         let empty_wav = dir.join("456.wav");
         fs::write(&empty_wav, b"wavdata")?;
         let (msg, saved) = complete_recovered(&empty_wav, "", 1.0, "m", Some(&mut ok_history));
         assert!(!saved);
-        assert!(!empty_wav.exists());
-        assert_eq!(msg, "The recording held no words.");
+        assert!(empty_wav.is_file());
+        assert!(msg.contains("still kept"), "{msg}");
 
         fs::remove_dir_all(dir)
     }
