@@ -46,6 +46,14 @@ class JoinedPhrasesTest {
     }
 
     @Test
+    fun aLongPhraseIsNotJoinedToAnAlreadyLongPassage() {
+        val phrases = JoinedPhrases(8 * second)
+        // 7 s, then a phrase ending at 16 s: 9 s are decoded, not 16.
+        assertEquals(listOf(7, 9), phrases.decodeEach(7, 16))
+        assertEquals("7s 9s ", phrases.settled)
+    }
+
+    @Test
     fun phrasesWaitingTogetherAreDecodedOnce() {
         val phrases = JoinedPhrases(12 * second)
         var decodes = 0

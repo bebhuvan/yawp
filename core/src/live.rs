@@ -200,6 +200,11 @@ impl Live {
             if self.error.is_some() || to <= self.decoded_until {
                 continue;
             }
+            // Joined to an already long passage, a long phrase would leave too much to
+            // decode at once: the slowest waits came from there (DECISIONS.md D48).
+            if self.decoded_until > self.open_from && to - self.open_from > join + join / 2 {
+                self.settle();
+            }
             if to - self.open_from > MAX_JOINED {
                 self.settle();
                 // A long silence came first. The phrase itself is shorter than this, so
@@ -341,6 +346,14 @@ mod tests {
         assert_eq!(decode_each(&mut live, &[4, 9, 13, 18], 12), [4, 9, 13, 5]);
         assert_eq!(live.settled(), "13s ");
         assert_eq!(live.open, "5s");
+    }
+
+    #[test]
+    fn a_long_phrase_is_not_joined_to_an_already_long_passage() {
+        let mut live = seconds_of_audio(40);
+        // 7 s, then a phrase ending at 16 s: 9 s are decoded, not 16.
+        assert_eq!(decode_each(&mut live, &[7, 16], 8), [7, 9]);
+        assert_eq!(live.settled(), "7s 9s ");
     }
 
     #[test]

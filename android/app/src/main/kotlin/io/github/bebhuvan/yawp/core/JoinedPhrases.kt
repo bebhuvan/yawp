@@ -39,6 +39,9 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
         ends.forEachIndexed { i, end ->
             val to = minOf(end + LivePhrasePlanner.MARGIN_SAMPLES, totalSamples)
             if (to <= decodedUntil) return@forEachIndexed
+            // Joined to an already long passage, a long phrase would leave too much to decode
+            // at once: the slowest waits came from there (D48).
+            if (decodedUntil > openFrom && to - openFrom > joinSamples + joinSamples / 2) settle()
             if (to - openFrom > MAX_JOINED_SAMPLES) {
                 settle()
                 // A long silence came first. The phrase itself is shorter than this, so the cut
