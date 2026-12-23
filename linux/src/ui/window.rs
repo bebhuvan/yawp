@@ -35,6 +35,7 @@ struct Inner {
     app: Weak<App>,
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
+    scrolled: gtk::ScrolledWindow,
     list: gtk::ListBox,
     search: gtk::SearchEntry,
     starred_only: gtk::ToggleButton,
@@ -140,6 +141,7 @@ impl Window {
             app: Rc::downgrade(app),
             window,
             toasts,
+            scrolled,
             list,
             search,
             starred_only: top.starred_only,
@@ -320,6 +322,10 @@ impl Inner {
         desk.widget.set_visible(busy || !listing);
         // The title bar shares the desk's colour while yawp listens.
         if status == Status::Recording {
+            // The words and the stop button are at the top of the page.
+            if !self.window.has_css_class("heard") {
+                self.scrolled.vadjustment().set_value(0.0);
+            }
             self.window.add_css_class("heard");
         } else {
             self.window.remove_css_class("heard");
