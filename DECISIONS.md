@@ -754,6 +754,9 @@ cannot distort (`parakeet-v2`, 0.4 s pause, 875 words of hesitant speech):
 | **12 s (chosen)** | 10 | 6.5 s | 12.4 s | 32 |
 | 10 s | 9 | 6.0 s | 12.4 s | 37 |
 
+On 1,212 words of ordinary speech it changed nothing: 18 errors and 58 sentence endings either way, and 13.1 s
+instead of 13.2 s left at the 95th percentile. The gain is for people who pause while they think.
+
 Rejected: cutting long unbroken speech earlier than 25 s. It changed nothing in the recordings traced, because even
 practised readers pause every 5 to 9 s. The waits themselves are to be timed again on a quiet machine;
 the published ones are from D43 and D47, before this change.
