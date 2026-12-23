@@ -98,7 +98,7 @@ Prefer a key without modifiers: text typed while a modifier is still held could 
 | `yawp paste-last` | Paste the last completed dictation again into the focused window |
 | `yawp fetch [NAME...]` | List models (including custom ones), or download and verify them |
 | `yawp transcribe FILE.wav...` | Print the text of 16 kHz WAV files |
-| `yawp bench [--live [--pause S]] DIR` | Accuracy and speed over `DIR/*.wav` with `.txt` references |
+| `yawp bench [--live [--pause S] [--join S]] [--vocabulary FILE] DIR` | Accuracy and speed over `DIR/*.wav` with `.txt` references |
 
 In the window, the record button (top right) records a **note**: nothing is typed, the text goes
 straight into history, starred so the history setting never removes it. Type to search (every word
@@ -125,7 +125,9 @@ Preferences:
   **AI Polish** runs only when clicked (on selected text or the whole page, with 1-click Revert)
   via either an OpenAI-compatible HTTP endpoint (BYOK: OpenRouter, Gemini, OpenAI, Ollama) or a
   local CLI pipe (`stdin` → `stdout`).
-- **Words**: names and terms the model gets wrong, and what to write instead, such as
+- **Words**: your vocabulary, the names and terms Parakeet listens for and Auto-clean spells right
+  (Latin letters only: Parakeet cannot write other scripts); and replacements, what to write
+  instead of something the model gets wrong, such as
   `bhuvan` → `Bhuvanesh`. Matched as whole words in any case (preserving Indic virama/nukta marks);
   leave the right side empty to drop a word, such as `um`.
 
@@ -155,6 +157,15 @@ rate, the wait after speech ends (median and 95th percentile), speed and peak me
 with the machine, power state and load. `LIVE=1` decodes phrase by phrase as the app does,
 `EVERY=N` uses every Nth utterance, `THREADS=N` sets decoder threads.
 
+Audiobook readers say nothing about your accent or your names, so measure those on your own voice:
+
+```bash
+scripts/voice-test record            # read the 40 sentences in voice-test/ aloud, about 10 minutes
+scripts/voice-test run parakeet-v2   # word error rate, without and with voice-test/vocabulary.txt
+```
+
+The recordings stay in `~/.local/share/yawp/bench/my-voice`, readable only by you.
+
 ## Develop
 
 `scripts/verify` is the one quality gate (format, lints as errors, tests, dependency audit, shell
@@ -168,7 +179,8 @@ linux/         the Linux app: background service, microphone, control socket, pa
                models, settings, history, Pages, AI Polish transforms, benchmark
 linux/src/ui/  the Desk window, Pages editor, preferences, recording pill, stylesheets
 android/       the Android IME & companion app (Kotlin + Jetpack Compose)
-scripts/       fetch (build inputs and datasets), bench, verify
+scripts/       fetch (build inputs and datasets), bench, voice-test, verify
+voice-test/    sentences and vocabulary for measuring accuracy on your own voice
 dist/          systemd unit, launcher entry, icon
 ```
 

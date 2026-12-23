@@ -13,7 +13,9 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `HistoryModels.kt` (`Dictation`, `HistoryQuery` + highlight ranges, `ExportFormat` + RFC 4180 CSV formula guard)
   - `ModelCatalog.kt` (SHA-256 pinned curated catalog from `assets.tsv`, custom model discovery & family detection)
   - `ChunkedAudioBuffer.kt` (1-second fixed chunks instead of a growing array, WAV header/PCM16 codec)
-  - `LivePhrasePlanner.kt` (contiguous VAD phrase range calculation with 0.25 s margin + audible-energy quiet-speech fallback)
+  - `LivePhrasePlanner.kt` (VAD rules, the 0.25 s margin, audible-energy check for quiet speech)
+  - `JoinedPhrases.kt` (decodes neighbouring phrases together until 12 s of speech settles; D43)
+  - `Hotwords.kt` (the vocabulary terms Parakeet can spell, in the engine's form; D44)
   - `WavCodec.kt` (16 kHz mono 16-bit PCM WAV read/write)
 - `data/` — Private app storage & settings (`filesDir/yawp/`):
   - `SettingsStore.kt` (`settings.json` with validation and `.damaged` backup on parse/range error)
@@ -21,6 +23,8 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `UnfinishedStore.kt` (`unfinished/*.wav` failed recording recovery + crash-safe 2 s streaming `.recording-*.pcm` spool recovery)
   - `PagesStore.kt` (plain-Markdown `.md` long-form Pages with one-level folders; default app storage or user-chosen SAF Obsidian/Syncthing folder)
   - `TextTransformer.kt` (on-demand BYOK OpenAI-compatible AI Polish client + 4 writer-focused presets, HTTPS-only except localhost)
+  - `EarlyClean.kt` (cleans settled sentences while you are still speaking; D45)
+  - `SpeedLog.kt` (`speed.jsonl`: how long the last 200 dictations kept you waiting, never any words; shown under Settings › Advanced › Speed)
   - `ModelInstaller.kt` (HTTPS-only manual-redirect download, SHA-256 verification before extraction, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
 - `engine/` — Single-process speech runtime:
   - `SherpaConfigBuilder.kt` (maps all 8 `yawp-core` families: `parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`)

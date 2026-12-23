@@ -27,10 +27,12 @@ record() {
 		recorder=$!
 		printf 'Recording. Read it, then press Enter: '
 		read -r
-		# pw-record finishes the file properly on an interrupt, and then reports failure.
-		kill -INT "$recorder"
+		# pw-record finishes the file properly when asked to end, and then reports failure. (Not an
+		# interrupt: a script's background commands ignore those.)
+		kill -TERM "$recorder"
 		wait "$recorder" || true
-		[[ -s $clip.partial.wav ]] || { echo "nothing was recorded" >&2; exit 1; }
+		# Half a second of sound is 16,000 bytes; less means the microphone gave nothing.
+		(($(stat -c %s "$clip.partial.wav") > 16000)) || { echo "nothing was recorded" >&2; exit 1; }
 		printf '%s\n' "$sentence" >"$clip.txt"
 		mv "$clip.partial.wav" "$clip.wav"
 	done 3<"$repo/voice-test/sentences.txt"
