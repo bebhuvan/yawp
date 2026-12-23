@@ -839,3 +839,37 @@ HTML, a stylesheet, the typeface (cut to Latin letters) and two pictures of the 
 loaded from elsewhere, which its Content-Security-Policy enforces. It uses the app's colours, typeface and voice
 ribbon. The app's picture shows invented dictations. Rejected: Astro, which would add a build and its dependencies
 for a single page.
+
+## D55. Squiggle: a line that loops as you speak, in one soft yellow (amends D27, D28, D32, D38, D39, D40, D42)
+
+The owner found the look dull and asked for something minimal, refined and lively that suits a silly name. From
+four directions, then four pictures for sound, they chose handwriting: a pen writes loops while you speak. Both apps
+change together; a private canvas holds the drawings.
+
+- **The squiggle.** The pen stands near the right edge and what it wrote slides left. Louder speech makes bigger
+  loops, quiet leaves a ripple, and stopping lays the line flat. Each loop keeps one loudness, or it comes out
+  blotted. It leans forward and is heavier going down, as a pen writes. While the model writes, one loop runs along
+  the line; at rest a single loop is left. The geometry is `squiggle.rs` and `Squiggle.kt`, the same rules with the
+  same tests, because the two apps share no code (D37). It stops redrawing when still, and keeps still when the
+  system's animations are off.
+- **Mark.** That single loop, in ink on yellow. `dist/mark.py` draws every icon from one path, so they cannot drift.
+- **Colour.** White, warm ink `#1f1c15`, a soft yellow `#ffe88f` for what listens or is switched on, and a stronger
+  one `#ffd04a` for the icon and stars. Yellow on white is far below 3:1, so it never carries a meaning alone: ink
+  sits on it, and a star's dot has a darker edge. Warnings use `#7d5c00` (6.2:1 on white). In the dark the yellow
+  moves from the page to the line. Every other text pair stays above WCAG AA's 4.5:1.
+- **Listening** turns the page yellow, edge to edge, reversing D42's white page. D42 had left a pink page because the
+  tint muddied the coloured words; here all words are ink, and only the newest, which may still change, are quieter.
+- **One typeface**, Albert Sans (SIL OFL 1.1), replaces Newsreader and the system sans in both apps. The embedded
+  file (67 KB, sha256 `78a368ea…c49159f1`, version 1.025) is Google Fonts' Latin subset converted from WOFF2 to
+  TrueType. Letters outside it, such as ž, ₹ and all Indian scripts, are drawn in the system's font.
+- **Words.** Playful where nothing is at stake ("Go on, say something.", "You never said that.", "Lose the ums"),
+  plain where something is: errors, privacy, deletion and recordings that are not written yet.
+- **Phone.** Home is the list and one button. Pages is a word in the header instead of a tab, Starred moved into
+  search, and one card asks for whatever is still missing. The first screen has only the invitation and the button.
+- **Desktop.** The record button moved from the header into the listening area, where you look.
+
+Fixed on the way: on the phone the page of a note vanished on stopping, because the state forgot it was a note.
+
+Rejected: rings for the sound (the owner disliked them), a looping ribbon, a bouncing "a" and growing quotation marks;
+soft orange as the accent (closer to the old coral, and duller beside ink); a yellow page in the dark, which glares; a
+letter "y" as the mark (D32). The website still has the old look, a separate piece of work.

@@ -36,12 +36,12 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, retry of unfinished WAVs, pending config queue, 60-minute recording limit)
 - `ime/` — Android `InputMethodService`:
   - `YawpInputMethodService.kt` (Compose-hosted voice keyboard with `LifecycleOwner` + `SavedStateRegistryOwner`, tap-to-toggle or hold-to-talk, live `setComposingText` previews, batch `commitText` with trailing space, quick switch/space/backspace/enter controls)
-- `ui/` — Jetpack Compose UI matching D38 (white and neutral, coral only for voice):
-  - `theme/YawpTheme.kt` (light `#ffffff`/`#111111` and near-black dark `#0e0e0e`/`#f2f2f2`, coral `#ec6a4c`/`#b3452d`/`#ff8a6b`, the faint coral `heard` page tint, zero blue, `Newsreader` serif + system sans)
-  - `components/VoiceLine.kt` (Catmull-Rom mirrored voice ribbon: even breathing rest line, swells that quieten toward older speech, round end caps, gradient fade, writing swell and completion tick; D39)
+- `ui/` — Jetpack Compose UI matching D55 (white, ink and one soft yellow):
+  - `theme/YawpTheme.kt` (the colours, light and dark, and `Albert Sans`, the one typeface)
+  - `components/Squiggle.kt` (the shape of the voice line, arithmetic only; the same rules as `linux/src/ui/squiggle.rs`) and `components/VoiceLine.kt`, which draws it
   - `components/SpeakButton.kt` (the round speak button; tap to keep going, hold to talk)
   - `components/SettingsRows.kt` (the settings language from D42: page header, link, switch, stepper and choice rows)
-  - `screens/` (`DeskHistoryScreen` with the star filter, `ListeningScreen` on the white page, `PreferencesScreen` as the one Settings page, `ModelsScreen`, `WordsScreen`, `PolishScreen`, `PagesScreen`, `AboutScreen`)
+  - `screens/` (`DeskHistoryScreen`, `ListeningScreen` on the yellow page, `PreferencesScreen` as the one Settings page, `ModelsScreen`, `WordsScreen`, `PolishScreen`, `PagesScreen`, `AboutScreen`)
 
 ## Build & Verify
 

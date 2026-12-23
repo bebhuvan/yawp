@@ -164,7 +164,7 @@ class AudioRecorder {
 }
 
 /**
- * Loudness for the voice ribbon, 0 to 1, on a decibel scale (DECISIONS.md D41). Phone
+ * Loudness for the voice line, 0 to 1, on a decibel scale (DECISIONS.md D41). Phone
  * microphones record ordinary speech at an RMS of about 0.005 to 0.05, which a straight scale
  * left in the bottom fifth; decibels follow how loud speech sounds. Room noise near -55 dBFS
  * stays at 0, and -15 dBFS (shouting close to the phone) fills it.

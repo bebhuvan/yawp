@@ -12,4 +12,5 @@ Android app. It shares no code, settings or history with versions 0.2 and 0.3.
 - Your own vocabulary, word replacements and spoken commands.
 - History you can search, star and export, and long-form pages kept as Markdown files.
 - Optional clean-up of the text by an AI provider you choose, off by default.
+- A line that writes loops as you speak: the louder you are, the bigger they get.
 - A recording that fails, or is cut short by a crash, is kept so you can try it again.

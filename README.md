@@ -143,7 +143,7 @@ installed, yawp walks you through the microphone, a model, and switching on the 
 | `yawp transcribe FILE.wav...` | Print the text of 16 kHz WAV files |
 | `yawp bench [--live [--pause S] [--join S]] [--vocabulary FILE] DIR` | Accuracy and speed over `DIR/*.wav` with `.txt` references |
 
-In the window, the record button (top right) records a **note**: nothing is typed, the text goes
+In the window, the round record button beside the line records a **note**: nothing is typed, the text goes
 straight into history, starred so the history setting never removes it. Type to search (every word
 must match), click a dictation to copy it, star the ones to keep, and export what is shown as
 Markdown, plain text, JSON or CSV from the menu.
@@ -155,9 +155,9 @@ instead of being put back.
 Preferences:
 
 - **General**: the recording pill; the pause that ends a phrase; the **microphone** (one that is
-  not connected, such as switched-off earbuds, falls back to the system default); soft **sounds**
-  when recording starts and stops; **spoken commands** (`new paragraph`, `new line`, `scratch that`)
-  and optional **filler-word removal** (`um`, `uh`, `er`, `hmm`); how long history is kept;
+  not connected, such as switched-off earbuds, falls back to the system default); soft sounds (**Make a little noise**)
+  when recording starts and stops; spoken commands (**Take orders**: `new paragraph`, `new line`, `scratch that`)
+  and optional filler-word removal (**Lose the ums**: `um`, `uh`, `er`, `hmm`); how long history is kept;
   **appearance** (light, dark or the desktop's); start at login; decoder threads.
 - **Unfinished recordings** (under General, when there are any): live recordings spool to disk
   every ~2 s (`0600`) and are deleted on clean finish or cancel. If the microphone drops out,
