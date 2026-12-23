@@ -20,6 +20,15 @@ yawp uses the sherpa-onnx project's conversions of these models to the ONNX form
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Microsoft | MIT |
 | [Newsreader](https://github.com/productiontype/Newsreader) typeface | Production Type | SIL Open Font License 1.1 ([text](linux/src/ui/fonts/OFL.txt)) |
 
+sherpa-onnx in turn contains [kaldi-native-fbank](https://github.com/csukuangfj/kaldi-native-fbank),
+[kaldi-decoder](https://github.com/k2-fsa/kaldi-decoder), [kaldifst](https://github.com/k2-fsa/kaldifst) with OpenFst,
+kaldi-native-io, kaldi-hmm-gmm and simple-sentencepiece (all Apache-2.0),
+[kissfft](https://github.com/mborgerding/kissfft) (BSD-3-Clause),
+[utf8proc](https://github.com/JuliaStrings/utf8proc) (MIT and the Unicode licence) and
+[Eigen](https://gitlab.com/libeigen/eigen) (MPL-2.0, unchanged). Their full texts are in [licenses/](licenses). The Linux
+archive carries them in `THIRD-PARTY-LICENSES.txt`, together with those of every Rust library, and the Android
+app among its assets.
+
 ## Linux app
 
 Rust libraries, each at the exact version in `Cargo.lock`; `cargo deny list` prints every licence, all

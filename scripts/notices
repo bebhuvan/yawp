@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Prints the licence text of everything built into the Linux program: the native
+# libraries (licenses/) and every Rust crate, from the sources cargo downloaded.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+for file in licenses/*.txt; do
+    printf '\n===== %s =====\n\n' "$(basename "$file" .txt)"
+    cat "$file"
+done
+cargo metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu |
+    jq -r '.packages[] | select(.source) | [.name, .version, .license, .repository, .manifest_path] | @tsv' |
+    while IFS=$'\t' read -r name version license repository manifest; do
+        printf '\n===== %s %s (%s) %s =====\n\n' "$name" "$version" "$license" "$repository"
+        # A few crates publish no text of their own; their line above names the licence.
+        find "$(dirname "$manifest")" -maxdepth 1 -type f \
+            \( -iname 'licen[sc]e*' -o -iname 'copying*' -o -iname 'notice*' \) -print0 |
+            sort -z | xargs -0 --no-run-if-empty cat
+    done

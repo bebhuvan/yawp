@@ -65,6 +65,9 @@ android {
         versionName = "1.0.0"
     }
 
+    // The licences of the native code inside the app have to travel with it.
+    sourceSets["main"].assets.srcDir(rootProject.file("../licenses"))
+
     signingConfigs {
         if (keystoreFile.isFile) {
             create("release") {

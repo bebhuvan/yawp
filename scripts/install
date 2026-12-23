@@ -13,6 +13,8 @@ bin=$HOME/.local/bin share=${XDG_DATA_HOME:-$HOME/.local/share}
 
 install -Dm755 -t "$bin" "$programs/yawp" "$programs/yawp-ctl"
 install -Dm644 -t "$share/applications" "$dist/$id.desktop"
+# With its full path, because a desktop often starts without ~/.local/bin in PATH.
+sed -i "s|^Exec=yawp$|Exec=\"$bin/yawp\"|" "$share/applications/$id.desktop"
 install -Dm644 -t "$share/icons/hicolor/scalable/apps" "$dist/$id.svg"
 
 echo "Installed. Open yawp from your app launcher."

@@ -12,6 +12,7 @@ rm -rf "$out"
 install -Dm755 -t "$out/$name" target/release/yawp target/release/yawp-ctl scripts/install
 install -Dm644 -t "$out/$name" dist/* LICENSE THIRD-PARTY.md README.md
 install -Dm644 -t "$out/$name" linux/src/ui/fonts/OFL.txt
+scripts/notices >"$out/$name/THIRD-PARTY-LICENSES.txt"
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 rm -r "${out:?}/$name"
 (cd "$out" && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
