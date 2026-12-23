@@ -1,6 +1,14 @@
 //! Microphone capture. The sound server (`PipeWire`) is asked for 16 kHz mono
 //! float samples directly, so it does the resampling with its own filters.
 
+use std::{
+    fmt,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
 use cpal::{
     BufferSize, DeviceDirection, ErrorKind, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -28,16 +36,39 @@ pub fn microphones() -> Vec<String> {
     names
 }
 
+/// An open microphone. Dropping it closes the device and waits for its thread.
+pub struct Microphone {
+    /// Taken only when dropping.
+    stream: Option<Stream>,
+    closing: Arc<AtomicBool>,
+}
+
+impl fmt::Debug for Microphone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Microphone")
+    }
+}
+
+impl Drop for Microphone {
+    fn drop(&mut self) {
+        // Closing a microphone chosen by name is reported as "Device disconnected",
+        // which must not count as a failed recording.
+        self.closing.store(true, Ordering::Release);
+        drop(self.stream.take());
+    }
+}
+
 /// Opens the microphone named `chosen`, or the default one when it is `None`
 /// or not connected (earbuds switched off, say: dictation still works). Every
 /// piece of audio goes to `sink` on the audio thread as it arrives; an error
-/// that ends the recording goes to `fail`. Dropping the returned stream closes
-/// the device and waits for its thread.
+/// that ends the recording goes to `fail`.
 pub fn start(
     chosen: Option<&str>,
     mut sink: impl FnMut(&[f32]) + Send + 'static,
     mut fail: impl FnMut(String) + Send + 'static,
-) -> Result<Stream, cpal::Error> {
+) -> Result<Microphone, cpal::Error> {
+    let closing = Arc::new(AtomicBool::new(false));
+    let closed_by_us = Arc::clone(&closing);
     let host = cpal::default_host();
     let named = chosen.and_then(|name| {
         let found = host.input_devices().ok()?.find(|device| {
@@ -62,6 +93,7 @@ pub fn start(
         config,
         move |data, _| sink(data),
         move |err| match err.kind() {
+            _ if closed_by_us.load(Ordering::Acquire) => {}
             // Glitches the stream survives: logged, and the dictation goes on.
             ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {
                 eprintln!("yawp: microphone: {err}");
@@ -71,7 +103,10 @@ pub fn start(
         None,
     )?;
     stream.play()?;
-    Ok(stream)
+    Ok(Microphone {
+        stream: Some(stream),
+        closing,
+    })
 }
 
 #[cfg(test)]
@@ -84,5 +119,25 @@ mod tests {
         let names = super::microphones();
         eprintln!("{names:#?}");
         assert!(names.iter().all(|name| !name.is_empty()));
+    }
+
+    /// Opens and closes the microphone named in `YAWP_TEST_MIC` (a virtual one will
+    /// do), which once made every dictation with a chosen microphone fail:
+    /// `YAWP_TEST_MIC=... cargo test -- --ignored closing_a_chosen`.
+    #[test]
+    #[ignore = "needs a microphone"]
+    fn closing_a_chosen_microphone_is_not_a_failure() -> Result<(), Box<dyn std::error::Error>> {
+        let name = std::env::var("YAWP_TEST_MIC")?;
+        let (heard, pieces) = std::sync::mpsc::channel();
+        let (failed, failures) = std::sync::mpsc::channel();
+        let microphone = super::start(
+            Some(&name),
+            move |_| drop(heard.send(())),
+            move |why| drop(failed.send(why)),
+        )?;
+        pieces.recv_timeout(std::time::Duration::from_secs(3))?;
+        drop(microphone);
+        assert_eq!(failures.try_recv().ok(), None);
+        Ok(())
     }
 }

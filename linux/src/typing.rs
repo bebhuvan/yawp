@@ -24,11 +24,18 @@ const PASTE_ARGS: [&str; 8] = ["-s", "30", "-M", "shift", "-k", "Insert", "-m", 
 /// How long the focused app has to read the clipboard before it is restored.
 /// Apps read it as soon as the key arrives; this leaves room for slow ones.
 /// Restoration runs on a background thread so dictating never waits on it.
-const SETTLE: Duration = Duration::from_millis(250);
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// How long reading the old clipboard may hold up a paste. When the app that
+/// offers it stalls, it is not restored, rather than delaying the dictation.
+const SAVE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Typing even a long dictation takes well under a second; past this, a tool
 /// is stuck (no compositor, say) and is stopped so the daemon can carry on.
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The type password managers add to a copied secret.
+const PASSWORD_MARK: &str = "x-kde-passwordManagerHint";
 
 /// A selection larger than this (a big image, say) is not saved and restored.
 const MAX_SAVED: u64 = 32 * 1024 * 1024;
@@ -334,11 +341,21 @@ fn paste(text: &str, prepared: Option<PreparedPaste>) -> io::Result<()> {
         restorer.schedule(generation, saved);
         return Err(e);
     }
-    let pressed = feed("wtype", &PASTE_ARGS, b"");
-    // Restore asynchronously after SETTLE, even if the key press reported an
-    // error, so the user's clipboard is preserved without stalling dictation.
+    if let Err(e) = feed("wtype", &PASTE_ARGS, b"") {
+        // The text stays on the clipboard, where the user can still paste it.
+        return Err(io::Error::new(
+            e.kind(),
+            format!("{e}; it is on the clipboard, so press Ctrl+V"),
+        ));
+    }
     restorer.schedule(generation, saved);
-    pressed
+    Ok(())
+}
+
+/// Puts `text` on the clipboard to stay: the last resort for words that could
+/// be neither typed nor saved.
+pub fn copy(text: &str) -> io::Result<()> {
+    copy_selection(Selection::Clipboard, text.as_bytes())
 }
 
 /// Saves both Wayland selections in parallel.
@@ -397,6 +414,7 @@ fn save(selection: Selection) -> SavedSlot {
         }
     };
     let Some(mime) = preferred(&String::from_utf8_lossy(&types)).map(str::to_owned) else {
+        // Nothing worth keeping, or a password; either way it is cleared.
         return SavedSlot::Empty;
     };
     let mut args = vec!["--no-newline", "--type", mime.as_str()];
@@ -428,8 +446,13 @@ fn restore(selection: Selection, saved: SavedSlot) -> io::Result<()> {
 
 /// Which of a selection's offered types to save: plain text when there is
 /// one, otherwise the first real type. Apps also offer private markers (no
-/// slash, or `chromium/…`) that are not content.
+/// slash, or `chromium/…`) that are not content. A copied password is not saved:
+/// put back by yawp, it would lose the mark that tells clipboard managers not to
+/// record it.
 fn preferred(types: &str) -> Option<&str> {
+    if types.contains(PASSWORD_MARK) {
+        return None;
+    }
     let types: Vec<&str> = types
         .lines()
         .map(str::trim)
@@ -500,7 +523,7 @@ fn output_list_types(tool: &str, args: &[&str]) -> Result<Vec<u8>, ListTypesErro
         }
         Ok(buf)
     });
-    let status = finish_with_timeout(tool, &mut child, TIMEOUT);
+    let status = finish_with_timeout(tool, &mut child, SAVE_TIMEOUT);
     let stdout = stdout_thread
         .join()
         .unwrap_or_else(|_| Err(io::Error::other("stdout reader panicked")));
@@ -517,7 +540,7 @@ fn output_list_types(tool: &str, args: &[&str]) -> Result<Vec<u8>, ListTypesErro
 }
 
 fn output(tool: &str, args: &[&str]) -> io::Result<Vec<u8>> {
-    output_with_timeout(tool, args, TIMEOUT, MAX_SAVED)
+    output_with_timeout(tool, args, SAVE_TIMEOUT, MAX_SAVED)
 }
 
 fn output_with_timeout(
@@ -613,6 +636,12 @@ mod tests {
     fn typing_waits_for_the_key_map_then_reads_text_from_stdin() {
         assert_eq!(TYPE_ARGS[..2], ["-s", "30"]);
         assert_eq!(TYPE_ARGS.last(), Some(&"-"));
+    }
+
+    #[test]
+    fn a_copied_password_is_never_put_back_without_its_mark() {
+        let types = "text/plain;charset=utf-8\nx-kde-passwordManagerHint\n";
+        assert_eq!(preferred(types), None);
     }
 
     #[test]

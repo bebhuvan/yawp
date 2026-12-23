@@ -165,6 +165,12 @@ impl Live {
         }
     }
 
+    /// Whether the detector heard any speech, whatever was made of it.
+    #[must_use]
+    pub fn found_speech(&self) -> bool {
+        self.decoded_until > 0
+    }
+
     /// The dictation's audio, so a failed one can be kept and tried again.
     #[must_use]
     pub fn into_audio(self) -> Vec<f32> {

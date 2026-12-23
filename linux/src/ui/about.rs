@@ -12,7 +12,7 @@ pub fn show(app: &Rc<App>) {
         .application_icon(APP_ID)
         .developer_name("Bhuvanesh")
         .version(env!("CARGO_PKG_VERSION"))
-        .comments("Fast, private voice typing. Speak, and it's typed, entirely on your computer.")
+        .comments("Fast, private voice typing. Speak, and it's typed. Your voice never leaves your computer.")
         .website("https://github.com/bebhuvan/yawp")
         .issue_url("https://github.com/bebhuvan/yawp/issues")
         .license_type(gtk::License::MitX11)

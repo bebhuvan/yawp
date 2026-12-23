@@ -27,7 +27,7 @@ pub struct Indicator {
 }
 
 impl Indicator {
-    pub fn new(_app: &adw::Application) -> Option<Self> {
+    pub fn new() -> Option<Self> {
         if !gtk4_layer_shell::is_supported() {
             return None;
         }

@@ -132,25 +132,11 @@ pub fn default_presets() -> Vec<TransformPreset> {
 /// When the URL is invalid, the key env var is missing, or the request fails.
 pub fn list_models(base_url: &str, api_key: &str) -> io::Result<Vec<String>> {
     let endpoint = models_url(base_url)?;
-    let local = is_local_http(&endpoint);
     let key = resolve_secret(api_key)?;
     let config = SecretConfig::create(&endpoint, key.as_deref())?;
 
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail-with-body",
-        "--max-time",
-        "20",
-        "--connect-timeout",
-        "10",
-        "--config",
-    ])
-    .arg(&config.path);
-    if !local {
-        cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
-    }
+    let mut cmd = curl(&endpoint, &config);
+    cmd.args(["--max-time", "20", "--connect-timeout", "10"]);
     let output = run_with_stdin(&mut cmd, b"", "curl")?;
     parse_models_response(&output)
 }
@@ -241,21 +227,29 @@ pub fn auto_clean(
             run_cli_with_timeout(command, &instruction, trimmed, timeout)?
         }
     };
-    Ok(accept_auto_clean_output(trimmed, cleaned.trim()).to_owned())
+    Ok(accept_auto_clean_output(trimmed, cleaned.trim()))
 }
 
-/// Guardrail against blank or runaway model replies (e.g. answering a dictated
-/// question instead of cleaning it).
+/// Guardrail against replies that are blank, runaway (answering a dictated
+/// question, say) or a summary: the words stay as heard.
 #[must_use]
-fn accept_auto_clean_output<'a>(raw: &'a str, cleaned: &'a str) -> &'a str {
-    if cleaned.is_empty() {
-        return raw;
+fn accept_auto_clean_output(raw: &str, cleaned: &str) -> String {
+    // It is typed into whatever has focus, where an escape code or a line break
+    // nobody spoke could run something in a terminal.
+    let lines = raw.contains('\n');
+    let cleaned: String = cleaned
+        .chars()
+        .map(|c| if c == '\n' && !lines { ' ' } else { c })
+        .filter(|c| *c == '\n' || !c.is_control())
+        .collect();
+    let longest = raw.len().saturating_mul(3).saturating_add(80);
+    // Fillers and false starts go, but most of a longer text must remain.
+    let shortest = if raw.len() > 80 { raw.len() * 2 / 5 } else { 1 };
+    if (shortest..=longest).contains(&cleaned.trim().len()) {
+        cleaned
+    } else {
+        raw.to_owned()
     }
-    let max_len = raw.len().saturating_mul(3).saturating_add(80);
-    if cleaned.len() > max_len {
-        return raw;
-    }
-    cleaned
 }
 
 /// Runs `instruction` over `text` using `backend` and returns the edited text.
@@ -290,7 +284,6 @@ fn run_openai(
     text: &str,
 ) -> io::Result<String> {
     let endpoint = completions_url(base_url)?;
-    let local = is_local_http(&endpoint);
     let key = resolve_secret(api_key)?;
     if model.trim().is_empty() {
         return Err(io::Error::new(
@@ -304,22 +297,9 @@ fn run_openai(
     let config = SecretConfig::create(&endpoint, key.as_deref())?;
     let max_time = TIMEOUT.as_secs().to_string();
 
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail-with-body",
-        "--max-time",
-        &max_time,
-        "--connect-timeout",
-        "15",
-        "--config",
-    ])
-    .arg(&config.path)
-    .args(["--data-binary", "@-"]);
-    if !local {
-        cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
-    }
+    let mut cmd = curl(&endpoint, &config);
+    cmd.args(["--max-time", &max_time, "--connect-timeout", "15"])
+        .args(["--data-binary", "@-"]);
     let output = run_with_stdin_timeout(&mut cmd, payload.as_bytes(), "curl", TIMEOUT)?;
     parse_chat_response(&output)
 }
@@ -423,7 +403,7 @@ impl Running {
             if started.elapsed() > timeout {
                 return Err(io::Error::other(format!("{label} timed out")));
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(1));
         };
 
         let stdin_res = stdin_thread
@@ -445,10 +425,12 @@ impl Running {
         if !status.success() {
             let err = String::from_utf8_lossy(&stderr);
             let body = String::from_utf8_lossy(&stdout);
-            let detail = if err.trim().is_empty() {
-                body.trim()
-            } else {
-                err.trim()
+            // What a clean-up command printed as its answer may be the user's words, so
+            // only its error output is repeated; a provider explains itself in the body.
+            let detail = match err.trim() {
+                "" if label == "curl" => body.trim(),
+                "" => "it gave no reason",
+                err => err,
             };
             return Err(io::Error::other(format!("{label} failed: {detail}")));
         }
@@ -504,22 +486,27 @@ impl Connection {
         };
         let endpoint = completions_url(base_url)?;
         let config = SecretConfig::create(&endpoint, resolve_secret(api_key)?.as_deref())?;
-        let mut cmd = Command::new("curl");
-        cmd.args(["--silent", "--show-error", "--fail-with-body"])
-            // Uploading from stdin connects first and reads the body when it comes;
-            // `--data-binary @-` would wait for the body before connecting.
-            .args(["--request", "POST", "--upload-file", "-"])
-            .args(["--header", "Expect:"])
-            .arg("--config")
-            .arg(&config.path);
-        if !is_local_http(&endpoint) {
-            cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
-        }
+        let mut cmd = curl(&endpoint, &config);
+        // Uploading from stdin connects first and reads the body when it comes;
+        // `--data-binary @-` would wait for the body before connecting.
+        cmd.args(["--request", "POST", "--upload-file", "-"])
+            .args(["--header", "Expect:"]);
         Ok(Some(Self {
             curl: Running::start(&mut cmd, "curl", MAX_OUTPUT_BYTES)?,
             _config: config,
         }))
     }
+}
+
+/// A quiet curl for `endpoint`, held to HTTPS unless that is this computer.
+fn curl(endpoint: &str, config: &SecretConfig) -> Command {
+    let mut cmd = Command::new("curl");
+    cmd.args(["--silent", "--show-error", "--fail-with-body", "--config"])
+        .arg(&config.path);
+    if !is_local_http(endpoint) {
+        cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
+    }
+    cmd
 }
 
 /// Temporary `0600` curl config file so API keys never appear in `/proc/cmdline`.
@@ -543,7 +530,7 @@ impl SecretConfig {
             use std::hash::{BuildHasher, Hasher};
             RandomState::new().build_hasher().finish()
         };
-        let dir = crate::paths::runtime_dir()
+        let dir = yawp_ctl::runtime_dir()
             .ok()
             .filter(|dir| dir.is_dir())
             .unwrap_or_else(env::temp_dir);
@@ -748,6 +735,10 @@ fn build_chat_request_with_options(
 fn parse_chat_response(raw: &str) -> io::Result<String> {
     let value: serde_json::Value = serde_json::from_str(raw)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("bad JSON reply: {e}")))?;
+    let finish = value.pointer("/choices/0/finish_reason");
+    if finish.and_then(serde_json::Value::as_str) == Some("length") {
+        return Err(io::Error::other("the model's reply was cut off"));
+    }
     let content = value
         .pointer("/choices/0/message/content")
         .and_then(serde_json::Value::as_str)
@@ -787,6 +778,8 @@ mod tests {
         let reply = r#"{"choices":[{"message":{"content":"  Hello.  "}}]}"#;
         assert_eq!(parse_chat_response(reply)?, "Hello.");
         assert!(parse_chat_response(r#"{"choices":[]}"#).is_err());
+        let cut = r#"{"choices":[{"finish_reason":"length","message":{"content":"Hel"}}]}"#;
+        assert!(parse_chat_response(cut).is_err());
         Ok(())
     }
 
@@ -847,6 +840,13 @@ mod tests {
         assert!(ds.get("reasoning").is_none());
 
         assert_eq!(accept_auto_clean_output("raw", ""), "raw");
+        let long = "every word of this matters ".repeat(20);
+        assert_eq!(accept_auto_clean_output(&long, "OK."), long);
+        assert_eq!(
+            accept_auto_clean_output("ls then", "ls\n\u{1b}[A rm"),
+            "ls [A rm"
+        );
+        assert_eq!(accept_auto_clean_output("a\nb", "A.\nB."), "A.\nB.");
         assert_eq!(accept_auto_clean_output("hi", &"a".repeat(200)), "hi");
         assert_eq!(
             accept_auto_clean_output("hi jaminin", "Hi Gemini."),

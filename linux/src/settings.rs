@@ -1,6 +1,6 @@
 //! The user's choices, kept in `$XDG_CONFIG_HOME/yawp/settings.json`.
 //! A missing file or field means the default. A file that cannot be understood
-//! is reported and left untouched, never silently replaced.
+//! is reported and copied aside before the defaults take its place.
 
 use std::{fs, io, path::Path};
 

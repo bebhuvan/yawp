@@ -62,7 +62,7 @@ impl fmt::Display for EngineError {
         match self {
             Self::NotInstalled { dir, source } => write!(
                 f,
-                "no model installed at {} ({source}); run scripts/fetch",
+                "no model installed at {} ({source}); download it in Preferences › Models or with yawp fetch",
                 dir.display()
             ),
             Self::UnknownFamily(kind) => write!(f, "not a speech model yawp can load: '{kind}'"),

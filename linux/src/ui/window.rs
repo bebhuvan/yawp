@@ -347,7 +347,11 @@ impl Inner {
             Status::Transcribing => desk.show(
                 Mode::Writing,
                 "Writing.",
-                "Turning what you said into text, on this computer.",
+                if app.settings().auto_clean {
+                    "Turning what you said into text. Auto-clean then tidies it."
+                } else {
+                    "Turning what you said into text, on this computer."
+                },
                 None,
             ),
             Status::Unavailable(message) => {
@@ -359,7 +363,7 @@ impl Inner {
                     desk.show(
                         Mode::Off,
                         "Say it. It's written.",
-                        "yawp types what you say into any window, and everything happens on \
+                        "yawp types what you say into any window. Your voice never leaves \
                          this computer. To begin, download a speech model.",
                         Some(("Get a model", "app.models", true)),
                     );

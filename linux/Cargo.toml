@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 yawp-core = { path = "../core" }
+yawp-ctl = { path = "../ctl" }
 cpal.workspace = true
 gtk.workspace = true
 adw.workspace = true

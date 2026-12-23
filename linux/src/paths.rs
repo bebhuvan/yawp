@@ -9,20 +9,9 @@ fn absolute(var: &str) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
 }
 
-/// Private to the user (mode 0700); there is deliberately no fallback to a
-/// shared directory, where other users could reach the socket.
-pub fn runtime_dir() -> io::Result<PathBuf> {
-    absolute("XDG_RUNTIME_DIR")
-        .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set to an absolute path"))
-}
-
-pub fn socket() -> io::Result<PathBuf> {
-    Ok(runtime_dir()?.join("yawp.sock"))
-}
-
 /// Held for the daemon's lifetime, so only one daemon can own the socket.
 pub fn lock() -> io::Result<PathBuf> {
-    Ok(runtime_dir()?.join("yawp.lock"))
+    Ok(yawp_ctl::runtime_dir()?.join("yawp.lock"))
 }
 
 fn data() -> io::Result<PathBuf> {
@@ -35,6 +24,13 @@ fn data() -> io::Result<PathBuf> {
 /// Installed models, one directory each; `scripts/bench` reads the same place.
 pub fn models() -> io::Result<PathBuf> {
     Ok(data()?.join("models"))
+}
+
+/// The voice detector's model file, which every speech model needs beside it.
+pub fn detector() -> io::Result<PathBuf> {
+    Ok(models()?
+        .join(crate::models::DETECTOR)
+        .join("silero_vad.onnx"))
 }
 
 /// Past dictations, one JSON object per line, readable only by the user.

@@ -1,12 +1,15 @@
-//! The half of yawp that is always running, window open or not. Two threads,
-//! each owning its own state:
+//! The half of yawp that is always running, window open or not. Three threads
+//! do the work in turn:
 //!
-//! - the control thread serves socket commands one at a time and owns the microphone;
+//! - the control thread serves commands one at a time and owns the microphone;
 //! - the transcriber thread owns the model and decodes each phrase while the user
-//!   is still speaking, so `stop` only waits for the last phrase.
+//!   is still speaking, so `stop` only waits for the last phrase;
+//! - the delivery thread waits for each finished text and types it, in order, so
+//!   the next dictation can already be recording meanwhile.
 //!
-//! The microphone feeds the transcriber directly through a channel; nothing is
-//! shared. Everything worth showing is sent to the app's main thread as an
+//! They pass work on through channels, and the microphone feeds the transcriber
+//! the same way. Socket clients are read on threads of their own, so a stalled
+//! one never holds up a command. Everything worth showing is sent to the app's main thread as an
 //! [`Event`]. Every failure is also replied to the client and logged, because a
 //! hotkey's client has no terminal to show it in.
 
@@ -18,23 +21,22 @@ use std::{
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
     time::{Duration, Instant},
 };
 
-use cpal::Stream;
 use yawp_core::{
-    Engine, EngineError, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, apply_spoken_commands,
-    for_typing, read_wav, replace_words,
+    Engine, EngineError, FILLERS, Live, PhraseDetector, PhraseRules, SAMPLE_RATE,
+    apply_spoken_commands, for_typing, read_wav, replace_words,
 };
+use yawp_ctl::Command;
 
 use crate::{
     app::now,
-    capture,
+    capture::{self, Microphone},
     clean::EarlyClean,
-    control::{self, Command},
     models, paths,
     transform::{self, TransformBackend},
     typing, unfinished,
@@ -43,6 +45,13 @@ use crate::{
 /// A recording this long is stopped and typed automatically: the key release
 /// that should have ended it was lost, and the microphone must not stay open.
 const MAX_RECORDING: Duration = Duration::from_mins(10);
+
+/// Speech at least this many seconds long that decodes to nothing counts as failed.
+const MIN_UNHEARD: usize = 3;
+
+/// How long a new recording waits to hear that the transcriber took it. Past
+/// this it is busy with the last dictation, and the audio queues up behind it.
+const BEGIN_WAIT: Duration = Duration::from_millis(100);
 
 /// How long a client gets to send its command once connected.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -94,7 +103,7 @@ pub enum Outcome {
 /// The open microphone, and whether what it records is a note.
 struct OpenMic {
     /// Only held: dropping it closes the microphone.
-    _stream: Stream,
+    _microphone: Microphone,
     note: bool,
 }
 
@@ -172,7 +181,7 @@ impl Service {
         let lock = File::create(paths::lock()?)?;
         lock.try_lock()
             .map_err(|_| io::Error::other("yawp is already running"))?;
-        let path = paths::socket()?;
+        let path = yawp_ctl::socket()?;
         let listener = bind(&path)?;
         if let Ok(dir) = paths::unfinished() {
             match unfinished::recover_spools(&dir) {
@@ -192,8 +201,14 @@ impl Service {
             .name("transcriber".into())
             .spawn(move || transcribe(&inbox, &transcriber_events, &transcriber_availability))?;
         let microphone = Arc::new(Mutex::new(None));
+        let (deliveries, delivery_inbox) = mpsc::channel();
+        let delivery_events = events.clone();
+        thread::Builder::new()
+            .name("delivery".into())
+            .spawn(move || deliver_in_order(&delivery_inbox, &delivery_events))?;
         let control = Control {
             jobs: jobs.clone(),
+            deliveries,
             events,
             availability,
             microphone: Arc::clone(&microphone),
@@ -203,9 +218,8 @@ impl Service {
             .name("control".into())
             .spawn(move || {
                 let mut open = None;
-                let mut last_text = None;
                 for (connection, command) in dispatch_rx {
-                    serve_command(&connection, command, &mut open, &mut last_text, &control);
+                    serve_command(connection, command, &mut open, &control);
                 }
             })?;
         thread::Builder::new()
@@ -308,10 +322,22 @@ impl Failure {
 /// What the control thread works with, besides the open microphone.
 struct Control {
     jobs: Sender<Job>,
+    deliveries: Sender<(UnixStream, Delivery)>,
     events: async_channel::Sender<Event>,
     availability: Availability,
     /// Shared with [`Service::set_microphone`].
     microphone: Arc<Mutex<Option<String>>>,
+}
+
+/// Text to put into the focused window, in the order it was asked for.
+enum Delivery {
+    /// A dictation that has just stopped, its text still on the way.
+    Dictation {
+        text: Receiver<Result<(String, usize, String), String>>,
+        stopped: Instant,
+        note: bool,
+    },
+    PasteLast,
 }
 
 const MAX_PENDING_READERS: usize = 64;
@@ -359,7 +385,7 @@ fn run_socket_server(
             .spawn(move || {
                 let _guard = guard;
                 let _ = connection.set_write_timeout(Some(read_timeout));
-                match control::read_line_with_timeout(&connection, read_timeout) {
+                match yawp_ctl::read_line_with_timeout(&connection, read_timeout) {
                     Ok(word) => {
                         if let Some(command) = Command::parse(&word) {
                             let _ = tx.send((connection, command));
@@ -389,24 +415,56 @@ fn run_socket_server(
 }
 
 fn serve_command(
-    connection: &UnixStream,
+    connection: UnixStream,
     command: Command,
     microphone: &mut Option<OpenMic>,
-    last_text: &mut Option<String>,
     control: &Control,
 ) {
-    let Control {
-        events,
-        availability,
-        ..
-    } = control;
-    let ready = availability
+    let ready = control
+        .availability
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     let outcome = decide(command, microphone.is_some(), ready)
-        .and_then(|step| carry_out(step, microphone, last_text, control));
-    let name = command.name();
+        .and_then(|step| carry_out(step, microphone, control));
+    match outcome {
+        Ok(Done::Now(reply)) => answer(connection, command.name(), Ok(reply), &control.events),
+        // Answered once the text has arrived.
+        Ok(Done::Later(delivery)) => {
+            if control.deliveries.send((connection, delivery)).is_err() {
+                eprintln!("yawp: the delivery thread has stopped; restart yawp");
+            }
+        }
+        Err(failure) => answer(connection, command.name(), Err(failure), &control.events),
+    }
+}
+
+/// Types each text in turn and answers its client.
+fn deliver_in_order(
+    inbox: &Receiver<(UnixStream, Delivery)>,
+    events: &async_channel::Sender<Event>,
+) {
+    let mut last_text = None;
+    for (connection, delivery) in inbox {
+        let (name, outcome) = match delivery {
+            Delivery::Dictation {
+                text,
+                stopped,
+                note,
+            } => ("stop", finish(&text, stopped, note, &mut last_text, events)),
+            Delivery::PasteLast => ("paste-last", paste_last(last_text.as_deref())),
+        };
+        answer(connection, name, outcome, events);
+    }
+}
+
+/// Tells the client how its command went, and the user too when it matters.
+fn answer(
+    mut connection: UnixStream,
+    name: &str,
+    outcome: Result<&'static str, Failure>,
+    events: &async_channel::Sender<Event>,
+) {
     let line = match outcome {
         Ok(reply) => format!("{reply}\n"),
         Err(failure) => {
@@ -419,7 +477,6 @@ fn serve_command(
     };
     // The command has already been carried out; a client that left early
     // (a hotkey that does not wait) only misses the reply.
-    let mut connection = connection;
     if let Err(e) = connection.write_all(line.as_bytes()) {
         eprintln!("yawp: reply not delivered: {e}");
     }
@@ -442,6 +499,12 @@ enum Step {
     },
     Cancel,
     Nothing,
+}
+
+/// What carrying out a command led to.
+enum Done {
+    Now(&'static str),
+    Later(Delivery),
 }
 
 /// Decides what a command does. Kept apart from doing it, so every
@@ -472,9 +535,8 @@ fn decide(command: Command, recording: bool, ready: Result<(), String>) -> Resul
 fn carry_out(
     step: Step,
     microphone: &mut Option<OpenMic>,
-    last_text: &mut Option<String>,
     control: &Control,
-) -> Result<&'static str, Failure> {
+) -> Result<Done, Failure> {
     let Control { jobs, events, .. } = control;
     let send = |job| {
         jobs.send(job)
@@ -483,23 +545,19 @@ fn carry_out(
     match step {
         Step::Show => {
             emit(events, Event::Show);
-            Ok("shown")
+            Ok(Done::Now("shown"))
         }
-        Step::PasteLast => {
-            let Some(text) = last_text.as_deref() else {
-                return Err(Failure::Shown("no dictation to paste yet".into()));
-            };
-            typing::type_text(text)
-                .map(|()| "pasted")
-                .map_err(|e| Failure::Shown(format!("could not paste: {e}")))
-        }
+        Step::PasteLast => Ok(Done::Later(Delivery::PasteLast)),
         Step::Record { note } => {
             let (reply, started) = mpsc::channel();
             send(Job::Begin(reply))?;
-            started
-                .recv()
-                .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))?
-                .map_err(Failure::Shown)?;
+            match started.recv_timeout(BEGIN_WAIT) {
+                Ok(started) => started.map_err(Failure::Shown)?,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(Failure::Shown(TRANSCRIBER_GONE.to_owned()));
+                }
+            }
             let audio = jobs.clone();
             let faults = jobs.clone();
             let levels = events.clone();
@@ -519,11 +577,11 @@ fn carry_out(
             match stream {
                 Ok(stream) => {
                     *microphone = Some(OpenMic {
-                        _stream: stream,
+                        _microphone: stream,
                         note,
                     });
                     emit(events, Event::Recording);
-                    Ok("recording")
+                    Ok(Done::Now("recording"))
                 }
                 Err(e) => {
                     send(Job::Abort)?;
@@ -533,36 +591,44 @@ fn carry_out(
                 }
             }
         }
-        Step::Finish { note } => finish(note, microphone, last_text, control),
+        Step::Finish { note } => {
+            let stopped = Instant::now();
+            // Dropping waits for the audio thread, so no audio can follow `End`.
+            let note = microphone.take().is_some_and(|live| live.note) || note;
+            emit(events, Event::Transcribing);
+            let (reply, text) = mpsc::channel();
+            send(Job::End(reply))?;
+            Ok(Done::Later(Delivery::Dictation {
+                text,
+                stopped,
+                note,
+            }))
+        }
         Step::Cancel => {
             drop(microphone.take());
             send(Job::Abort)?;
             emit(events, Event::Cancelled);
-            Ok("cancelled")
+            Ok(Done::Now("cancelled"))
         }
-        Step::Nothing => Ok("cancelled"),
+        Step::Nothing => Ok(Done::Now("cancelled")),
     }
 }
 
-/// Stops the microphone, waits for the text and hands it on: typed, or kept
-/// as a note.
+fn paste_last(text: Option<&str>) -> Result<&'static str, Failure> {
+    let text = text.ok_or_else(|| Failure::Shown("no dictation to paste yet".into()))?;
+    typing::type_text(text)
+        .map(|()| "pasted")
+        .map_err(|e| Failure::Shown(format!("could not paste: {e}")))
+}
+
+/// Waits for a dictation's text and hands it on: typed, or kept as a note.
 fn finish(
+    result: &Receiver<Result<(String, usize, String), String>>,
+    stopped: Instant,
     note: bool,
-    microphone: &mut Option<OpenMic>,
     last_text: &mut Option<String>,
-    control: &Control,
+    events: &async_channel::Sender<Event>,
 ) -> Result<&'static str, Failure> {
-    let Control { jobs, events, .. } = control;
-    let send = |job| {
-        jobs.send(job)
-            .map_err(|_| Failure::Shown(TRANSCRIBER_GONE.to_owned()))
-    };
-    let stopped = Instant::now();
-    // Dropping waits for the audio thread, so no audio can follow `End`.
-    let note = microphone.take().is_some_and(|live| live.note) || note;
-    emit(events, Event::Transcribing);
-    let (reply, result) = mpsc::channel();
-    send(Job::End(reply))?;
     // Overlap clipboard inspection with final-phrase decoding; dropped cleanly
     // without touching the clipboard if decoding fails or hears nothing.
     let prepared = (!note).then(typing::prepare_paste);
@@ -689,14 +755,8 @@ fn detector(config: &Config) -> Result<PhraseDetector, String> {
         min_pause_seconds: config.pause_seconds,
         ..PhraseRules::default()
     };
-    PhraseDetector::load(
-        &paths::models()
-            .map_err(|e| e.to_string())?
-            .join(models::DETECTOR)
-            .join("silero_vad.onnx"),
-        rules,
-    )
-    .map_err(|e| format!("voice detector: {e}"))
+    PhraseDetector::load(&paths::detector().map_err(|e| e.to_string())?, rules)
+        .map_err(|e| format!("voice detector: {e}"))
 }
 
 /// Brings the loaded model in line with `config`, reloading only what changed.
@@ -829,7 +889,7 @@ impl Transcriber<'_> {
                 if self.live.is_some() && self.fault.is_none() {
                     self.fault = Some(format!("microphone failed while recording: {message}"));
                     thread::spawn(|| {
-                        if let Err(e) = control::send(Command::Stop) {
+                        if let Err(e) = yawp_ctl::send(Command::Stop) {
                             eprintln!("yawp: automatic stop after microphone fault failed: {e}");
                         }
                     });
@@ -890,7 +950,7 @@ impl Transcriber<'_> {
             // the user's own commands; from its own thread, because the
             // control thread will in turn wait on this one.
             thread::spawn(|| {
-                if let Err(e) = control::send(Command::Stop) {
+                if let Err(e) = yawp_ctl::send(Command::Stop) {
                     eprintln!("yawp: automatic stop failed: {e}");
                 }
             });
@@ -924,8 +984,18 @@ impl Transcriber<'_> {
             (Some(fault), _) => Err(fault),
             (None, Some(l)) => dictation
                 .finish(&l.engine, &mut l.detector)
-                .map(|text| (text, l.config.model.clone()))
-                .map_err(|e| e.to_string()),
+                .map_err(|e| e.to_string())
+                .and_then(|text| {
+                    // Seconds of speech that became no words at all are worth keeping.
+                    if text.trim().is_empty()
+                        && dictation.found_speech()
+                        && samples >= MIN_UNHEARD * SAMPLE_RATE as usize
+                    {
+                        Err("No words were recognised".into())
+                    } else {
+                        Ok((text, l.config.model.clone()))
+                    }
+                }),
             (None, None) => Err("no model is loaded".into()),
         };
         let decoded = started.elapsed();
@@ -986,9 +1056,10 @@ impl Transcriber<'_> {
     /// history and the audio is deleted; if it fails again, the audio stays.
     fn retry(&mut self, path: &Path) {
         if self.live.is_some() {
+            // Not a failure, which would show the running dictation as stopped.
             emit(
                 self.events,
-                Event::Failed("Finish the current dictation, then try again.".into()),
+                Event::Notice("Finish the current dictation, then try again.".into()),
             );
             return;
         }
@@ -1048,18 +1119,7 @@ fn tidy_text(
     let after_commands = if spoken_commands {
         apply_spoken_commands(raw, drop_fillers)
     } else if drop_fillers {
-        replace_words(
-            raw,
-            &[
-                ("um".into(), String::new()),
-                ("umm".into(), String::new()),
-                ("uh".into(), String::new()),
-                ("uhh".into(), String::new()),
-                ("er".into(), String::new()),
-                ("erm".into(), String::new()),
-                ("hmm".into(), String::new()),
-            ],
-        )
+        replace_words(raw, &FILLERS.map(|word| (word.into(), String::new())))
     } else {
         raw.to_owned()
     };
@@ -1079,7 +1139,7 @@ mod tests {
     use std::io;
 
     use super::{Event, Failure, Outcome, Step, decide, deliver, loudness};
-    use crate::control::Command;
+    use yawp_ctl::Command;
 
     const READY: Result<(), String> = Ok(());
 
@@ -1309,6 +1369,48 @@ mod tests {
         let res = started.try_recv();
         assert!(matches!(res, Ok(Err(_))), "expected begin to fail: {res:?}");
         assert!(transcriber.live.is_none());
+    }
+
+    #[test]
+    fn dictations_are_delivered_in_the_order_they_were_spoken() -> io::Result<()> {
+        use std::{io::Read, os::unix::net::UnixStream, sync::mpsc, time::Instant};
+
+        use super::{Delivery, deliver_in_order};
+
+        let (events, shown) = async_channel::unbounded();
+        let (queue, inbox) = mpsc::channel();
+        let mut clients = Vec::new();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let (client, server) = UnixStream::pair()?;
+            let (reply, text) = mpsc::channel();
+            let delivery = Delivery::Dictation {
+                text,
+                stopped: Instant::now(),
+                note: true,
+            };
+            assert!(queue.send((server, delivery)).is_ok());
+            clients.push(client);
+            texts.push(reply);
+        }
+        drop(queue);
+        // The second is ready before the first.
+        for (reply, words) in texts.iter().zip(["first", "second"]).rev() {
+            assert!(reply.send(Ok((words.into(), 16_000, "m".into()))).is_ok());
+        }
+        deliver_in_order(&inbox, &events);
+        for words in ["first", "second"] {
+            assert!(matches!(
+                shown.try_recv(),
+                Ok(Event::Finished { text, outcome: Outcome::Note, .. }) if text == words
+            ));
+        }
+        for mut client in clients {
+            let mut answer = String::new();
+            client.read_to_string(&mut answer)?;
+            assert_eq!(answer, "saved\n");
+        }
+        Ok(())
     }
 
     #[test]

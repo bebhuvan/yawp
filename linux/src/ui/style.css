@@ -39,7 +39,7 @@
 @define-color destructive_color @yawp_coral_text;
 @define-color error_color @yawp_coral_text;
 
-.dim, .dim-label { color: @yawp_dim; opacity: 1; }
+.dim-label { color: @yawp_dim; opacity: 1; }
 
 /* ── Title bar: the mark and name, three quiet tools ─────────── */
 

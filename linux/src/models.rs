@@ -28,12 +28,12 @@ pub const MODELS: [Model; 3] = [
     Model {
         name: "parakeet-110m",
         title: "Parakeet Fast",
-        summary: "English · fastest, about 0.15 s after you stop · 2.8 % word errors",
+        summary: "English · fastest and smallest",
     },
     Model {
         name: "parakeet-v2",
         title: "Parakeet Accurate",
-        summary: "English · most accurate, 2.3 % word errors · about 0.5 s after you stop",
+        summary: "English · most accurate, a little slower",
     },
     Model {
         name: "parakeet-v3",
@@ -204,10 +204,12 @@ pub fn install(
         .map_err(|_| io::Error::other("another download is already running"))?;
     sweep(&models)?;
 
-    let mut wanted = vec![asset(name)?];
+    // The detector comes first, so a model that is installed can always be used.
+    let mut wanted = Vec::new();
     if name != DETECTOR && !installed(DETECTOR)? {
         wanted.push(asset(DETECTOR)?);
     }
+    wanted.push(asset(name)?);
     let total: u64 = wanted.iter().map(|asset| asset.bytes).sum();
     let mut done = 0;
     for asset in &wanted {

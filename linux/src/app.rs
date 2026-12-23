@@ -18,15 +18,15 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use yawp_ctl::Command;
 
 use crate::{
-    control::{self, Command},
     history::History,
     models, paths, save,
     service::{AutoCleanOptions, Config, Event, Outcome, Service},
     settings::{Appearance, Settings},
     sounds::{self, Cue},
-    ui,
+    typing, ui,
 };
 
 pub const APP_ID: &str = "io.github.bebhuvan.Yawp";
@@ -36,7 +36,7 @@ pub const APP_ID: &str = "io.github.bebhuvan.Yawp";
 /// text happens off the main thread. Failures the user must see arrive as events.
 fn record_note() {
     let sent = std::thread::Builder::new().name("note".into()).spawn(|| {
-        if let Err(e) = control::send(Command::Note) {
+        if let Err(e) = yawp_ctl::send(Command::Note) {
             eprintln!("yawp: note: {e}");
         }
     });
@@ -288,7 +288,7 @@ impl App {
             pages: RefCell::new(None),
             active_page: RefCell::new(None),
             preferences: RefCell::new(None),
-            indicator: ui::indicator::Indicator::new(gtk),
+            indicator: ui::indicator::Indicator::new(),
             notices: RefCell::new(notices),
             reconfigure: Cell::new(0),
             kept: RefCell::new(None),
@@ -427,14 +427,17 @@ impl App {
         self.preferences.replace(Some(preferences));
     }
 
-    /// Tells the user something. With the window closed it is also logged and
-    /// kept, to be shown when the window next opens.
+    /// Tells the user something. With the window closed it is a desktop
+    /// notification, and also kept for when the window next opens.
     pub fn toast(&self, message: &str) {
         if let Some(window) = self.window.borrow().as_ref() {
             window.toast(plain_toast(message));
             return;
         }
-        eprintln!("yawp: {message}");
+        // Not logged: a clean-up provider's error can quote the user's words.
+        let notification = gio::Notification::new("yawp");
+        notification.set_body(Some(message));
+        self.gtk.send_notification(Some("problem"), &notification);
         let mut notices = self.notices.borrow_mut();
         // The newest few are enough; a failure repeating for days is not a backlog.
         if notices.len() >= MAX_NOTICES {
@@ -489,6 +492,10 @@ impl App {
             || after.vocabulary != before.vocabulary
         {
             self.service.set_auto_clean(auto_clean_options(&after));
+        }
+        // A model the user added comes without the voice detector every model needs.
+        if after.model != before.model && !models::installed(models::DETECTOR).unwrap_or(true) {
+            self.download(models::DETECTOR);
         }
         if after.microphone != before.microphone {
             self.service.set_microphone(after.microphone.clone());
@@ -549,24 +556,38 @@ impl App {
         }
     }
 
+    /// Goes back to showing the engine's own state, unless a recording is
+    /// running: news of the dictation before it must not make it look stopped.
+    fn rest(&self) {
+        if !self.recording() {
+            self.set_status(self.engine.borrow().clone());
+        }
+    }
+
+    fn recording(&self) -> bool {
+        *self.status.borrow() == Status::Recording
+    }
+
     fn on_event(self: &Rc<Self>, event: Event) {
         let indicator = self
             .indicator
             .as_ref()
             .filter(|_| self.settings.borrow().indicator);
+        // While the next dictation records, the pill belongs to it.
+        let about_last = indicator.filter(|_| !self.recording());
         match event {
             Event::Loading(model) => {
-                self.engine.replace(Status::Loading(model.clone()));
-                self.set_status(Status::Loading(model));
+                self.engine.replace(Status::Loading(model));
+                self.rest();
             }
             Event::Ready(model) => {
-                self.engine.replace(Status::Ready(model.clone()));
-                self.set_status(Status::Ready(model));
+                self.engine.replace(Status::Ready(model));
+                self.rest();
                 self.refresh_preferences();
             }
             Event::Unavailable(message) => {
-                self.engine.replace(Status::Unavailable(message.clone()));
-                self.set_status(Status::Unavailable(message));
+                self.engine.replace(Status::Unavailable(message));
+                self.rest();
                 self.refresh_preferences();
             }
             Event::Recording => {
@@ -596,7 +617,7 @@ impl App {
                 seconds,
                 model,
                 outcome,
-            } => self.finished(&text, seconds, &model, outcome, indicator),
+            } => self.finished(&text, seconds, &model, outcome, about_last),
             Event::Cancelled => {
                 self.set_status(self.engine.borrow().clone());
                 self.cue(Cue::Stop);
@@ -609,9 +630,9 @@ impl App {
                 self.refresh_preferences();
             }
             Event::Failed(message) => {
-                self.set_status(self.engine.borrow().clone());
+                self.rest();
                 self.refresh_preferences();
-                if let Some(indicator) = indicator {
+                if let Some(indicator) = about_last {
                     indicator.failed();
                 }
                 match self.kept.take() {
@@ -668,7 +689,7 @@ impl App {
         outcome: Outcome,
         indicator: Option<&ui::indicator::Indicator>,
     ) {
-        self.set_status(self.engine.borrow().clone());
+        self.rest();
         if let Outcome::Recovered(path) = outcome {
             let (message, saved) = complete_recovered(
                 &path,
@@ -701,6 +722,14 @@ impl App {
         if kept {
             self.refresh_window();
         }
+        // Words neither typed nor saved would otherwise be gone.
+        let lost = note && !text.is_empty() && !kept;
+        if lost {
+            self.toast(&match typing::copy(text) {
+                Ok(()) => "The note could not be saved, so it is on the clipboard.".to_owned(),
+                Err(e) => format!("The note could be neither saved nor copied ({e})."),
+            });
+        }
         match outcome {
             Outcome::Recovered(_) => {}
             Outcome::Typed => {
@@ -724,6 +753,8 @@ impl App {
                 if let Some(indicator) = indicator {
                     if kept {
                         indicator.saved();
+                    } else if lost {
+                        indicator.failed();
                     } else {
                         indicator.done(false);
                     }
@@ -736,9 +767,9 @@ impl App {
                 let saved = if kept {
                     "It is saved in yawp's history."
                 } else {
-                    "History is off, so it was not kept."
+                    "It was not kept in history."
                 };
-                self.toast(&format!("Could not type the text ({error}). {saved}"));
+                self.toast(&format!("Could not type the text: {error}. {saved}"));
             }
         }
     }
@@ -812,6 +843,9 @@ impl App {
                 self.downloads.borrow_mut().remove(&name);
                 let title = models::model(&name).map_or(name.as_str(), |model| model.title);
                 match result {
+                    Ok(()) if name == models::DETECTOR => {
+                        self.service.configure(config(&self.settings()));
+                    }
                     Ok(()) => {
                         self.toast(&format!("{title} is ready"));
                         // A first model, or a model chosen before it was installed, starts now.

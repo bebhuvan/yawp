@@ -1,14 +1,16 @@
-//! The control socket: hotkeys run `yawp start` and friends, which pass one
-//! command to the running app and print its one-line reply.
+//! The control socket: a shortcut runs `yawp-ctl start` (or `yawp start`), which
+//! passes one command to the running app and prints its one-line reply. The app
+//! uses this same code for its side of the socket.
 
 use std::{
+    env,
+    ffi::OsString,
     fmt,
     io::{self, Read, Write},
     os::unix::net::UnixStream,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-
-use crate::paths;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -40,6 +42,7 @@ impl Command {
         Self::PasteLast,
     ];
 
+    #[must_use]
     pub fn name(self) -> &'static str {
         match self {
             Self::Start => "start",
@@ -52,6 +55,7 @@ impl Command {
         }
     }
 
+    #[must_use]
     pub fn parse(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == word)
     }
@@ -144,10 +148,40 @@ pub fn read_line_with_timeout(stream: &UnixStream, timeout: Duration) -> io::Res
     }
 }
 
-/// Sends one command and returns the daemon's reply, or its error as `Err`.
+/// Private to the user (mode 0700); there is deliberately no fallback to a
+/// shared directory, where other users could reach the socket.
+///
+/// # Errors
+/// When `$XDG_RUNTIME_DIR` is not set to an absolute path.
+pub fn runtime_dir() -> io::Result<PathBuf> {
+    runtime_dir_from(env::var_os("XDG_RUNTIME_DIR"))
+}
+
+fn runtime_dir_from(value: Option<OsString>) -> io::Result<PathBuf> {
+    value
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is not set to an absolute path"))
+}
+
+/// Where the running app listens.
+///
+/// # Errors
+/// As [`runtime_dir`].
+pub fn socket() -> io::Result<PathBuf> {
+    Ok(runtime_dir()?.join("yawp.sock"))
+}
+
+/// Sends one command and returns the app's reply, or its error as `Err`.
+///
+/// # Errors
+/// When yawp is not running, does not answer in time, or refuses the command.
 pub fn send(command: Command) -> io::Result<String> {
-    let path = paths::socket()?;
-    let mut stream = UnixStream::connect(&path).map_err(|e| {
+    send_to(&socket()?, command)
+}
+
+fn send_to(path: &Path, command: Command) -> io::Result<String> {
+    let mut stream = UnixStream::connect(path).map_err(|e| {
         io::Error::new(
             e.kind(),
             format!("yawp is not running ({}: {e})", path.display()),
@@ -166,27 +200,29 @@ pub fn send(command: Command) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use std::{
-        io::{self, BufRead, BufReader, ErrorKind, Read, Write},
-        os::unix::net::UnixStream,
+        fs,
+        io::{self, BufRead, BufReader, ErrorKind, Write},
+        os::unix::net::{UnixListener, UnixStream},
         thread,
         time::{Duration, Instant},
     };
 
-    use super::{Command, MAX_LINE, read_line_with_timeout};
+    use super::{Command, MAX_LINE, read_line_with_timeout, runtime_dir_from, send_to};
 
-    fn read_line(source: impl Read) -> io::Result<String> {
-        let mut line = String::new();
-        BufReader::new(source.take(MAX_LINE)).read_line(&mut line)?;
-        line.strip_suffix('\n').map(str::to_owned).ok_or_else(|| {
-            io::Error::new(
-                ErrorKind::InvalidData,
-                if line.is_empty() {
-                    "connection closed before a complete line"
-                } else {
-                    "line too long or cut off"
-                },
-            )
-        })
+    /// What the real reader makes of a peer that sends `bytes` and hangs up.
+    fn read_line(bytes: &[u8]) -> io::Result<String> {
+        let (server, mut client) = UnixStream::pair()?;
+        client.write_all(bytes)?;
+        drop(client);
+        read_line_with_timeout(&server, Duration::from_secs(2))
+    }
+
+    #[test]
+    fn runtime_dir_must_be_set_and_absolute() {
+        assert!(runtime_dir_from(None).is_err());
+        assert!(runtime_dir_from(Some("".into())).is_err());
+        assert!(runtime_dir_from(Some("relative/dir".into())).is_err());
+        assert!(runtime_dir_from(Some("/run/user/1000".into())).is_ok());
     }
 
     #[test]
@@ -204,20 +240,20 @@ mod tests {
 
     #[test]
     fn reads_one_complete_line() {
-        assert_eq!(read_line(&b"stop\nmore"[..]).ok().as_deref(), Some("stop"));
+        assert_eq!(read_line(b"stop\nmore").ok().as_deref(), Some("stop"));
     }
 
     #[test]
     fn a_closed_connection_is_an_error_not_an_empty_reply() {
-        let error = read_line(&b""[..]).err().map(|e| e.kind());
+        let error = read_line(b"").err().map(|e| e.kind());
         assert_eq!(error, Some(ErrorKind::InvalidData));
     }
 
     #[test]
     fn cut_off_and_oversized_lines_are_refused() {
-        assert!(read_line(&b"sto"[..]).is_err());
-        let endless = vec![b'x'; usize::try_from(MAX_LINE).unwrap_or(usize::MAX) * 4];
-        assert!(read_line(&endless[..]).is_err());
+        assert!(read_line(b"sto").is_err());
+        let endless = vec![b'x'; usize::try_from(MAX_LINE).unwrap_or(256) * 4];
+        assert!(read_line(&endless).is_err());
     }
 
     #[test]
@@ -260,5 +296,42 @@ mod tests {
         assert_eq!(cmd, "cancel");
         let _ = writer.join();
         Ok(())
+    }
+
+    #[test]
+    fn round_trips_ok_and_error_replies_over_unix_socket() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("yawp-ctl-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
+        let sock = dir.join("yawp.sock");
+        let listener = UnixListener::bind(&sock)?;
+
+        let server = thread::spawn(move || -> io::Result<()> {
+            for (expected, reply) in [
+                ("start\n", "recording\n"),
+                ("stop\n", "error: not recording\n"),
+            ] {
+                let (mut conn, _) = listener.accept()?;
+                let mut line = String::new();
+                BufReader::new(&conn).read_line(&mut line)?;
+                assert_eq!(line, expected);
+                conn.write_all(reply.as_bytes())?;
+            }
+            Ok(())
+        });
+
+        let ok = send_to(&sock, Command::Start)?;
+        assert_eq!(ok, "recording");
+
+        let err = send_to(&sock, Command::Stop);
+        assert!(
+            matches!(err, Err(ref e) if e.to_string() == "not recording"),
+            "unexpected reply: {err:?}"
+        );
+
+        server
+            .join()
+            .map_err(|_| io::Error::other("server thread panicked"))??;
+        fs::remove_dir_all(&dir)
     }
 }

@@ -79,8 +79,11 @@ pub fn apply_spoken_commands(text: &str, drop_fillers: bool) -> String {
     join_tokens(&out)
 }
 
+/// Sounds that are not words, removed when the user asks for it.
+pub const FILLERS: [&str; 7] = ["um", "umm", "uh", "uhh", "er", "erm", "hmm"];
+
 fn is_filler(word: &str) -> bool {
-    matches!(word, "um" | "umm" | "uh" | "uhh" | "er" | "erm" | "hmm")
+    FILLERS.contains(&word)
 }
 
 fn is_break(token: &str) -> bool {

@@ -496,7 +496,7 @@ fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>, Vec<Custo
     let group = adw::PreferencesGroup::builder()
         .title("Speech models")
         .description(
-            "Everything runs on this computer; nothing you say leaves it. Downloads are checked against a recorded fingerprint before use.",
+            "Speech becomes text on this computer; no recording ever leaves it. Downloads are checked against a recorded fingerprint before use.",
         )
         .build();
     // The first radio button anchors the group the others join.
@@ -1009,12 +1009,12 @@ fn shortcut_page() -> adw::PreferencesPage {
         .description("Bind these in your desktop's keyboard settings. For hold-to-talk, run start when the key goes down and stop when it comes up.")
         .build();
     for (title, command) in [
-        ("Start listening", "yawp start"),
-        ("Stop and type", "yawp stop"),
-        ("Start or stop with one key", "yawp toggle"),
-        ("Throw the recording away", "yawp cancel"),
-        ("Record a note into history, or stop it", "yawp note"),
-        ("Paste the last dictation again", "yawp paste-last"),
+        ("Start listening", "yawp-ctl start"),
+        ("Stop and type", "yawp-ctl stop"),
+        ("Start or stop with one key", "yawp-ctl toggle"),
+        ("Throw the recording away", "yawp-ctl cancel"),
+        ("Record a note into history, or stop it", "yawp-ctl note"),
+        ("Paste the last dictation again", "yawp-ctl paste-last"),
         ("Open this window", "yawp"),
     ] {
         commands.add(&command_row(title, command));
@@ -1024,8 +1024,11 @@ fn shortcut_page() -> adw::PreferencesPage {
         .title("Hyprland")
         .description("Hold F9 to talk. Prefer a key without modifiers: text typed while one is still held can trigger other shortcuts.")
         .build();
-    hyprland.add(&command_row("Key down", "bind = , F9, exec, yawp start"));
-    hyprland.add(&command_row("Key up", "bindr = , F9, exec, yawp stop"));
+    hyprland.add(&command_row(
+        "Key down",
+        "bind = , F9, exec, yawp-ctl start",
+    ));
+    hyprland.add(&command_row("Key up", "bindr = , F9, exec, yawp-ctl stop"));
     page.add(&hyprland);
     page
 }

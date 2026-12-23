@@ -1,6 +1,6 @@
 [package]
 name = "yawp-ctl"
-description = "Zero-dependency hotkey client for yawp"
+description = "The control socket and its small hotkey client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

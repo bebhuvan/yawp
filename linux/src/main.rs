@@ -5,7 +5,6 @@ mod app;
 mod bench;
 mod capture;
 mod clean;
-mod control;
 mod history;
 mod login;
 mod models;
@@ -29,15 +28,15 @@ use std::{
 };
 
 use yawp_core::{Engine, PhraseDetector, PhraseRules, for_typing, read_wav};
-
-use crate::control::Command;
+use yawp_ctl::Command;
 
 const USAGE: &str = "\
 yawp: fast local voice typing
 
   yawp                                                   open the window (starting yawp if needed)
   yawp daemon                                            run in the background, waiting for hotkeys
-  yawp start | stop | toggle | cancel                   control the running yawp (bind to keys)
+  yawp start | stop | toggle | cancel | note            control the running yawp (to bind to a key,
+                                                         use yawp-ctl: it starts faster)
   yawp paste-last                                        paste the last dictation again
   yawp fetch [NAME...]                                   list models, or download and verify them
   yawp transcribe [--model NAME] [--threads N] FILE...  print the text of 16 kHz WAV files
@@ -77,7 +76,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> io::Result<()> {
     let Some((subcommand, rest)) = args.split_first() else {
         // A running yawp opens its window; otherwise this process becomes yawp.
-        return match control::send(Command::Show) {
+        return match yawp_ctl::send(Command::Show) {
             Ok(_) => Ok(()),
             Err(e)
                 if matches!(
@@ -94,7 +93,7 @@ fn run(args: &[String]) -> io::Result<()> {
         if !rest.is_empty() {
             return usage_error("control commands take no arguments");
         }
-        let reply = control::send(command)?;
+        let reply = yawp_ctl::send(command)?;
         writeln!(io::stdout().lock(), "{reply}")?;
         return Ok(());
     }
@@ -279,8 +278,7 @@ impl Options {
         if let Some(join) = self.join {
             rules.join_seconds = join;
         }
-        let path = paths::models()?.join("silero-vad/silero_vad.onnx");
-        PhraseDetector::load(&path, rules).map_err(io::Error::other)
+        PhraseDetector::load(&paths::detector()?, rules).map_err(io::Error::other)
     }
 
     fn load(&self) -> io::Result<(Engine, std::time::Duration)> {
