@@ -251,7 +251,7 @@ fun DeskHistoryScreen(
                     }
                     if (notice != null && !searchOpen && !(firstRun && noModel)) {
                         item(key = "notice") {
-                            DeskCard(title = notice.title, body = notice.body) {
+                            DeskCard(title = notice.title, body = noticeBody(notice, state.status)) {
                                 YawpInkButton(
                                     text = notice.action,
                                     onClick = when (notice) {
@@ -535,10 +535,18 @@ internal enum class DeskNotice(val title: String, val body: String, val action: 
     ),
     LISTENING_ELSEWHERE(
         "Listening",
-        "Started outside this screen. It is typed where you began.",
+        "Started outside this screen. Finish here and it is kept as a note.",
         "Finish",
     ),
 }
+
+/** What the card says. The engine knows best why a model did not open, and what would help. */
+internal fun noticeBody(notice: DeskNotice, status: EngineStatus): String =
+    if (notice == DeskNotice.MODEL_TROUBLE && status is EngineStatus.Unavailable && status.reason.isNotBlank()) {
+        status.reason
+    } else {
+        notice.body
+    }
 
 internal fun deskNotice(state: YawpUiState, hasMicPermission: Boolean, isImeEnabled: Boolean): DeskNotice? {
     val status = state.status

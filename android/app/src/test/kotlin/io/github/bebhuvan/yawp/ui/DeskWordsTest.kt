@@ -6,6 +6,7 @@ import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.ui.screens.DeskNotice
 import io.github.bebhuvan.yawp.ui.screens.deskCaption
 import io.github.bebhuvan.yawp.ui.screens.deskNotice
+import io.github.bebhuvan.yawp.ui.screens.noticeBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,6 +50,13 @@ class DeskWordsTest {
         assertEquals(DeskNotice.NO_MODEL, notice(stuck, mic = false))
         assertEquals(DeskNotice.MODEL_TROUBLE, notice(stuck.copy(installedModels = setOf("parakeet-110m"))))
         assertEquals(DeskNotice.NO_MICROPHONE, notice(ready, mic = false))
+    }
+
+    @Test
+    fun aModelThatDidNotOpenSaysWhy() {
+        val why = "Connect to the internet and open yawp again"
+        assertEquals(why, noticeBody(DeskNotice.MODEL_TROUBLE, EngineStatus.Unavailable(why)))
+        assertEquals(DeskNotice.NO_MODEL.body, noticeBody(DeskNotice.NO_MODEL, EngineStatus.Unavailable("no model")))
     }
 
     @Test

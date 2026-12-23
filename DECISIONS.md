@@ -850,7 +850,8 @@ change together; a private canvas holds the drawings.
   loops, quiet leaves a ripple, and stopping lays the line flat. Each loop keeps one loudness, or it comes out
   blotted. It leans forward and is heavier going down, as a pen writes. While the model writes, one loop runs along
   the line; at rest a single loop is left. The geometry is `squiggle.rs` and `Squiggle.kt`, the same rules with the
-  same tests, because the two apps share no code (D37). It stops redrawing when still, and keeps still when the
+  same tests, because the two apps share no code (D37).
+  Only the resting loop differs: beside the button on the desktop, above it on the phone. It stops redrawing when still, and keeps still when the
   system's animations are off.
 - **Mark.** That single loop, in ink on yellow. `dist/mark.py` draws every icon from one path, so they cannot drift.
 - **Colour.** White, warm ink `#1f1c15`, a soft yellow `#ffe88f` for what listens or is switched on, and a stronger

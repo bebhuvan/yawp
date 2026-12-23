@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -501,8 +502,9 @@ private fun YawpRoot(
         // Back while a note records finishes it and keeps the words; closing the app instead
         // would leave the microphone running unseen (DECISIONS.md D42).
         val noteOpening = state.recordingIsNote && state.status is EngineStatus.Starting
-        BackHandler(enabled = currentRoute == YawpRoute.DESK && (noteInProgress || noteOpening)) {
-            if (state.status !is EngineStatus.Transcribing) toggleNoteRecording()
+        val noteRecording = state.recordingIsNote && state.status is EngineStatus.Recording
+        BackHandler(enabled = currentRoute == YawpRoute.DESK && (noteRecording || noteOpening)) {
+            toggleNoteRecording()
         }
         if (currentRoute == YawpRoute.DESK && noteInProgress) {
             ListeningScreen(
@@ -520,12 +522,20 @@ private fun YawpRoot(
                 message = toast.message,
                 actionLabel = toast.actionLabel,
                 onAction = toast.onAction,
-                // On the home screen it sits above the speak button and its caption.
+                // On the home screen it sits above the speak button and its caption, or on first
+                // run above the tall yellow sheet that holds them.
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = if (currentRoute == YawpRoute.DESK) 170.dp else 20.dp),
+                    .padding(
+                        bottom = when {
+                            currentRoute != YawpRoute.DESK -> 20.dp
+                            state.history.isEmpty() ->
+                                minOf(345.dp, LocalConfiguration.current.screenHeightDp.dp * 0.54f)
+                            else -> 170.dp
+                        },
+                    ),
             )
         }
     }

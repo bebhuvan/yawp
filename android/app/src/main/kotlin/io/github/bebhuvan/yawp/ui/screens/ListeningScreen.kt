@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -89,18 +91,23 @@ fun ListeningScreen(
         }
     }
     val clock = listeningClock(elapsedSeconds)
+    // A phone on its side: everything draws closer together, so the words keep their room.
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val short = screenHeight < 480.dp
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.heard)
+            // The home screen is still underneath, and must not feel taps meant for this page.
+            .pointerInput(Unit) {}
             .systemBarsPadding(),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(if (short) 44.dp else 64.dp)
                 .padding(horizontal = 24.dp),
         ) {
             Text(
@@ -115,7 +122,8 @@ fun ListeningScreen(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = clock,
+                // Words finished from outside this page were never timed here.
+                text = if (writing && elapsedSeconds == 0L) "" else clock,
                 style = TextStyle(fontFamily = AlbertSans, fontFeatureSettings = "tnum"),
                 fontSize = 15.sp,
                 fontWeight = if (clock.startsWith("Stops")) FontWeight.SemiBold else FontWeight.Medium,
@@ -129,7 +137,7 @@ fun ListeningScreen(
                 .fillMaxWidth()
                 .widthIn(max = 680.dp)
                 .padding(horizontal = 24.dp)
-                .padding(top = 20.dp)
+                .padding(top = if (short) 0.dp else 20.dp)
                 .verticalScroll(rememberScrollState(), reverseScrolling = true),
         ) {
             Text(
@@ -139,8 +147,8 @@ fun ListeningScreen(
                     quiet || elapsedSeconds < 2 -> AnnotatedString("Go on, say something.")
                     else -> AnnotatedString("")
                 },
-                fontSize = 30.sp,
-                lineHeight = 38.sp,
+                fontSize = if (short) 22.sp else 30.sp,
+                lineHeight = if (short) 28.sp else 38.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = (-0.035).em,
                 color = if (livePreview.isBlank()) colors.heardDim else colors.ink,
@@ -151,10 +159,10 @@ fun ListeningScreen(
             mode = if (writing) VoiceMode.WRITING else VoiceMode.LISTENING,
             level = level,
             color = colors.voice,
-            height = 190.dp,
+            height = minOf(190.dp, screenHeight * 0.22f),
             bleeds = true,
             onQuiet = { quiet = it },
-            modifier = Modifier.padding(vertical = 12.dp),
+            modifier = Modifier.padding(vertical = if (short) 4.dp else 12.dp),
         )
 
         // Laid out like the speak dock (DeskHistoryScreen), so the finish button lands exactly
@@ -163,11 +171,11 @@ fun ListeningScreen(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(SPEAK_BUTTON)
+                .height(if (short) FINISH_BUTTON else SPEAK_BUTTON)
                 .padding(horizontal = 12.dp),
         ) {
             WordAction(
-                text = "Never mind",
+                text = "Discard",
                 strong = false,
                 onClick = onDiscard,
                 modifier = Modifier.align(Alignment.CenterStart),
@@ -182,7 +190,7 @@ fun ListeningScreen(
                 )
             }
         }
-        Spacer(Modifier.height(SPEAK_DOCK_BELOW))
+        Spacer(Modifier.height(if (short) 8.dp else SPEAK_DOCK_BELOW))
     }
 }
 
@@ -200,6 +208,8 @@ private fun WordAction(text: String, strong: Boolean, onClick: () -> Unit, modif
     )
 }
 
+private val FINISH_BUTTON = 76.dp
+
 /** The speak button's twin: a circle in the other colour, holding a stop square. */
 @Composable
 private fun FinishButton(enabled: Boolean, onClick: () -> Unit) {
@@ -207,7 +217,7 @@ private fun FinishButton(enabled: Boolean, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(76.dp)
+            .size(FINISH_BUTTON)
             .alpha(if (enabled) 1f else 0.35f)
             .clip(CircleShape)
             .background(colors.finish)

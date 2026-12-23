@@ -670,7 +670,8 @@ private fun YawpImeKeyboard(
     var zonePressed by remember { mutableStateOf(false) }
     val isCompactSingleShot = ownsDictation && (isListening || isWriting) && !pinnedOpen && !zonePressed
 
-    var quiet by remember { mutableStateOf(false) }
+    // Each voice line starts out hearing something and reports only changes, so this starts afresh with it.
+    var quiet by remember(isListening, isCompactSingleShot) { mutableStateOf(false) }
 
     val mode = when {
         !hasMicPermission -> VoiceMode.OFF
