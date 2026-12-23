@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Measures accuracy on your own voice.
+#   scripts/voice-test record          read voice-test/sentences.txt aloud, one at a time
+#   scripts/voice-test run MODEL...    word error rate, without and with voice-test/vocabulary.txt
+# Recordings stay on this computer, outside the repository, readable only by you.
+# Run "record" again to continue where you stopped; delete a WAV to record it again.
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+data_home="${XDG_DATA_HOME:-}"
+[[ $data_home == /* ]] || data_home="$HOME/.local/share"
+voice="$data_home/yawp/bench/my-voice"
+
+record() {
+	umask 077
+	mkdir -p "$voice"
+	local number=0 total sentence clip recorder
+	total="$(wc -l <"$repo/voice-test/sentences.txt")"
+	# Sentences come on descriptor 3, so the keyboard stays free for Enter.
+	while IFS= read -r sentence <&3; do
+		number=$((number + 1))
+		clip="$voice/$(printf '%03d' "$number")"
+		[[ -f $clip.wav ]] && continue
+		printf '\n%d of %d\n\n    %s\n\nEnter to start: ' "$number" "$total" "$sentence"
+		read -r
+		pw-record --rate 16000 --channels 1 --format s16 "$clip.partial.wav" &
+		recorder=$!
+		printf 'Recording. Read it, then press Enter: '
+		read -r
+		# pw-record finishes the file properly on an interrupt, and then reports failure.
+		kill -INT "$recorder"
+		wait "$recorder" || true
+		[[ -s $clip.partial.wav ]] || { echo "nothing was recorded" >&2; exit 1; }
+		printf '%s\n' "$sentence" >"$clip.txt"
+		mv "$clip.partial.wav" "$clip.wav"
+	done 3<"$repo/voice-test/sentences.txt"
+	echo "All $total sentences are recorded in $voice"
+}
+
+run() {
+	[[ -d $voice ]] || { echo "record your voice first: scripts/voice-test record" >&2; exit 1; }
+	cargo build --release --quiet --locked --manifest-path "$repo/Cargo.toml" --target-dir "$repo/target"
+	local model
+	for model in "$@"; do
+		echo "== $model, no vocabulary"
+		"$repo/target/release/yawp" bench --live --model "$model" "$voice"
+		echo "== $model, listening for voice-test/vocabulary.txt"
+		"$repo/target/release/yawp" bench --live --model "$model" \
+			--vocabulary "$repo/voice-test/vocabulary.txt" "$voice"
+	done
+}
+
+case "${1:-}" in
+record) record ;;
+run)
+	shift
+	[[ $# -ge 1 ]] || { echo "name a model, such as parakeet-v2" >&2; exit 2; }
+	run "$@"
+	;;
+*)
+	sed -n '2,6s/^# //p' "$0" >&2
+	exit 2
+	;;
+esac
