@@ -12,7 +12,7 @@ import java.util.concurrent.TimeoutException
 data class Cleaned(val text: String, val problem: String? = null)
 
 /**
- * Auto-clean without the wait, matching `linux/src/clean.rs` (D43): sentences that can no longer
+ * Auto-clean without the wait, matching `linux/src/clean.rs` (D45): sentences that can no longer
  * change are cleaned while the user is still speaking, so only the last few are left at the end.
  */
 class EarlyClean(

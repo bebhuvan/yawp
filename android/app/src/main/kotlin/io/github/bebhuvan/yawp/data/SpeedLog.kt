@@ -29,7 +29,7 @@ data class DictationSpeed(
     val waitMs: Long get() = queuedMs + decodeMs + cleanMs
 }
 
-/** The last [KEEP] timings, kept on this phone so speed is measured, not guessed (D43). */
+/** The last [KEEP] timings, kept on this phone so speed is measured, not guessed (D46). */
 class SpeedLog(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
 

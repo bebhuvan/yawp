@@ -65,6 +65,13 @@ Things that were not obvious and cost time. Add to it when something surprises y
   in headless sway typed every letter. Keep history as the record of what was heard, compare it
   with what arrived, and test typing on the owner's real compositor, not only in the sandbox.
 
+- **Kill what you started before timing anything.** A stopped shell loop left its benchmark child
+  running, which would have slowed the next run. Check `pgrep` and `uptime` before trusting a number.
+- **`curl --upload-file -` connects before its input exists,** `--data @-` reads all of it first. That
+  is how a request can overlap its connection with the last of the decoding.
+- **A hosted model can vanish.** The default clean-up model began returning 404 and dictation
+  quietly went uncleaned. Show every failure of an optional step at least once.
+
 ## Android & cross-platform reliability
 
 - **Android 9+ blocks cleartext `http://127.0.0.1` and `http://[::1]` unless whitelisted.** With

@@ -2,7 +2,7 @@ package io.github.bebhuvan.yawp.core
 
 /**
  * Turns the personal vocabulary into what the speech engine listens for, matching
- * `hotwords` and `write_pieces` in `core/src/engine.rs` (D43).
+ * `hotwords` and `write_pieces` in `core/src/engine.rs` (D44).
  */
 object Hotwords {
     /** How strongly a vocabulary term is favoured. */

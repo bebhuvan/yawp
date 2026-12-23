@@ -657,3 +657,67 @@ heavy stock switches and menus, and plumbing in the labels ("BYOK", "Accessibili
 Rejected: a bottom sheet for Settings (too many settings for a sheet; a page scrolls and is
 reached the same way), and keeping the coral page while recording (the tint coloured everything,
 so it meant nothing).
+
+## D43. Neighbouring phrases are decoded together until 8 s settles (amends D15)
+
+With Parakeet Accurate the wait after speaking was about 1.5 s, because both apps threw away the
+phrases decoded while the user spoke and decoded the whole recording again (up to 30 s) at the
+end. That had been added because phrases decoded alone end sentences at every pause for thought.
+
+Now each new phrase is decoded together with the ones before it. Once that passage spans 8 s its
+text settles and a new one starts, so little is left at the end and the model still hears across
+pauses. A range never exceeds 30 s; a longer silence is cut off and decoded only if audible.
+
+`parakeet-v2`, 4 threads, laptop on mains, 2,087 words of LibriSpeech in 1,212 words of ordinary
+and 875 words of hesitant speech (pauses put inside sentences). One other job was using a core
+during the first rows, so differences under about 100 ms mean nothing, and neither do a few errors.
+
+| Joined up to, pause | Errors, ordinary + hesitant | Median wait, ordinary / hesitant | p95 |
+| --- | --- | --- | --- |
+| 12 s, 0.8 s | 15 + 9 | 828 / 1185 ms | 1743 / 1557 ms |
+| **8 s, 0.8 s (chosen)** | **15 + 8** | **732 / 553 ms** | **1648 / 1281 ms** |
+| 8 s, 0.4 s | 18 + 10 | 601 / 512 ms | 973 / 1383 ms |
+| 6 s, 0.4 s | 18 + 11 | 500 / 545 ms | 905 / 1335 ms |
+| Not joined, 0.4 s | 14 + 12 | 381 / 462 ms | 952 / 1068 ms |
+
+On a larger set (2,343 words) the old whole-recording decode made 39 errors with waits of 1354 and
+1221 ms, and phrases on their own at 0.4 s made 45; there, on hesitant speech, unjoined phrases
+gave 36 sentence endings where the whole recording gave 15, and joining (up to 12 s) gave 22. Word
+error rate does not count those false full stops, which is why "not joined" was not chosen though
+it is fastest.
+
+These are audiobook voices on a laptop. The default is to be checked on the owner's voice
+(`scripts/voice-test`) and phone (Settings › Advanced › Speed). Known limits: a quiet last word
+under 1 s that the detector misses is dropped, as decoding every short tail would bring the wait
+back; and many short phrases on a slow phone cost repeated work, which shows as `queued ms`.
+
+## D44. Parakeet listens for the personal vocabulary
+
+Names were fixed only by Auto-clean, afterwards and only online. The vocabulary now also biases the
+decoder (sherpa-onnx hotwords, beam of 4, score 1.5). In a test with 30 mostly Indian names that
+were never spoken, none was typed by mistake; when the missed words were listed, 3 of 4 were
+recovered. It makes decoding about a third slower, only when there is a vocabulary. Terms the model
+has no letters for (Devanagari, for example) are left out. A score of 3 was no more accurate and
+slower. If its word-piece file cannot be written, yawp says so and dictates without it.
+
+How much it helps with Indian names in an Indian accent is not measured yet: that is what
+`voice-test/` is for.
+
+## D45. Auto-clean starts while you speak, gives up sooner and says when it failed
+
+- Whole sentences that can no longer change are sent while the user is still speaking, and the
+  connection is opened before the text is ready (now and then connecting alone took a second).
+- The wait is capped at 2.5 s plus 5 ms a character, at most 6 s. Parts overlap, so there is one
+  wait, not several. A part that fails is typed as heard, and the reason is shown once.
+- `google/gemini-2.5-flash`, the default, was withdrawn from OpenRouter, and the failure was silent.
+  The default is now `deepseek/deepseek-v4.1-flash`, and settings still holding the old one move to
+  it. It has not been compared with other models yet.
+
+The cost: a dictation cancelled, or taken back with "scratch that", after about 8 s of speech may
+already have been sent to the provider the user chose. The setting says so. Rejected: sending
+nothing until the end, which keeps that promise but makes long dictations wait for all of it.
+
+## D46. The phone measures its own waits
+
+The last 200 dictations' durations (work queued, decoding, cleaning) are kept in the app's private
+`speed.jsonl`, shown in Settings and copied on a tap. Never any words; nothing is sent anywhere.
