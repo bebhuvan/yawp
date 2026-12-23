@@ -1,10 +1,11 @@
-//! The recording pill: a small overlay at the top of the screen with the voice
-//! line while yawp listens. It never takes keyboard focus, so typing goes on
+//! The recording pill: a small overlay at the top of the screen with the squiggle
+//! while yawp listens. It never takes keyboard focus, so typing goes on
 //! landing in the user's own window. Needs the wlr layer-shell protocol
 //! (Hyprland, Sway, KDE, …); where that is missing there is simply no pill.
 //!
 //! It keeps one width in every state, fades in and out, and crossfades its
-//! words, so nothing jumps: it listens, writes, then settles with a tick.
+//! words, so nothing jumps: it listens, writes, then settles into
+//! one loop.
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
@@ -40,7 +41,7 @@ impl Indicator {
         window.set_namespace(Some("yawp"));
         window.add_css_class("indicator");
 
-        let line = VoiceLine::new(40, 150, 24, 0.12);
+        let line = VoiceLine::new(118, 32, false);
         let words = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .transition_duration(180)
@@ -48,6 +49,7 @@ impl Indicator {
             .build();
         for (name, text) in [
             ("listening", "Listening"),
+            ("silence", "Still here"),
             ("writing", "Writing"),
             ("typed", "Typed"),
             ("saved", "Saved"),
@@ -57,6 +59,13 @@ impl Indicator {
             label.add_css_class("label");
             words.add_named(&label, Some(name));
         }
+        // Only while listening: a pill that has moved on keeps its own words.
+        let shown = words.downgrade();
+        line.connect_quiet(move |quiet| {
+            if let Some(words) = shown.upgrade() {
+                words.set_visible_child_name(if quiet { "silence" } else { "listening" });
+            }
+        });
         let failed = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let heading = gtk::Label::new(Some("Couldn't finish"));
         heading.add_css_class("label");

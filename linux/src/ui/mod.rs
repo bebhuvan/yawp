@@ -5,6 +5,7 @@ pub mod about;
 pub mod indicator;
 pub mod pages;
 pub mod preferences;
+pub mod squiggle;
 pub mod voice;
 pub mod window;
 pub mod words;
@@ -12,18 +13,18 @@ pub mod words;
 use gtk::{gdk, glib, prelude::*};
 use pango::prelude::FontMapExt;
 
-/// Newsreader (Production Type, SIL Open Font License 1.1; `fonts/OFL.txt`):
-/// the serif that dictations are read in.
-const READING_FONT: &[u8] = include_bytes!("fonts/Newsreader.ttf");
+/// Albert Sans (SIL Open Font License 1.1; `fonts/OFL.txt`), the one typeface
+/// (DECISIONS.md D55). It holds Western European letters; others, such as
+/// Devanagari, come from the system's fonts.
+const FONT: &[u8] = include_bytes!("fonts/AlbertSans.ttf");
 
-/// Makes the bundled reading typeface available to this process only. Pango
-/// loads fonts from files, so it is written to the private runtime folder
-/// first. Without it, text falls back to the system serif.
+/// Makes the bundled typeface available to this process only. Pango loads
+/// fonts from files, so it is written to the private runtime folder first.
+/// Without it, text falls back to the system's own.
 fn load_fonts() {
     let folder = glib::user_runtime_dir().join("yawp");
-    let path = folder.join("Newsreader.ttf");
-    let written =
-        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, READING_FONT));
+    let path = folder.join("AlbertSans.ttf");
+    let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, FONT));
     let font_map = gtk::Label::new(None).pango_context().font_map();
     let added = written
         .map_err(|e| e.to_string())
@@ -32,24 +33,35 @@ fn load_fonts() {
             None => Err("no font map".into()),
         });
     if let Err(e) = added {
-        eprintln!(
-            "yawp: the reading typeface could not be loaded, so the system serif is used: {e}"
-        );
+        eprintln!("yawp: the typeface could not be loaded, so the system one is used: {e}");
     }
 }
 
-/// The app icon, so the title bar's mark shows even when yawp runs without
-/// being installed.
-const APP_ICON: &[u8] = include_bytes!("../../../dist/io.github.bebhuvan.Yawp.svg");
+/// The app icon, so About shows it even when yawp runs without being
+/// installed, and the two marks the record button wears.
+const ICONS: [(&str, &[u8]); 3] = [
+    (
+        crate::app::APP_ID,
+        include_bytes!("../../../dist/io.github.bebhuvan.Yawp.svg"),
+    ),
+    (LOOP_ICON, include_bytes!("icons/yawp-loop-symbolic.svg")),
+    (STOP_ICON, include_bytes!("icons/yawp-stop-symbolic.svg")),
+];
+pub const LOOP_ICON: &str = "yawp-loop-symbolic";
+pub const STOP_ICON: &str = "yawp-stop-symbolic";
 
-/// Puts the bundled icon where this process's icon theme looks, after the
+/// Puts the bundled icons where this process's icon theme looks, after the
 /// installed theme: an installed copy, if there is one, still wins.
-fn load_icon(display: &gdk::Display) {
+fn load_icons(display: &gdk::Display) {
     let folder = glib::user_runtime_dir().join("yawp").join("icons");
-    let path = folder.join(format!("{}.svg", crate::app::APP_ID));
-    match std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, APP_ICON)) {
+    let written = std::fs::create_dir_all(&folder).and_then(|()| {
+        ICONS
+            .iter()
+            .try_for_each(|(name, svg)| std::fs::write(folder.join(format!("{name}.svg")), svg))
+    });
+    match written {
         Ok(()) => gtk::IconTheme::for_display(display).add_search_path(&folder),
-        Err(e) => eprintln!("yawp: the app icon could not be prepared: {e}"),
+        Err(e) => eprintln!("yawp: the icons could not be prepared: {e}"),
     }
 }
 
@@ -59,7 +71,7 @@ pub fn load_style() {
         return;
     };
     load_fonts();
-    load_icon(&display);
+    load_icons(&display);
     let light = gtk::CssProvider::new();
     light.load_from_string(include_str!("style.css"));
     gtk::style_context_add_provider_for_display(

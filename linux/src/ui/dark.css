@@ -1,27 +1,29 @@
-/* yawp in the dark: near-black paper, soft white ink, coral lifted so it
-   glows (DECISIONS.md D38). The pill stays ink, with a hairline so it holds
-   its edge. */
+/* yawp in the dark: near-black paper and soft white ink, and the yellow moves
+   from the page to the line, like chalk on a board: a whole yellow window
+   would glare at night (DECISIONS.md D55). */
 
-@define-color yawp_paper #0e0e0e;
-@define-color yawp_ink #f2f2f2;
-@define-color yawp_dim #999999;
-@define-color yawp_line #262626;
-@define-color yawp_field #1a1a1a;
-@define-color yawp_hover #151515;
-@define-color yawp_coral_text #ff8a6b;
-@define-color yawp_coral #ff8a6b;
-@define-color yawp_heard #1c1310;
-@define-color yawp_heard_dim #b8a29a;
+@define-color yawp_paper #16140f;
+@define-color yawp_ink #f6f1e3;
+@define-color yawp_dim #aaa393;
+@define-color yawp_line #35322a;
+@define-color yawp_field #24211a;
+@define-color yawp_hover #1d1b15;
+@define-color yawp_star_edge #ffd04a;
+@define-color yawp_heard #24211a;
+@define-color yawp_heard_ink #f6f1e3;
+@define-color yawp_heard_dim #b8b1a0;
+@define-color yawp_warn #ffd04a;
 @define-color yawp_shadow rgba(0, 0, 0, 0.5);
 
-@define-color dialog_bg_color #141414;
-@define-color popover_bg_color #161616;
+@define-color dialog_bg_color #1c1a14;
+@define-color popover_bg_color #1f1d16;
 
-switch > slider { background: #0e0e0e; }
-switch:not(:checked) > slider { background: #8c8c8c; }
+.desk.listening .voice, .desk.writing .voice { color: @yawp_sun; }
+button.record.live { background: @yawp_sun; color: @yawp_on_sun; }
 
+/* Ink on ink would lose its edge. */
 .indicator .pill {
-  background: #1c1c1c;
+  background: #24211a;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 12px 30px rgba(0, 0, 0, 0.5),
     0 2px 6px rgba(0, 0, 0, 0.3);
 }

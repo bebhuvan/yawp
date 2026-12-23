@@ -26,7 +26,7 @@ pub fn show(app: &Rc<App>) {
     );
     about.add_credit_section(
         Some("Typeface"),
-        &["Newsreader by Production Type (SIL Open Font License 1.1)"],
+        &["Albert Sans by the Albert Sans Project Authors (SIL Open Font License 1.1)"],
     );
     about.add_credit_section(
         Some("Built on"),

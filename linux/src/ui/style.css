@@ -1,21 +1,27 @@
-/* yawp: what you said, set like a page (DECISIONS.md D38).
-   Dictations are read in Newsreader, a serif drawn for screens; everything
-   around them is small, exact sans. Ink on white paper, neutral greys, and
-   one colour, coral, only for voice: what is being heard, and what you
+/* yawp: a quiet page and a lively line (DECISIONS.md D55).
+   One typeface, Albert Sans. Black on white, neutral greys, and one colour,
+   yellow, for voice: what is being heard, what is switched on, and what you
    starred. The phone app uses the same values (android YawpTheme.kt).
-   dark.css swaps the values. Every text pair meets WCAG AA (4.5:1); icons,
-   stars and the voice line meet 3:1. */
+   dark.css swaps the values. Every text pair meets WCAG AA (4.5:1). Yellow
+   on white does not reach 3:1, so it never carries a meaning on its own: it
+   fills behind ink, or has a darker edge. */
 
 @define-color yawp_paper #ffffff;
-@define-color yawp_ink #111111;
-@define-color yawp_dim #6b6b6b;
+@define-color yawp_ink #1f1c15;
+@define-color yawp_dim #6b675d;
 @define-color yawp_line #e8e8e8;
 @define-color yawp_field #f4f4f4;
-@define-color yawp_hover #f7f7f7;
-@define-color yawp_coral_text #b3452d;
-@define-color yawp_coral #ec6a4c;
-@define-color yawp_heard #fff1eb;
-@define-color yawp_heard_dim #6b5a54;
+@define-color yawp_hover #f8f8f8;
+/* Yellow, soft for wide areas and stronger for small ones; what sits on it. */
+@define-color yawp_sun #ffe88f;
+@define-color yawp_star #ffd04a;
+@define-color yawp_star_edge #96700a;
+@define-color yawp_on_sun #1f1c15;
+/* The desk while yawp listens. */
+@define-color yawp_heard #ffe88f;
+@define-color yawp_heard_ink #1f1c15;
+@define-color yawp_heard_dim #5c5747;
+@define-color yawp_warn #7d5c00;
 @define-color yawp_shadow rgba(17, 17, 17, 0.08);
 
 @define-color window_bg_color @yawp_paper;
@@ -35,50 +41,64 @@
 /* Controls that are on, and the one action that matters, are plain ink. */
 @define-color accent_bg_color @yawp_ink;
 @define-color accent_fg_color @yawp_paper;
-@define-color accent_color @yawp_coral_text;
-@define-color destructive_color @yawp_coral_text;
-@define-color error_color @yawp_coral_text;
+@define-color accent_color @yawp_warn;
+@define-color destructive_color @yawp_warn;
+@define-color error_color @yawp_warn;
 
-.dim-label { color: @yawp_dim; opacity: 1; }
+window, dialog, popover, tooltip, toast { font-family: "Albert Sans", sans-serif; }
 
-/* ── Title bar: the mark and name, three quiet tools ─────────── */
+.dim-label, .dimmed { color: @yawp_dim; opacity: 1; }
 
-headerbar { box-shadow: none; min-height: 52px; padding: 0 8px 0 16px; }
-.wordmark { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+/* ── Title bar: the name, one other place, three quiet tools ── */
+
+headerbar {
+  box-shadow: none;
+  min-height: 56px;
+  padding: 0 10px 0 18px;
+  transition: background-color 320ms ease-out, color 320ms ease-out;
+}
+toolbarview > .top-bar { box-shadow: none; transition: background-color 320ms ease-out; }
+window.heard toolbarview > .top-bar { background-color: @yawp_heard; color: @yawp_heard_ink; }
+.wordmark { font-size: 24px; font-weight: 700; letter-spacing: -0.05em; margin-right: 12px; }
+.wordmark .shout { transform: translateY(-2px) rotate(-12deg); margin: 0 0 0 -2px; }
+headerbar button.place { font-weight: 500; font-size: 15px; border-radius: 99px; padding: 0 12px; }
 
 headerbar button.tool, headerbar menubutton.tool > button {
-  min-width: 34px;
-  min-height: 34px;
+  min-width: 36px;
+  min-height: 36px;
   padding: 0;
   border-radius: 99px;
-  color: @yawp_dim;
 }
 headerbar button.tool:hover, headerbar menubutton.tool > button:hover,
-headerbar menubutton.tool > button:checked { color: @yawp_ink; background: @yawp_field; }
-headerbar button.tool:checked { color: @yawp_ink; background: @yawp_field; }
-headerbar button.tool.starred-filter:checked { color: @yawp_coral; }
-headerbar button.tool.record.live { color: @yawp_coral; }
+headerbar menubutton.tool > button:checked, headerbar button.place:hover,
+headerbar button.tool:checked { background: alpha(currentColor, 0.07); }
+headerbar button.tool.starred-filter:checked { background: @yawp_star; color: @yawp_on_sun; }
 
-/* ── Search: a line, not a box ─────────────────────────────── */
+/* ── Search: large words on yellow ─────────────────────────── */
 
 searchbar > revealer > box {
-  background: @window_bg_color;
+  background: @yawp_sun;
+  color: @yawp_on_sun;
   border: none;
   box-shadow: none;
-  padding: 0 32px 6px;
+  padding: 10px 18px;
 }
 searchbar entry {
-  min-height: 40px;
+  min-height: 48px;
   padding: 0 2px;
   border-radius: 0;
   background: none;
-  box-shadow: inset 0 -1px @yawp_line;
-  font-size: 15px;
+  box-shadow: none;
+  color: @yawp_on_sun;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
   outline: none;
 }
-searchbar entry:focus-within { box-shadow: inset 0 -1px @yawp_ink; }
-searchbar entry > image { color: @yawp_dim; opacity: 1; }
-searchbar entry > text > placeholder { color: @yawp_dim; opacity: 1; }
+searchbar entry:focus-within { box-shadow: none; outline: none; }
+searchbar entry > text { caret-color: @yawp_on_sun; }
+searchbar entry > image { color: @yawp_on_sun; opacity: 1; }
+searchbar entry > text > placeholder { color: @yawp_on_sun; opacity: 0.7; }
 
 /* ── The page ──────────────────────────────────────────────── */
 
@@ -90,49 +110,62 @@ list.dictations > row {
 }
 list.dictations > row:hover, list.dictations > row:active { background: none; }
 
-/* The desk: the voice line and one sentence about what yawp is doing.
-   While yawp listens it turns faintly coral, the same "heard" tint as the
-   phone's listening screen. */
-.desk {
-  margin: 22px 0 6px;
-  padding: 22px 12px 26px;
-  border-radius: 16px;
-  transition: background-color 320ms ease-out;
-}
-.desk.listening { background-color: @yawp_heard; }
-.desk.listening .body { color: @yawp_heard_dim; }
-.desk .voice { color: @yawp_coral; margin-top: 22px; transition: color 320ms ease-out; }
-.desk.writing .voice { color: @yawp_ink; }
-.desk.off .voice { color: @yawp_line; }
-.desk .headline {
-  font-family: "Newsreader", serif;
-  font-size: 34px;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-}
-.desk.listening .headline { color: @yawp_coral_text; }
-.desk .body { font-size: 14px; line-height: 1.5; color: @yawp_dim; margin-top: 8px; }
-.desk button { margin-top: 22px; }
+.column { padding: 0 24px; }
+.column > .dictations, .column > stack { margin-bottom: 40px; }
 
-/* Days in small capitals; dictations as reading text, spaced, not ruled. */
-.day { margin: 30px 12px 2px; }
-.day .name { font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; color: @yawp_dim; }
-.day .date { font-size: 11.5px; color: @yawp_dim; }
+/* The desk: the squiggle, one sentence and the record button. It turns yellow,
+   edge to edge and up through the title bar, while yawp listens. */
+.desk {
+  padding: 4px 0 30px;
+  transition: background-color 320ms ease-out, color 320ms ease-out;
+}
+.desk.listening { background-color: @yawp_heard; color: @yawp_heard_ink; }
+.desk.listening .body { color: @yawp_heard_dim; }
+.desk .voice { transition: color 320ms ease-out; }
+.desk.off .voice { color: @yawp_line; }
+.desk .headline { font-size: 38px; font-weight: 500; letter-spacing: -0.05em; }
+.desk .body { font-size: 15px; line-height: 1.5; color: @yawp_dim; margin-top: 6px; }
+.desk button.ink, .desk button.line { margin-top: 20px; }
+
+button.record {
+  min-width: 76px;
+  min-height: 76px;
+  padding: 0;
+  border-radius: 99px;
+  background: @yawp_sun;
+  color: @yawp_on_sun;
+  box-shadow: none;
+  -gtk-icon-size: 52px;
+  transition: background-color 200ms ease-out, color 200ms ease-out, transform 120ms ease-out;
+}
+button.record:hover { background: @yawp_star; }
+button.record:active { transform: scale(0.95); }
+button.record:disabled { background: @yawp_field; color: @yawp_dim; }
+button.record.live { background: @yawp_ink; color: @yawp_sun; -gtk-icon-size: 28px; }
+
+/* Days as headings; dictations as reading text, spaced, not ruled. */
+.day { margin: 34px 0 6px; }
+.day .name { font-size: 28px; font-weight: 500; letter-spacing: -0.045em; }
+.day .date { font-size: 14px; color: @yawp_dim; }
 
 .dictation {
-  padding: 12px 12px 14px;
-  border-radius: 10px;
+  margin: 0 -12px;
+  padding: 11px 12px 12px;
+  border-radius: 14px;
   transition: background-color 150ms ease-out;
 }
 row:hover .dictation { background-color: @yawp_hover; }
 row:active .dictation { background-color: @yawp_field; }
-.reading {
-  font-family: "Newsreader", serif;
-  font-size: 17px;
-  line-height: 1.5;
-  color: @yawp_ink;
+.reading { font-size: 17.5px; line-height: 1.28; letter-spacing: -0.012em; color: @yawp_ink; }
+.meta { font-size: 14px; color: @yawp_dim; }
+.meta.time { min-width: 44px; }
+.star-dot {
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 99px;
+  background: @yawp_star;
+  box-shadow: inset 0 0 0 1px @yawp_star_edge;
 }
-.meta { font-size: 12.5px; color: @yawp_dim; font-feature-settings: "tnum"; }
 
 .actions { margin: -5px -6px -5px 0; }
 .actions button {
@@ -143,7 +176,7 @@ row:active .dictation { background-color: @yawp_field; }
   color: @yawp_dim;
 }
 .actions button:hover { background: @yawp_field; color: @yawp_ink; }
-.dictation .starred { color: @yawp_coral; -gtk-icon-size: 13px; }
+.actions button.starred { color: @yawp_star_edge; }
 
 button.more {
   margin-top: 24px;
@@ -154,7 +187,7 @@ button.more {
 }
 button.more:hover { color: @yawp_ink; background: @yawp_field; }
 
-.empty { margin: 26px 12px; color: @yawp_dim; }
+.empty { margin: 26px 0; color: @yawp_dim; }
 
 /* Buttons are pills: ink for the one that matters, soft grey for the rest. */
 button.ink, button.line {
@@ -165,20 +198,19 @@ button.ink, button.line {
 }
 button.ink { background: @yawp_ink; color: @yawp_paper; }
 button.ink:hover { background: mix(@yawp_ink, @yawp_paper, 0.15); }
-/* Secondary: a soft grey pill, no outline (DECISIONS.md D38). */
+/* Secondary: a soft grey pill, no outline. */
 button.line { background: @yawp_field; box-shadow: none; color: @yawp_ink; }
 button.line:hover { background: mix(@yawp_field, @yawp_ink, 0.06); }
 button.line:disabled { color: @yawp_dim; background: @yawp_field; }
-/* Deleting is offered quietly; it warms to coral only under the pointer. */
+/* Deleting is offered quietly; it darkens only under the pointer. */
 button.trash { color: @yawp_dim; }
-button.trash:hover { color: @yawp_coral_text; background: @yawp_field; }
+button.trash:hover { color: @yawp_ink; background: @yawp_field; }
 
 statuspage.compact > scrolledwindow > viewport > box { margin: 64px 12px; }
-statuspage.compact .icon { color: @yawp_dim; opacity: 0.6; -gtk-icon-size: 32px; }
 statuspage.compact .title {
-  font-family: "Newsreader", serif;
-  font-size: 26px;
+  font-size: 34px;
   font-weight: 500;
+  letter-spacing: -0.05em;
 }
 statuspage.compact .description { color: @yawp_dim; }
 
@@ -228,9 +260,9 @@ viewswitcher button:checked { color: @yawp_ink; background: none; box-shadow: in
 preferencespage > scrolledwindow > viewport > clamp > box { margin: 22px 14px 36px; }
 preferencesgroup > box > box.header { margin-bottom: 6px; }
 preferencesgroup > box > box.header .heading, preferencesgroup > box > box.header .title {
-  font-family: "Newsreader", serif;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 500;
+  letter-spacing: -0.035em;
 }
 preferencesgroup > box > box.header .description { color: @yawp_dim; opacity: 1; font-size: 13px; }
 
@@ -245,15 +277,16 @@ list.boxed-list > row {
   border-bottom: 1px solid @yawp_line;
 }
 list.boxed-list > row:hover { background: none; }
-list.boxed-list > row .header { padding-left: 0; padding-right: 0; }
+list.boxed-list > row .header { margin-left: 0; margin-right: 0; padding-left: 0; padding-right: 0; }
 row .subtitle { color: @yawp_dim; opacity: 1; }
 
 switch {
   border: none;
   background: @yawp_line;
 }
-switch:checked { background: @yawp_ink; }
-switch > slider { box-shadow: none; background: @yawp_paper; }
+switch > slider { box-shadow: none; background: @yawp_dim; }
+switch:checked { background: @yawp_star; }
+switch:checked > slider { background: @yawp_on_sun; }
 
 checkbutton radio { box-shadow: inset 0 0 0 1px mix(@yawp_line, @yawp_ink, 0.3); background: none; }
 checkbutton radio:checked { background: @yawp_ink; color: @yawp_paper; box-shadow: none; }
@@ -264,12 +297,12 @@ button.quiet-destructive {
   border-radius: 10px;
   font-weight: 500;
   background: none;
-  color: @yawp_coral_text;
+  color: @yawp_warn;
   box-shadow: inset 0 0 0 1px @yawp_line;
 }
 button.quiet-destructive:hover { background: @yawp_field; }
 
-row.failed .subtitle { color: @yawp_coral_text; }
+row.failed .subtitle { color: @yawp_warn; }
 row.model .size { color: @yawp_dim; font-feature-settings: "tnum"; font-size: 13px; }
 row.model button.circular { color: @yawp_dim; }
 row.model button.circular:hover { color: @yawp_ink; }
@@ -290,8 +323,8 @@ progressbar.download > trough > progress { min-height: 3px; border-radius: 2px; 
 /* Command lines read as code. */
 row.command .subtitle { font-family: monospace; font-size: 12.5px; color: @yawp_ink; }
 
-/* ── The recording pill: an ink capsule on any desktop ──────────
-   The same capsule colours as the phone's floating mic. */
+/* ── The recording pill: ink with a yellow line, on any desktop ──
+   The same colours as the phone's floating pill. */
 
 window.indicator { background: none; }
 .indicator .pill {
@@ -299,24 +332,23 @@ window.indicator { background: none; }
   padding: 0 16px;
   margin: 10px 18px 22px;
   border-radius: 99px;
-  background: #141414;
-  color: #f2f2f2;
+  background: #1f1c15;
+  color: #ffffff;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 30px rgba(0, 0, 0, 0.22),
     0 2px 6px rgba(0, 0, 0, 0.12);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
-.indicator .voice { color: #ff8a6b; transition: color 320ms ease-out; }
-.indicator .pill.busy .voice, .indicator .pill.ok .voice { color: #f2f2f2; }
-.indicator .pill.quiet .voice { color: #6b6b6b; }
-.indicator .label { min-width: 118px; }
-.indicator .pill.quiet .label { color: #a0a0a0; }
-.indicator .label.bad { min-width: 0; color: #ffb29c; }
-.indicator .note { color: #a0a0a0; font-weight: 500; }
+.indicator .voice { color: #ffe88f; transition: color 320ms ease-out; }
+.indicator .pill.quiet .voice { color: #8d877a; }
+.indicator .label { min-width: 112px; }
+.indicator .label.bad { min-width: 0; }
+.indicator .note { color: #aaa393; font-weight: 500; }
 
 textview.page-editor {
-  font-family: "Newsreader", Georgia, serif;
-  font-size: 16px;
-  line-height: 1.65;
+  font-size: 18px;
+  line-height: 1.55;
+  letter-spacing: -0.012em;
   background: transparent;
 }

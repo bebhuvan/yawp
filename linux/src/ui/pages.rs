@@ -588,8 +588,6 @@ fn build_library_view() -> (
     let folder_label = gtk::Label::builder()
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::Start)
-        .margin_start(16)
-        .margin_end(16)
         .margin_top(8)
         .margin_bottom(8)
         .build();
@@ -599,20 +597,20 @@ fn build_library_view() -> (
         .selection_mode(gtk::SelectionMode::None)
         .build();
     list.add_css_class("boxed-list");
+    let lib_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    lib_box.append(&folder_label);
+    lib_box.append(&list);
     let lib_clamp = adw::Clamp::builder()
         .maximum_size(680)
         .margin_start(16)
         .margin_end(16)
         .margin_bottom(24)
-        .child(&list)
+        .child(&lib_box)
         .build();
-    let lib_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    lib_box.append(&folder_label);
-    lib_box.append(&lib_clamp);
     let lib_scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
-        .child(&lib_box)
+        .child(&lib_clamp)
         .build();
     let lib_view = adw::ToolbarView::new();
     lib_view.add_top_bar(&lib_bar);

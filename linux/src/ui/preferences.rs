@@ -248,8 +248,8 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     dictation.add(&pause);
     dictation.add(&microphone_row(app, settings));
     let sounds = adw::SwitchRow::builder()
-        .title("Sounds")
-        .subtitle("A soft chime when recording starts and stops")
+        .title("Make a little noise")
+        .subtitle("A chirp when recording starts and stops")
         .active(settings.sounds)
         .build();
     let weak = Rc::downgrade(app);
@@ -260,7 +260,7 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     });
     dictation.add(&sounds);
     let spoken = adw::SwitchRow::builder()
-        .title("Spoken commands")
+        .title("Take orders")
         .subtitle("Say \"new paragraph\", \"new line\", or \"scratch that\"")
         .active(settings.spoken_commands)
         .build();
@@ -272,8 +272,8 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     });
     dictation.add(&spoken);
     let fillers = adw::SwitchRow::builder()
-        .title("Drop filler words")
-        .subtitle("Remove um, uh, er, and hmm automatically")
+        .title("Lose the ums")
+        .subtitle("And uh, er and hmm")
         .active(settings.drop_fillers)
         .build();
     let weak = Rc::downgrade(app);
