@@ -721,3 +721,22 @@ nothing until the end, which keeps that promise but makes long dictations wait f
 
 The last 200 dictations' durations (work queued, decoding, cleaning) are kept in the app's private
 `speed.jsonl`, shown in Settings and copied on a tap. Never any words; nothing is sent anywhere.
+
+## D47. On the owner's phone: joined decoding halves the usual wait (measures D43 and D44)
+
+Pixel 9 Pro XL, `parakeet-v2`, 4 threads, screen lit, 22 of the D43 recordings (1,217 words),
+decoded by the app's own classes with audio arriving at its real pace and decoding taking the time it
+took. Run in this order, without rests; the phone was warm by the end (thermal status 1), so later
+rows are, if anything, too slow.
+
+| Method, pause | Median wait | 9 in 10 within | Errors | Sentence endings |
+| --- | --- | --- | --- | --- |
+| Whole recording again (before), 0.4 s | 1800 ms | 3275 ms | 19 | 48 |
+| **Joined up to 8 s, 0.4 s (this phone's setting)** | **859 ms** | 2684 ms | 13 | 55 |
+| Joined up to 8 s, 0.8 s | 1149 ms | 2668 ms | 17 | 49 |
+| Not joined, 0.4 s | 589 ms | 1471 ms | 15 | 70 |
+| Joined up to 8 s, 0.4 s, 8-term vocabulary | 1383 ms | 2987 ms | 12 | 57 |
+
+Three threads were no faster at the median (897 ms), so 4 stays. A shorter
+first run on 9 recordings, with the phone cooler, gave 1150 ms before and 596 ms joined: faster in
+both, the same halving. The slowest tenth is still far from the goal of 0.7 s.
