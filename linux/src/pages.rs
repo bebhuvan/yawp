@@ -6,7 +6,7 @@
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    time::UNIX_EPOCH,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::save;
@@ -163,6 +163,24 @@ pub fn read(path: &Path) -> io::Result<String> {
     }
 }
 
+/// When the file last changed; `None` while it does not exist.
+pub fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|meta| meta.modified()).ok()
+}
+
+/// A free name beside `path` for a second version of it.
+pub fn copy_path(path: &Path) -> PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let mut n = 1;
+    loop {
+        let copy = path.with_file_name(format!("{stem} (yawp {n}).md"));
+        if !copy.exists() {
+            return copy;
+        }
+        n += 1;
+    }
+}
+
 /// Atomically writes `content` to `path`, creating parent folders as needed.
 ///
 /// # Errors
@@ -229,6 +247,26 @@ mod tests {
                 .iter()
                 .any(|p| p.folder.as_deref() == Some("Book") && p.title == "Chapter 1")
         );
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn a_page_changed_elsewhere_can_be_told_and_kept_apart() -> io::Result<()> {
+        let root = temp("copy");
+        let page = page_path(&root, None, "Plan")?;
+        assert_eq!(modified(&page), None);
+        write(&page, "mine")?;
+        let seen = modified(&page);
+        assert!(seen.is_some());
+        fs::File::options()
+            .write(true)
+            .open(&page)?
+            .set_modified(SystemTime::now() + std::time::Duration::from_secs(5))?;
+        assert_ne!(modified(&page), seen);
+        let copy = copy_path(&page);
+        assert_eq!(copy, root.join("Plan (yawp 1).md"));
+        write(&copy, "mine")?;
+        assert_eq!(copy_path(&page), root.join("Plan (yawp 2).md"));
         fs::remove_dir_all(root)
     }
 

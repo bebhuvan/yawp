@@ -3,10 +3,11 @@
 //! one-click Revert to your raw spoken draft).
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     thread,
+    time::SystemTime,
 };
 
 use adw::prelude::*;
@@ -28,6 +29,8 @@ pub struct PagesWindow {
     revert_button: gtk::Button,
     polish_button: gtk::MenuButton,
     current: RefCell<Option<PathBuf>>,
+    /// When the open file last changed as far as this window knows.
+    on_disk: Cell<Option<SystemTime>>,
     /// Content before the most recent Polish, so the user can always revert.
     before_polish: RefCell<Option<String>>,
     /// Guards programmatic buffer updates from triggering redundant disk writes.
@@ -145,6 +148,7 @@ impl PagesWindow {
             revert_button,
             polish_button,
             current: RefCell::new(None),
+            on_disk: Cell::new(None),
             before_polish: RefCell::new(None),
             suppress_save: RefCell::new(false),
             polish_guard: RefCell::new(PolishGuard::default()),
@@ -175,6 +179,8 @@ impl PagesWindow {
             return;
         }
         if let Ok(content) = pages::read(path) {
+            self.on_disk.set(pages::modified(path));
+            self.forget_polish();
             self.polish_guard.borrow_mut().on_buffer_changed();
             *self.suppress_save.borrow_mut() = true;
             self.buffer.set_text(&content);
@@ -234,15 +240,9 @@ impl PagesWindow {
                 return;
             }
             this.polish_guard.borrow_mut().on_buffer_changed();
-            let Some(path) = this.current.borrow().clone() else {
-                return;
-            };
-            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
-            if let Err(e) = pages::write(&path, &text)
-                && let Some(app) = this.app.upgrade()
-            {
-                app.toast(&format!("Could not save page: {e}"));
-            }
+            // Reverting now would also throw away what was typed since.
+            this.forget_polish();
+            this.save(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false));
         });
 
         let weak = Rc::downgrade(this);
@@ -255,9 +255,7 @@ impl PagesWindow {
             *this.suppress_save.borrow_mut() = true;
             this.buffer.set_text(&previous);
             *this.suppress_save.borrow_mut() = false;
-            if let Some(path) = this.current.borrow().clone() {
-                let _ = pages::write(&path, &previous);
-            }
+            this.save(&previous);
             this.revert_button.set_visible(false);
         });
 
@@ -271,6 +269,38 @@ impl PagesWindow {
             }
             glib::Propagation::Proceed
         });
+    }
+
+    fn forget_polish(&self) {
+        self.before_polish.replace(None);
+        self.revert_button.set_visible(false);
+    }
+
+    /// Writes the open page. If another program (a sync tool, another editor) has
+    /// changed the file meanwhile, both versions stay: this one goes on as a copy.
+    fn save(&self, text: &str) {
+        let Some(mut path) = self.current.borrow().clone() else {
+            return;
+        };
+        let app = self.app.upgrade();
+        if pages::modified(&path) != self.on_disk.get() {
+            path = pages::copy_path(&path);
+            self.current.replace(Some(path.clone()));
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            self.editor_title.set_text(&name);
+            if let Some(app) = &app {
+                app.set_active_page(Some(path.clone()));
+                app.toast(&format!(
+                    "This page was changed elsewhere, so your version is now “{name}”."
+                ));
+            }
+        }
+        if let Err(e) = pages::write(&path, text)
+            && let Some(app) = &app
+        {
+            app.toast(&format!("Could not save page: {e}"));
+        }
+        self.on_disk.set(pages::modified(&path));
     }
 
     fn refresh_library(self: &Rc<Self>) {
@@ -298,6 +328,7 @@ impl PagesWindow {
         }
         for page in found {
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(&page.title)
                 .subtitle(page.folder.as_deref().unwrap_or("Root"))
                 .activatable(true)
@@ -330,8 +361,8 @@ impl PagesWindow {
         self.polish_guard.borrow_mut().on_page_changed();
         self.polish_button.set_sensitive(true);
         self.polish_button.set_label("Polish");
-        self.before_polish.replace(None);
-        self.revert_button.set_visible(false);
+        self.on_disk.set(pages::modified(path));
+        self.forget_polish();
         self.editor_title.set_text(title);
         self.editor_folder.set_text(folder.unwrap_or(""));
         self.editor_folder.set_visible(folder.is_some());
@@ -480,12 +511,7 @@ impl PagesWindow {
                             .buffer
                             .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
                             .to_string();
-                        if let Some(path) = self.current.borrow().clone()
-                            && let Err(e) = pages::write(&path, &updated)
-                            && let Some(app) = self.app.upgrade()
-                        {
-                            app.toast(&format!("Could not save page: {e}"));
-                        }
+                        self.save(&updated);
                     }
                     Err(e) => {
                         if let Some(app) = self.app.upgrade() {
