@@ -38,6 +38,10 @@ audiobooks. "Wait" runs from the end of speech to finished text, before any AI c
 | Laptop, speech with long pauses | 8 of 875 (0.9 %) | 0.6 s | 1.3 s |
 | Pixel 9 Pro XL | 13 of 1,217 (1.1 %) | 0.9 s | 2.7 s (90 in 100) |
 
+The second row is the same kind of recording with long pauses added. The laptop decodes after pauses of
+0.8 s, the phone after 0.4 s. The waits were timed before the latest change, which shortens the longest ones
+(D48).
+
 Audiobook readers are easier than real life. Your accent, microphone and names will change these
 numbers, so [measure your own voice](#measure-it-yourself). The Fast model waits less and makes a few
 more mistakes. How each choice was made is in [DECISIONS.md](DECISIONS.md) (D14 to D16, D43 to D48).
@@ -114,8 +118,8 @@ Ctrl or Super is held can trigger shortcuts. A recording stops by itself after 1
 next one while the last is still being written.
 
 **If shortcuts do nothing**, `~/.local/bin` is probably not in your desktop's `PATH`: use the full path,
-`~/.local/bin/yawp-ctl`. **If the login service cannot type**, your desktop did not pass on its Wayland
-session: add `exec-once = yawp daemon` (Hyprland) or `exec yawp daemon` (Sway) to its settings instead of
+`~/.local/bin/yawp-ctl`. **If yawp does not start at login, or starts but cannot type**, your desktop did not tell systemd about its
+Wayland session, as plain Hyprland and Sway often do not: add `exec-once = yawp daemon` (Hyprland) or `exec yawp daemon` (Sway) to its settings instead of
 using Start at login. `journalctl --user -u yawp` shows what happened, never your words.
 
 ## Install on Android
