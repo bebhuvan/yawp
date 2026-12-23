@@ -11,7 +11,7 @@ typed into whatever window has focus. For Linux and Android, free and open sourc
 - **Yours to clean up.** Spoken commands ("new paragraph", "scratch that"), filler-word removal and
   replacements work offline. Tidying by an AI model of your choice is there if you want it.
 
-![yawp on Linux while it listens: a small pill at the top of the screen, and the history below](.github/images/linux.png)
+![yawp on Linux while it listens: a small pill at the top of the screen, and the history below](docs/app-light.webp)
 
 ## Privacy, exactly
 
@@ -127,9 +127,8 @@ using Start at login. `journalctl --user -u yawp` shows what happened, never you
 A voice keyboard, a floating button that types into any app, and a quick-note tile. It needs Android 8 or
 newer and a 64-bit ARM phone; Parakeet Accurate wants about 2 GB of free memory.
 
-Download the `.apk` from [Releases](https://github.com/bebhuvan/yawp/releases), open it, and allow
-your browser or file manager to install apps when asked. yawp then walks you through the microphone, a
-model, and switching on the keyboard. To build it yourself, see [android/README.md](android/README.md).
+There is no ready-made download yet: [android/README.md](android/README.md) says how to build it. Once
+installed, yawp walks you through the microphone, a model, and switching on the keyboard.
 
 ## Use
 
@@ -243,6 +242,9 @@ needs.
 2. Push a tag such as `v1.0.0`. CI builds the Linux archive and puts it in a draft release.
 3. Build and sign the Android app on your own computer ([android/README.md](android/README.md)), add it to
    the draft, and publish.
+
+The site, <https://bebhuvan.github.io/yawp/>, is the plain files in `docs/`, served by GitHub Pages from `main`.
+To see it locally: `python3 -m http.server -d docs`.
 
 The Android signing key must never be lost or shared: without it, people cannot update the app they have.
 

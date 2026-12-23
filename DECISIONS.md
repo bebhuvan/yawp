@@ -832,3 +832,10 @@ On Android:
   again reads it in pieces, because an hour at once does not fit in memory.
 - Deleting the history also deletes the copies set aside when a damaged history file was repaired.
 - A model without the voice detector fetches that one small file by itself instead of only complaining.
+
+## D54. The site is one page of plain files in `docs/`
+
+HTML, a stylesheet, the typeface (cut to Latin letters) and two pictures of the app; no scripts, no build and nothing
+loaded from elsewhere, which its Content-Security-Policy enforces. It uses the app's colours, typeface and voice
+ribbon. The app's picture shows invented dictations. Rejected: Astro, which would add a build and its dependencies
+for a single page.
