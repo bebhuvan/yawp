@@ -6,6 +6,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,19 +29,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 
 val YawpButtonShape = RoundedCornerShape(12.dp)
 
-/** Buttons are pills (DECISIONS.md D38). */
+/** Buttons are pills (DECISIONS.md D38, D55). */
 val YawpPillShape = RoundedCornerShape(percent = 50)
 
 @Composable
@@ -100,7 +104,7 @@ fun YawpSoftButton(
         shape = YawpPillShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.field,
-            contentColor = if (destructive) colors.coralText else colors.ink,
+            contentColor = if (destructive) colors.warn else colors.ink,
             disabledContainerColor = colors.field,
             disabledContentColor = colors.dim,
         ),
@@ -194,7 +198,7 @@ fun YawpToolIconButton(
     }
 }
 
-/** A small, quiet switch (DECISIONS.md D42): ink when on, a light line when off. */
+/** A small switch (DECISIONS.md D55): yellow with an ink dot when on, grey when off. */
 @Composable
 fun YawpSwitch(
     checked: Boolean,
@@ -207,7 +211,7 @@ fun YawpSwitch(
         label = "switchThumb",
     )
     val track by androidx.compose.animation.animateColorAsState(
-        targetValue = if (checked) colors.ink else colors.line,
+        targetValue = if (checked) colors.sun else colors.line,
         label = "switchTrack",
     )
     Box(
@@ -222,13 +226,45 @@ fun YawpSwitch(
             modifier = Modifier
                 .padding(start = travel)
                 .size(18.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(if (checked) colors.paper else Color.White),
+                .clip(CircleShape)
+                .background(if (checked) colors.onSun else colors.dim),
         )
     }
 }
 
-/** A group's name, in small capitals like the days in the list (DECISIONS.md D42). */
+/** A starred dictation's dot. Yellow alone would vanish on white, so it has an edge. */
+@Composable
+fun YawpStarDot(modifier: Modifier = Modifier) {
+    val colors = LocalYawpColors.current
+    Box(
+        modifier = modifier
+            .size(10.dp)
+            .background(colors.star, CircleShape)
+            .border(1.dp, colors.starEdge, CircleShape)
+            .semantics { contentDescription = "Starred" },
+    )
+}
+
+/** The name, with an "a" that jumps. */
+@Composable
+fun YawpWordmark(modifier: Modifier = Modifier) {
+    val colors = LocalYawpColors.current
+    Row(modifier = modifier.clearAndSetSemantics { contentDescription = "yawp" }) {
+        for (letter in "yawp") {
+            val jump = letter == 'a'
+            Text(
+                text = letter.toString(),
+                fontSize = 25.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.05).em,
+                color = colors.ink,
+                modifier = if (jump) Modifier.offset(y = (-2.5).dp).rotate(-12f) else Modifier,
+            )
+        }
+    }
+}
+
+/** A group's name, in plain small words. */
 @Composable
 fun YawpSectionTitle(
     title: String,
@@ -236,10 +272,9 @@ fun YawpSectionTitle(
 ) {
     val colors = LocalYawpColors.current
     Text(
-        text = title.uppercase(),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.8.sp,
+        text = title,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
         color = colors.dim,
         modifier = modifier,
     )
@@ -257,14 +292,15 @@ fun YawpToastPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(colors.ink)
-            .padding(start = 16.dp, end = if (actionLabel != null) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp)
+            .clip(YawpPillShape)
+            .background(colors.pill)
+            .border(1.dp, colors.pillEdge, YawpPillShape)
+            .padding(start = 20.dp, end = if (actionLabel != null) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp)
             .defaultMinSize(minHeight = 36.dp),
     ) {
         Text(
             text = message,
-            color = colors.paper,
+            color = colors.pillInk,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f, fill = false),
@@ -276,7 +312,7 @@ fun YawpToastPill(
             ) {
                 Text(
                     text = actionLabel,
-                    color = colors.coral,
+                    color = colors.sun,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -297,14 +333,14 @@ fun YawpConfirmDialog(
     val colors = LocalYawpColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (colors.isDark) Color(0xFF181715) else colors.paper,
+        containerColor = colors.dialog,
         titleContentColor = colors.ink,
         textContentColor = colors.dim,
         title = {
             Text(
                 text = title,
-                fontFamily = NewsreaderFontFamily,
                 fontSize = 22.sp,
+                fontWeight = FontWeight.Medium,
                 color = colors.ink,
             )
         },

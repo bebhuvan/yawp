@@ -3,7 +3,6 @@ package io.github.bebhuvan.yawp.ui.screens
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import androidx.compose.foundation.background
@@ -37,6 +36,7 @@ import io.github.bebhuvan.yawp.core.WordReplacement
 import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 @Composable
@@ -138,7 +138,6 @@ fun WordsScreen(
                         ) {
                             Text(
                                 text = term,
-                                fontFamily = NewsreaderFontFamily,
                                 fontSize = 19.sp,
                                 color = colors.ink,
                                 modifier = Modifier.weight(1f),
@@ -213,7 +212,6 @@ fun WordsScreen(
                                         append(rule.to)
                                     }
                                 },
-                                fontFamily = NewsreaderFontFamily,
                                 fontSize = 19.sp,
                                 color = colors.ink,
                                 modifier = Modifier.weight(1f),
@@ -266,8 +264,8 @@ private fun HairlineField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                cursorBrush = SolidColor(colors.coral),
-                textStyle = TextStyle(fontSize = 16.sp, color = colors.ink),
+                cursorBrush = SolidColor(colors.ink),
+                textStyle = TextStyle(fontFamily = AlbertSans, fontSize = 16.sp, color = colors.ink),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused },

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import io.github.bebhuvan.yawp.R
 import androidx.compose.ui.input.pointer.pointerInput
@@ -35,6 +36,9 @@ import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 /** Held longer than this, a press is hold-to-talk: releasing it stops. Shorter is a tap. */
 const val HOLD_TO_TALK_MS = 350L
+
+/** The finish button takes this exact place, so a tap to start and a tap to stop are one spot. */
+val SPEAK_BUTTON = 92.dp
 
 enum class SpeakAction { START, STOP, NONE }
 
@@ -52,8 +56,8 @@ fun speakActionOnRelease(status: EngineStatus, heldMs: Long): SpeakAction {
 }
 
 /**
- * The speak button (DECISIONS.md D38): the icon's mark on a plain ink circle, where the
- * thumb rests. No ring and no sound bars. It presses in slightly while held.
+ * The speak button (DECISIONS.md D55): the mark, one inked loop, on a yellow circle where the
+ * thumb rests. It presses in slightly while held.
  */
 @Composable
 fun YawpSpeakButton(
@@ -62,10 +66,10 @@ fun YawpSpeakButton(
     onPressDown: () -> Unit,
     onPressUp: (heldMs: Long) -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 72.dp,
+    size: Dp = SPEAK_BUTTON,
+    color: Color = LocalYawpColors.current.sun,
     enabled: Boolean = true,
 ) {
-    val colors = LocalYawpColors.current
     val latestClick by rememberUpdatedState(onClick)
     val latestDown by rememberUpdatedState(onPressDown)
     val latestUp by rememberUpdatedState(onPressUp)
@@ -78,7 +82,7 @@ fun YawpSpeakButton(
             .size(size)
             .scale(scale)
             .alpha(if (enabled) 1f else 0.4f)
-            .background(colors.ink, CircleShape)
+            .background(color, CircleShape)
             .clip(CircleShape)
             .semantics {
                 contentDescription = description
@@ -104,9 +108,9 @@ fun YawpSpeakButton(
             },
     ) {
         Image(
-            painter = painterResource(if (colors.isDark) R.drawable.ic_speak_mark_dark else R.drawable.ic_speak_mark),
+            painter = painterResource(R.drawable.ic_yawp_mark),
             contentDescription = null,
-            modifier = Modifier.size(size * 0.62f),
+            modifier = Modifier.size(size * 0.72f),
         )
     }
 }

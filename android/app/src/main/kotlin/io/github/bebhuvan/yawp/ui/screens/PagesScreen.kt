@@ -1,6 +1,5 @@
 package io.github.bebhuvan.yawp.ui.screens
 
-import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -48,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.AppDictation
 import io.github.bebhuvan.yawp.R
@@ -62,20 +62,22 @@ import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
-import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
+import io.github.bebhuvan.yawp.ui.components.YawpPillShape
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 /**
  * Long-form plain-Markdown Pages (Library <-> Editor) with append-by-voice and
@@ -271,7 +273,7 @@ fun PagesScreen(
                             override fun onLivePreview(token: Long, previewText: String) = Unit
                             override fun onFinished(token: Long, outcome: DictationOutcome) {
                                 if (outcome.text.isEmpty()) {
-                                    latestShowToast("Didn't catch that")
+                                    latestShowToast("Nothing came through")
                                     return
                                 }
                                 if (latestOpenPage?.id != targetPage.id) {
@@ -393,44 +395,18 @@ private fun PagesLibraryView(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        // The same pair of serif tabs as the home screen, with Pages in ink (DECISIONS.md D42).
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(64.dp)
-                .padding(start = 16.dp, end = 16.dp),
-        ) {
-            Text(
-                text = "Said",
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 24.sp,
-                letterSpacing = (-0.01).sp,
-                color = colors.dim,
-                modifier = Modifier
-                    .clip(YawpButtonShape)
-                    .clickable(onClick = onBack)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Pages",
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 24.sp,
-                letterSpacing = (-0.01).sp,
-                color = colors.ink,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            )
-            Spacer(Modifier.weight(1f))
-            YawpTextButton(text = "New page", onClick = { newPageDialogOpen = true }, fontSize = 15.sp)
-        }
+        YawpPageHeader(
+            title = "Pages",
+            onBack = onBack,
+            action = { YawpTextButton(text = "New page", onClick = { newPageDialogOpen = true }, fontSize = 15.sp) },
+        )
 
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 40.dp),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxSize(),
@@ -491,8 +467,9 @@ private fun PagesLibraryView(
                         Column(modifier = Modifier.padding(top = 36.dp)) {
                             Text(
                                 text = "No pages yet.",
-                                fontFamily = NewsreaderFontFamily,
                                 fontSize = 28.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.04).em,
                                 color = colors.ink,
                             )
                             Spacer(Modifier.height(6.dp))
@@ -520,7 +497,6 @@ private fun PagesLibraryView(
                                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                     Text(
                                         text = page.title,
-                                        fontFamily = NewsreaderFontFamily,
                                         fontSize = 18.sp,
                                         color = colors.ink,
                                         maxLines = 1,
@@ -537,6 +513,7 @@ private fun PagesLibraryView(
                                     Text(
                                         text = meta,
                                         style = TextStyle(
+                                            fontFamily = AlbertSans,
                                             fontSize = 12.5.sp,
                                             color = colors.dim,
                                             fontFeatureSettings = "tnum",
@@ -651,9 +628,9 @@ private fun PageEditorView(
                 }
             }
             YawpToolIconButton(
-                iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic,
+                iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_yawp_mark,
                 description = if (isRecording) "Stop and append paragraph" else "Dictate paragraph",
-                tint = if (isRecording) colors.coral else colors.ink,
+                tint = colors.ink,
                 // Without the permission a tap still works: it asks for it.
                 enabled = (canRecord || !hasMicPermission) && !polishing,
                 onClick = onToggleVoiceAppend,
@@ -664,7 +641,7 @@ private fun PageEditorView(
                     onClick = onRevert,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    Text("Revert", color = colors.coralText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Revert", color = colors.warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(Modifier.width(4.dp))
@@ -678,7 +655,7 @@ private fun PageEditorView(
                     expanded = polishMenuOpen,
                     onDismissRequest = { polishMenuOpen = false },
                     modifier = Modifier
-                        .background(if (colors.isDark) colors.field else colors.paper)
+                        .background(colors.dialog)
                         .border(1.dp, colors.line, RoundedCornerShape(8.dp)),
                 ) {
                     for (preset in presets) {
@@ -707,32 +684,33 @@ private fun PageEditorView(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.field)
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .background(colors.zone)
+                    .padding(vertical = 12.dp),
             ) {
                 VoiceLine(
                     mode = if (isRecording) VoiceMode.LISTENING else VoiceMode.WRITING,
                     level = state.level,
-                    height = 28.dp,
-                    points = 44,
-                    breath = 0.14,
+                    color = colors.voice,
+                    height = 56.dp,
+                    bleeds = true,
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when {
-                        isTranscribing -> "Writing paragraph…"
+                        isTranscribing -> "Writing it down"
                         state.livePreview.isNotEmpty() -> state.livePreview
-                        else -> "Listening — tap stop to append a paragraph."
+                        else -> "Listening. Tap stop to add the paragraph."
                     },
-                    fontSize = 12.5.sp,
-                    color = if (isRecording) colors.coralText else colors.dim,
+                    fontSize = 14.sp,
+                    color = colors.ink,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 22.dp),
                 )
             }
         }
 
-        // Distraction-free Newsreader Markdown editor
+        // The Markdown editor
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
@@ -748,8 +726,7 @@ private fun PageEditorView(
             ) {
                 if (editorValue.text.isEmpty()) {
                     Text(
-                        text = "Start writing, or tap the microphone to append spoken paragraphs…",
-                        fontFamily = NewsreaderFontFamily,
+                        text = "Write, or tap the loop above and talk.",
                         fontSize = 17.sp,
                         lineHeight = 28.sp,
                         color = colors.dim.copy(alpha = 0.7f),
@@ -758,9 +735,9 @@ private fun PageEditorView(
                 BasicTextField(
                     value = editorValue,
                     onValueChange = onValueChange,
-                    cursorBrush = SolidColor(colors.coral),
+                    cursorBrush = SolidColor(colors.ink),
                     textStyle = TextStyle(
-                        fontFamily = NewsreaderFontFamily,
+                        fontFamily = AlbertSans,
                         fontSize = 17.sp,
                         lineHeight = 28.sp,
                         color = colors.ink,
@@ -778,7 +755,7 @@ private fun PageEditorView(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             Text(
-                text = if (hasSelection) "Selection active — Polish edits selection" else "Plain Markdown · auto-saved",
+                text = if (hasSelection) "Polish will change only the selection" else "Saved as you go, as plain Markdown",
                 fontSize = 12.sp,
                 color = colors.dim,
                 modifier = Modifier.weight(1f),
@@ -786,6 +763,7 @@ private fun PageEditorView(
             Text(
                 text = Formatters.plural(wordCount, "word"),
                 style = TextStyle(
+                    fontFamily = AlbertSans,
                     fontSize = 12.sp,
                     color = colors.dim,
                     fontFeatureSettings = "tnum",
@@ -804,9 +782,8 @@ private fun FolderChip(
     val colors = LocalYawpColors.current
     Box(
         modifier = Modifier
-            .clip(YawpButtonShape)
-            .background(if (selected) colors.ink else colors.field)
-            .border(1.dp, if (selected) colors.ink else colors.line, YawpButtonShape)
+            .clip(YawpPillShape)
+            .background(if (selected) colors.sun else colors.field)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
@@ -814,7 +791,7 @@ private fun FolderChip(
             text = label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
-            color = if (selected) colors.paper else colors.ink,
+            color = if (selected) colors.onSun else colors.ink,
         )
     }
 }
@@ -830,11 +807,10 @@ private fun NewPageDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (colors.isDark) colors.field else colors.paper,
+        containerColor = colors.dialog,
         title = {
             Text(
                 text = "New page",
-                fontFamily = NewsreaderFontFamily,
                 fontSize = 22.sp,
                 color = colors.ink,
             )
@@ -899,8 +875,8 @@ private fun DialogHairlineInput(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                cursorBrush = SolidColor(colors.coral),
-                textStyle = TextStyle(fontSize = 15.sp, color = colors.ink),
+                cursorBrush = SolidColor(colors.ink),
+                textStyle = TextStyle(fontFamily = AlbertSans, fontSize = 15.sp, color = colors.ink),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

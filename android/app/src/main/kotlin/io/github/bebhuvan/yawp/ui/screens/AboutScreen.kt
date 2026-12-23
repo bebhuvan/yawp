@@ -1,7 +1,5 @@
 package io.github.bebhuvan.yawp.ui.screens
 
-import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
-import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -18,13 +16,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.BuildConfig
 import io.github.bebhuvan.yawp.R
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
+import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 
 @Composable
 fun AboutScreen(
@@ -54,12 +54,12 @@ fun AboutScreen(
                     Image(
                         painter = painterResource(R.drawable.ic_yawp_mark),
                         contentDescription = null,
-                        modifier = Modifier.size(52.dp),
+                        colorFilter = ColorFilter.tint(colors.ink),
+                        modifier = Modifier.size(72.dp),
                     )
                     Spacer(Modifier.height(18.dp))
                     Text(
                         text = "Private voice typing. Your voice is turned into text on this phone and never leaves it. Text goes to an AI provider only if you set one up and turn on Auto-clean or tap Polish. No account, no tracking.",
-                        fontFamily = NewsreaderFontFamily,
                         fontSize = 21.sp,
                         lineHeight = 29.sp,
                         color = colors.ink,
@@ -77,7 +77,7 @@ fun AboutScreen(
                             "Parakeet models by NVIDIA (CC BY 4.0).\n" +
                             "Silero VAD by the Silero Team (MIT).\n" +
                             "Kotlin by JetBrains, AndroidX and Jetpack Compose by Google, Commons Compress by Apache (Apache-2.0).\n" +
-                            "Newsreader typeface by Production Type (SIL OFL 1.1).",
+                            "Albert Sans typeface by the Albert Sans Project Authors (SIL OFL 1.1).",
                         fontSize = 14.sp,
                         lineHeight = 22.sp,
                         color = colors.dim,

@@ -1,7 +1,5 @@
 package io.github.bebhuvan.yawp.overlay
 
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.Image
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
@@ -29,15 +27,13 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import kotlin.math.hypot
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -46,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,7 +53,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -93,13 +93,14 @@ import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Opt-in AccessibilityService that renders yawp's compact floating ink capsule directly above
@@ -487,7 +488,7 @@ class YawpAccessibilityService :
                         return
                     }
                     if (outcome.typingText.isEmpty()) {
-                        showTransientNotice("Didn't catch that", delayMs = 1600L)
+                        showTransientNotice("Nothing came through", delayMs = 1600L)
                         return
                     }
                     when (insertTextIntoFocusedField(outcome.typingText, targetField)) {
@@ -686,7 +687,7 @@ class YawpAccessibilityService :
 
     private fun buildRecordingNotification(): Notification =
         NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_yawp_mark)
             .setContentTitle("yawp is listening")
             .setContentText("Transcribing locally on this device")
             .setOngoing(true)
@@ -840,21 +841,22 @@ private fun FloatingCapsuleContent(
                 }
             }
             .clip(CircleShape)
-            .background(colors.capsuleBg)
-            .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape),
+            .background(colors.pill)
+            .border(1.dp, colors.pillEdge, CircleShape),
     ) {
         if (face == CapsuleFace.BUBBLE) {
-            // Waiting: the yawp mark on a small ink circle at the edge (DECISIONS.md D40).
+            // Waiting: the mark on a small ink circle at the edge (DECISIONS.md D40, D55).
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(BUBBLE_DP.dp)) {
                 Image(
-                    painter = painterResource(R.drawable.ic_speak_mark),
+                    painter = painterResource(R.drawable.ic_yawp_mark),
                     contentDescription = null,
-                    modifier = Modifier.size(29.dp),
+                    colorFilter = ColorFilter.tint(colors.sun),
+                    modifier = Modifier.size(32.dp),
                 )
             }
         } else {
-            // One small ink pill, mostly ribbon (DECISIONS.md D40): × discards, a tap on the pill
-            // finishes, and a notice takes the ribbon's place when there is something to say.
+            // One small ink pill, mostly squiggle (DECISIONS.md D40, D55): × discards, a tap on the pill
+            // finishes, and a notice takes the squiggle's place when there is something to say.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -873,7 +875,7 @@ private fun FloatingCapsuleContent(
                         Icon(
                             painter = painterResource(R.drawable.ic_close),
                             contentDescription = "Discard",
-                            tint = colors.capsuleDim,
+                            tint = colors.pillDim,
                             modifier = Modifier.size(15.dp),
                         )
                     }
@@ -883,18 +885,16 @@ private fun FloatingCapsuleContent(
                     VoiceLine(
                         mode = voiceMode,
                         level = level,
-                        height = 30.dp,
-                        points = 40,
-                        breath = 0.14,
-                        customColor = if (isListening) colors.capsuleVoice else colors.capsuleFg,
-                        modifier = Modifier.width(108.dp),
+                        color = colors.sun,
+                        height = 34.dp,
+                        modifier = Modifier.width(118.dp),
                     )
                 } else {
                     Text(
                         text = notice,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = colors.capsuleFg,
+                        color = colors.pillInk,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

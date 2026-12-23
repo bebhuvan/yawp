@@ -1,9 +1,11 @@
 package io.github.bebhuvan.yawp.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,21 +13,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -33,36 +37,36 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.WavCodec
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import io.github.bebhuvan.yawp.ui.components.SPEAK_BUTTON
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
-import io.github.bebhuvan.yawp.ui.components.YawpTextButton
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpColors
 import kotlinx.coroutines.delay
 
 /** How long a note may run, 60 minutes; the engine stops it here. */
 internal const val RECORDING_LIMIT_SECONDS = YawpEngineCoordinator.MAX_RECORDING_SAMPLES / WavCodec.SAMPLE_RATE
 
-/** The line under the button: what a tap does, or, in the last minute, how long is left. */
-internal fun listeningCaption(elapsedSeconds: Long, writing: Boolean): String {
-    if (writing) return "Writing it down"
+/** The clock while listening: how long it has run or, in the last minute, how long is left. */
+internal fun listeningClock(elapsedSeconds: Long): String {
     val left = RECORDING_LIMIT_SECONDS - elapsedSeconds
-    return if (left in 0..60) "Stops in %d:%02d".format(left / 60, left % 60) else "Tap to finish"
+    return if (left in 0..60) "Stops in ${clock(left)}" else clock(elapsedSeconds)
 }
 
+private fun clock(seconds: Long) = "%d:%02d".format(seconds / 60, seconds % 60)
+
 /**
- * While a note is recorded in the app (DECISIONS.md D42): the white page stays, the words
- * arrive at the top in the reading serif with only the newest ones coral, and everything you
- * act on sits where the thumb already is. The finish button takes the exact place of the
- * speak button, the ribbon lies just above it, Discard and the timer flank it.
+ * While a note is recorded in the app (DECISIONS.md D55): the page turns yellow, the words arrive
+ * at the top, the pen writes across the middle, and everything you act on sits where the thumb
+ * already is. The finish button takes the exact place of the speak button.
  */
 @Composable
 fun ListeningScreen(
@@ -74,6 +78,7 @@ fun ListeningScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
+    var quiet by remember { mutableStateOf(false) }
     var elapsedSeconds by remember { mutableLongStateOf(0L) }
     LaunchedEffect(writing) {
         if (writing) return@LaunchedEffect
@@ -83,53 +88,73 @@ fun ListeningScreen(
             delay(250)
         }
     }
-    val caption = listeningCaption(elapsedSeconds, writing)
-    val nearLimit = caption.startsWith("Stops")
+    val clock = listeningClock(elapsedSeconds)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.paper)
+            .background(colors.heard)
             .systemBarsPadding(),
     ) {
-        Text(
-            text = if (writing) "WRITING" else "LISTENING",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.8.sp,
-            color = if (writing) colors.dim else colors.coralText,
-            modifier = Modifier.padding(start = 24.dp, top = 26.dp),
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .padding(horizontal = 24.dp),
+        ) {
+            Text(
+                text = when {
+                    writing -> "Writing it down"
+                    quiet -> "Still here"
+                    else -> "Listening"
+                },
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.ink,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = clock,
+                style = TextStyle(fontFamily = AlbertSans, fontFeatureSettings = "tnum"),
+                fontSize = 15.sp,
+                fontWeight = if (clock.startsWith("Stops")) FontWeight.SemiBold else FontWeight.Medium,
+                color = colors.ink,
+            )
+        }
 
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .widthIn(max = 680.dp)
                 .padding(horizontal = 24.dp)
-                .padding(top = 14.dp)
+                .padding(top = 20.dp)
                 .verticalScroll(rememberScrollState(), reverseScrolling = true),
         ) {
             Text(
-                text = if (livePreview.isBlank()) {
-                    AnnotatedString("Go ahead.")
-                } else {
-                    settlingText(livePreview, colors, writing)
+                text = when {
+                    livePreview.isNotBlank() -> settlingText(livePreview, colors, writing)
+                    // Only while nothing is being said: the first words take a moment to arrive.
+                    quiet || elapsedSeconds < 2 -> AnnotatedString("Go on, say something.")
+                    else -> AnnotatedString("")
                 },
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 28.sp,
-                lineHeight = 37.sp,
-                letterSpacing = (-0.01).sp,
-                color = if (livePreview.isBlank()) colors.dim else colors.ink,
+                fontSize = 30.sp,
+                lineHeight = 38.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.035).em,
+                color = if (livePreview.isBlank()) colors.heardDim else colors.ink,
             )
         }
 
         VoiceLine(
             mode = if (writing) VoiceMode.WRITING else VoiceMode.LISTENING,
             level = level,
-            height = 72.dp,
-            points = 64,
-            breath = 0.15,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            color = colors.voice,
+            height = 190.dp,
+            bleeds = true,
+            onQuiet = { quiet = it },
+            modifier = Modifier.padding(vertical = 12.dp),
         )
 
         // Laid out like the speak dock (DeskHistoryScreen), so the finish button lands exactly
@@ -138,77 +163,79 @@ fun ListeningScreen(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp),
+                .height(SPEAK_BUTTON)
+                .padding(horizontal = 12.dp),
         ) {
-            YawpTextButton(
-                text = "Discard",
+            WordAction(
+                text = "Never mind",
+                strong = false,
                 onClick = onDiscard,
-                color = colors.dim,
-                fontSize = 15.sp,
                 modifier = Modifier.align(Alignment.CenterStart),
             )
             FinishButton(enabled = !writing, onClick = onDone)
-            Text(
-                text = "%d:%02d".format(elapsedSeconds / 60, elapsedSeconds % 60),
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                fontSize = 15.sp,
-                color = colors.dim,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp),
-            )
+            if (!writing) {
+                WordAction(
+                    text = "Done",
+                    strong = true,
+                    onClick = onDone,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = caption,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (nearLimit) colors.coralText else colors.ink,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 22.dp),
-        )
+        Spacer(Modifier.height(SPEAK_DOCK_BELOW))
     }
 }
 
-/** The speak button's twin: the same ink circle, now holding a tick. */
+@Composable
+private fun WordAction(text: String, strong: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        fontSize = 16.sp,
+        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
+        color = LocalYawpColors.current.ink,
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+    )
+}
+
+/** The speak button's twin: a circle in the other colour, holding a stop square. */
 @Composable
 private fun FinishButton(enabled: Boolean, onClick: () -> Unit) {
     val colors = LocalYawpColors.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(72.dp)
+            .size(76.dp)
             .alpha(if (enabled) 1f else 0.35f)
             .clip(CircleShape)
-            .background(colors.ink)
+            .background(colors.finish)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Finish", onClick = onClick),
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_check),
+        Image(
+            painter = painterResource(R.drawable.ic_stop),
             contentDescription = "Finish",
-            tint = colors.paper,
+            colorFilter = ColorFilter.tint(colors.onFinish),
             modifier = Modifier.size(30.dp),
         )
     }
 }
 
 /**
- * The newest words are coral and older ones ink, so words visibly settle as speech
- * arrives behind them. While writing, everything has settled.
+ * The newest few words, which may still change as more is heard, are quieter than the rest. While
+ * writing, everything has settled.
  */
 fun settlingText(text: String, colors: YawpColors, settled: Boolean): AnnotatedString {
     val words = text.trim().split(Regex("\\s+"))
-    val tiers = listOf(colors.heardVoice, colors.heardVoice, colors.settledMid, colors.settledMid, colors.settledOld)
-    // At most half the words are coloured, so a short phrase never reads as all coral.
-    val coloured = minOf(tiers.size, words.size / 2)
+    // At most half the words, so a short phrase never looks switched off.
+    val newest = if (settled) 0 else minOf(3, words.size / 2)
+    val older = words.dropLast(newest).joinToString(" ")
     return buildAnnotatedString {
-        words.forEachIndexed { index, word ->
-            if (index > 0) append(' ')
-            val fromEnd = words.lastIndex - index
-            val color = if (settled || fromEnd >= coloured) null else tiers[fromEnd]
-            if (color == null) append(word) else withStyle(SpanStyle(color = color)) { append(word) }
+        append(older)
+        if (newest > 0) {
+            append(' ')
+            withStyle(SpanStyle(color = colors.heardDim)) { append(words.takeLast(newest).joinToString(" ")) }
         }
     }
 }

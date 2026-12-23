@@ -112,7 +112,11 @@ data class YawpUiState(
     val unfinished: List<UnfinishedRecording> = emptyList(),
     val recordingIsNote: Boolean = false,
     val speeds: List<DictationSpeed> = emptyList(),
-)
+) {
+    /** Recording has stopped. A note is still a note, so its page stays up until it is written. */
+    internal fun writingDown(isNote: Boolean): YawpUiState =
+        copy(status = EngineStatus.Transcribing, level = 0f, recordingIsNote = isNote)
+}
 
 /**
  * Single process-wide coordinator owning the preloaded [OfflineRecognizer], Silero [Vad],
@@ -476,13 +480,7 @@ class YawpEngineCoordinator(private val context: Context) {
             return
         }
         val isNote = session.isNote || overrideAsNote
-        _state.update {
-            it.copy(
-                status = EngineStatus.Transcribing,
-                level = 0f,
-                recordingIsNote = false,
-            )
-        }
+        _state.update { it.writingDown(isNote) }
 
         val decodingFrom = SystemClock.elapsedRealtime()
         val rec = recognizer

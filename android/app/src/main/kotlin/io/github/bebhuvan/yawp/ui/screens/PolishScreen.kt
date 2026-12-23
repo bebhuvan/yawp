@@ -49,6 +49,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 /**
@@ -364,8 +365,8 @@ private fun PolishField(
                     KeyboardOptions.Default
                 },
                 visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
-                cursorBrush = SolidColor(colors.coral),
-                textStyle = TextStyle(fontSize = 14.5.sp, color = colors.ink, lineHeight = 20.sp),
+                cursorBrush = SolidColor(colors.ink),
+                textStyle = TextStyle(fontFamily = AlbertSans, fontSize = 14.5.sp, color = colors.ink, lineHeight = 20.sp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused = it.isFocused },

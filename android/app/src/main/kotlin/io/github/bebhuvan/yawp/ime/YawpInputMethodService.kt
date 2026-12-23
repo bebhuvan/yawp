@@ -1,14 +1,5 @@
 package io.github.bebhuvan.yawp.ime
 
-import io.github.bebhuvan.yawp.ui.components.HOLD_TO_TALK_MS
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.shape.CircleShape
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -39,7 +30,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,10 +44,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,10 +78,10 @@ import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.engine.concernsSurface
+import io.github.bebhuvan.yawp.ui.components.HOLD_TO_TALK_MS
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
 import kotlinx.coroutines.delay
 
@@ -384,7 +382,7 @@ class YawpInputMethodService :
                             clearComposingPreview()
                         }
                         imeDoneMode.value = false
-                        imeNotice.value = "Didn't catch that"
+                        imeNotice.value = "Nothing came through"
                         return
                     }
                     if (sessionId != inputSessionId) {
@@ -672,6 +670,8 @@ private fun YawpImeKeyboard(
     var zonePressed by remember { mutableStateOf(false) }
     val isCompactSingleShot = ownsDictation && (isListening || isWriting) && !pinnedOpen && !zonePressed
 
+    var quiet by remember { mutableStateOf(false) }
+
     val mode = when {
         !hasMicPermission -> VoiceMode.OFF
         isListening -> VoiceMode.LISTENING
@@ -683,20 +683,19 @@ private fun YawpImeKeyboard(
 
     val statusText = when {
         !hasMicPermission -> "Allow microphone in yawp"
-        isListening -> "Listening"
-        isWriting -> "Writing"
+        isListening -> if (quiet) "Still here" else "Listening"
+        isWriting -> "Writing it down"
         status is EngineStatus.Recording -> "Listening elsewhere in yawp"
-        status is EngineStatus.Starting -> "Opening the microphone…"
-        status is EngineStatus.Loading -> "Getting ${ModelCatalog.displayTitle(status.model)} ready…"
+        status is EngineStatus.Starting -> "One moment"
+        status is EngineStatus.Loading -> "Waking up"
         status is EngineStatus.Unavailable -> notice ?: status.reason
         notice != null -> notice
-        status is EngineStatus.Ready -> ModelCatalog.displayTitle(status.model)
         else -> "Ready"
     }
 
     val statusColor = when {
-        isListening -> colors.coralText
-        status is EngineStatus.Unavailable || !hasMicPermission -> colors.coralText
+        isListening -> colors.ink
+        status is EngineStatus.Unavailable || !hasMicPermission -> colors.warn
         else -> colors.dim
     }
 
@@ -739,27 +738,7 @@ private fun YawpImeKeyboard(
                     active = false,
                     onClick = onCancel,
                 )
-                if (isListening) {
-                    Spacer(Modifier.width(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.ink)
-                            .clickable(onClickLabel = "Finish and type", onClick = onFinish)
-                            .padding(horizontal = 14.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_check),
-                            contentDescription = null,
-                            tint = colors.paper,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(text = "Done", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.paper)
-                    }
-                }
+                if (isListening) ImeDoneButton(onClick = onFinish)
             } else {
                 if (canUndo && status is EngineStatus.Ready) {
                     ImeChipButton(label = "Undo", onClick = onUndo)
@@ -769,6 +748,7 @@ private fun YawpImeKeyboard(
                 if (status is EngineStatus.Unavailable || !hasMicPermission) {
                     ImeChipButton(label = "Set up", emphasized = true, onClick = onOpenApp)
                 }
+                if (isListening && !zonePressed) ImeDoneButton(onClick = onFinish)
                 ImeSmallIconButton(
                     iconRes = R.drawable.ic_pin,
                     description = if (pinnedOpen) "Unpin voice bar" else "Keep voice bar open",
@@ -782,16 +762,19 @@ private fun YawpImeKeyboard(
             VoiceLine(
                 mode = mode,
                 level = level,
-                height = 30.dp,
-                points = 44,
-                breath = 0.14,
-                modifier = Modifier.padding(horizontal = 8.dp),
+                color = colors.voice,
+                height = 60.dp,
+                bleeds = true,
+                onQuiet = { quiet = it },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.zone)
+                    .padding(vertical = 6.dp),
             )
             if (livePreview.isNotEmpty()) {
                 Text(
                     text = livePreview,
-                    fontFamily = NewsreaderFontFamily,
-                    fontSize = 15.5.sp,
+                    fontSize = 15.sp,
                     color = colors.ink,
                     maxLines = 1,
                     overflow = TextOverflow.StartEllipsis,
@@ -807,6 +790,7 @@ private fun YawpImeKeyboard(
                 level = level,
                 livePreview = livePreview,
                 hasMicPermission = hasMicPermission,
+                onQuiet = { quiet = it },
                 onPressedChange = { zonePressed = it },
                 onPressDown = onPressDown,
                 onPressUp = onPressUp,
@@ -862,7 +846,7 @@ private fun ImeChipButton(
             text = label,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = if (emphasized) colors.coralText else colors.ink,
+            color = if (emphasized) colors.warn else colors.ink,
         )
     }
 }
@@ -894,7 +878,7 @@ private fun ImeSmallIconButton(
 
 /**
  * The big area of the keyboard is the speak control: tap to start and keep going, hold to
- * talk until release. It turns faintly coral while listening, like the app's own page.
+ * talk until release. It is yellow like the speak button, and the pen writes across it.
  */
 @Composable
 private fun ImeVoiceZone(
@@ -905,6 +889,7 @@ private fun ImeVoiceZone(
     level: Float,
     livePreview: String,
     hasMicPermission: Boolean,
+    onQuiet: (Boolean) -> Unit,
     onPressedChange: (Boolean) -> Unit,
     onPressDown: () -> Unit,
     onPressUp: (wasLongHold: Boolean) -> Unit,
@@ -913,12 +898,12 @@ private fun ImeVoiceZone(
     val label = when {
         !hasMicPermission -> "Allow the microphone in yawp"
         status is EngineStatus.Unavailable -> "Choose a speech model in yawp"
-        status is EngineStatus.Loading -> "Getting ready…"
-        status is EngineStatus.Transcribing -> "Writing…"
+        status is EngineStatus.Loading -> "Waking up"
+        status is EngineStatus.Transcribing -> "Writing it down"
         isListening && pressed -> "Release to finish"
         isListening -> "Tap to finish"
         status is EngineStatus.Recording -> "Finish the other recording first"
-        else -> "Tap to speak · hold to talk"
+        else -> "Tap to speak, or hold to talk"
     }
 
     val latestOnPressedChange by rememberUpdatedState(onPressedChange)
@@ -930,15 +915,9 @@ private fun ImeVoiceZone(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .height(150.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                when {
-                    isListening -> colors.heard
-                    pressed -> colors.field
-                    else -> colors.key
-                },
-            )
+            .height(164.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.zone)
             .semantics {
                 contentDescription = label
                 role = Role.Button
@@ -963,33 +942,46 @@ private fun ImeVoiceZone(
                     latestOnPressUp(System.currentTimeMillis() - downTime >= HOLD_TO_TALK_MS)
                 }
             }
-            .padding(horizontal = 14.dp),
+            .padding(vertical = 14.dp),
     ) {
         VoiceLine(
             mode = mode,
             level = level,
-            height = 40.dp,
-            points = 56,
-            breath = 0.14,
+            color = colors.voice,
+            height = 96.dp,
+            bleeds = true,
+            onQuiet = onQuiet,
         )
-        if (livePreview.isNotEmpty() && isListening) {
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = livePreview,
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 19.sp,
-                color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.StartEllipsis,
-            )
-        }
         Spacer(Modifier.height(10.dp))
+        // What was heard takes the place of the hint, on the same line.
+        val heardText = if (isListening) livePreview else ""
         Text(
-            text = label,
-            fontSize = 12.5.sp,
+            text = heardText.ifEmpty { label },
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
-            color = if (isListening) colors.heardDim else colors.dim,
+            color = colors.ink,
+            maxLines = 1,
+            overflow = if (heardText.isEmpty()) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+            modifier = Modifier.padding(horizontal = 16.dp),
         )
+    }
+}
+
+/** Ends the dictation and types it. */
+@Composable
+private fun ImeDoneButton(onClick: () -> Unit) {
+    val colors = LocalYawpColors.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .padding(start = 4.dp)
+            .height(38.dp)
+            .clip(CircleShape)
+            .background(colors.ink)
+            .clickable(onClickLabel = "Finish and type", role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp),
+    ) {
+        Text(text = "Done", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = colors.paper)
     }
 }
 
@@ -1035,13 +1027,13 @@ private fun ImeLabelKey(
     ) {
         Text(
             text = label,
-            fontSize = 14.sp,
-            color = colors.dim,
+            fontSize = 15.sp,
+            color = colors.ink,
         )
     }
 }
 
-private val ImeKeyShape = RoundedCornerShape(10.dp)
+private val ImeKeyShape = RoundedCornerShape(14.dp)
 
 @Composable
 private fun ImeRepeatableIconKey(

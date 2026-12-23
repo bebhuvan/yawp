@@ -35,6 +35,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 @Composable
@@ -144,6 +145,7 @@ fun ModelsScreen(
                             Text(
                                 text = sizeText,
                                 style = TextStyle(
+                                    fontFamily = AlbertSans,
                                     fontSize = 12.5.sp,
                                     color = colors.dim,
                                     fontFeatureSettings = "tnum",
@@ -204,7 +206,7 @@ private fun CuratedModelRow(
                     text = "Download failed. $error",
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
-                    color = colors.coralText,
+                    color = colors.warn,
                 )
             } else {
                 Text(
@@ -259,6 +261,7 @@ private fun CuratedModelRow(
                 Text(
                     text = sizeText,
                     style = TextStyle(
+                        fontFamily = AlbertSans,
                         fontSize = 12.5.sp,
                         color = colors.dim,
                         fontFeatureSettings = "tnum",

@@ -22,9 +22,14 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,17 +64,17 @@ import io.github.bebhuvan.yawp.overlay.YawpAccessibilityService
 import io.github.bebhuvan.yawp.ui.components.YawpToastPill
 import io.github.bebhuvan.yawp.ui.screens.AboutScreen
 import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
+import io.github.bebhuvan.yawp.ui.screens.ListeningScreen
 import io.github.bebhuvan.yawp.ui.screens.ModelsScreen
 import io.github.bebhuvan.yawp.ui.screens.PagesScreen
-import io.github.bebhuvan.yawp.ui.screens.ListeningScreen
 import io.github.bebhuvan.yawp.ui.screens.PolishScreen
 import io.github.bebhuvan.yawp.ui.screens.PreferencesScreen
 import io.github.bebhuvan.yawp.ui.screens.WordsScreen
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
-import kotlinx.coroutines.delay
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 
 private enum class YawpRoute {
     DESK,
@@ -352,9 +357,9 @@ private fun YawpRoot(
                     override fun onLivePreview(token: Long, previewText: String) = Unit
                     override fun onFinished(token: Long, outcome: DictationOutcome) {
                         if (outcome.text.isEmpty()) {
-                            showToast("Didn't catch that")
+                            showToast("Say again? Nothing came through")
                         } else {
-                            showToast("Note saved")
+                            showToast("Got it")
                         }
                     }
 
@@ -372,7 +377,10 @@ private fun YawpRoot(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        Box(Modifier.fillMaxSize().systemBarsPadding()) {
+        // The home screen draws down to the bottom edge; the others stop above the system's bar.
+        val sides = WindowInsetsSides.Horizontal + WindowInsetsSides.Top
+        val room = if (currentRoute == YawpRoute.DESK) WindowInsets.systemBars.only(sides) else WindowInsets.systemBars
+        Box(Modifier.fillMaxSize().windowInsetsPadding(room)) {
             when (currentRoute) {
                 YawpRoute.DESK -> DeskHistoryScreen(
                     state = state,
@@ -517,7 +525,7 @@ private fun YawpRoot(
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = if (currentRoute == YawpRoute.DESK) 150.dp else 20.dp),
+                    .padding(bottom = if (currentRoute == YawpRoute.DESK) 170.dp else 20.dp),
             )
         }
     }

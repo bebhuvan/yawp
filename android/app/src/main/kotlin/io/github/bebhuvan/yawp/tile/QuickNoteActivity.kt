@@ -46,7 +46,6 @@ import androidx.core.content.ContextCompat
 import io.github.bebhuvan.yawp.MainActivity
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.YawpApplication
-import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
@@ -55,7 +54,6 @@ import io.github.bebhuvan.yawp.engine.concernsSurface
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
 import kotlinx.coroutines.delay
 
@@ -120,15 +118,15 @@ class QuickNoteActivity : ComponentActivity() {
                     else -> VoiceMode.RESTING
                 }
                 val title = when {
-                    isListening -> "Listening · Note"
-                    isWriting -> "Saving note…"
-                    savedText != null -> "Saved & copied"
+                    isListening -> "Listening"
+                    isWriting -> "Writing it down"
+                    savedText != null -> "Got it. Copied too"
                     currentNotice != null -> currentNotice!!
                     state.status is EngineStatus.Loading -> {
-                        "Loading ${ModelCatalog.displayTitle((state.status as EngineStatus.Loading).model)}…"
+                        "Waking up"
                     }
 
-                    else -> "yawp Note"
+                    else -> "One moment"
                 }
 
                 Box(
@@ -148,9 +146,9 @@ class QuickNoteActivity : ComponentActivity() {
                         modifier = Modifier
                             .widthIn(max = 420.dp)
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.capsuleBg)
-                            .border(1.dp, colors.capsuleDim.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(colors.pill)
+                            .border(1.dp, colors.pillEdge, RoundedCornerShape(26.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
@@ -168,7 +166,7 @@ class QuickNoteActivity : ComponentActivity() {
                                 text = title,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isListening) colors.capsuleVoice else colors.capsuleFg,
+                                color = colors.pillInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -177,8 +175,8 @@ class QuickNoteActivity : ComponentActivity() {
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.capsuleFg.copy(alpha = 0.1f))
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.pillInk.copy(alpha = 0.1f))
                                     .clickable {
                                         ownNote?.let { coordinator.cancelDictation(it) }
                                         finish()
@@ -187,7 +185,7 @@ class QuickNoteActivity : ComponentActivity() {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_close),
                                     contentDescription = "Cancel",
-                                    tint = colors.capsuleFg,
+                                    tint = colors.pillInk,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -196,8 +194,8 @@ class QuickNoteActivity : ComponentActivity() {
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .height(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.capsuleVoice)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(colors.sun)
                                         .clickable { coordinator.stopDictation(ownNote, overrideAsNote = true) }
                                         .padding(horizontal = 12.dp),
                                 ) {
@@ -208,14 +206,14 @@ class QuickNoteActivity : ComponentActivity() {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_check),
                                             contentDescription = "Save note",
-                                            tint = colors.capsuleBg,
+                                            tint = colors.onSun,
                                             modifier = Modifier.size(15.dp),
                                         )
                                         Text(
                                             text = "Save",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = colors.capsuleBg,
+                                            color = colors.onSun,
                                         )
                                     }
                                 }
@@ -227,10 +225,8 @@ class QuickNoteActivity : ComponentActivity() {
                         VoiceLine(
                             mode = mode,
                             level = state.level,
-                            height = 28.dp,
-                            points = 40,
-                            breath = 0.14,
-                            customColor = if (isListening || savedText != null) colors.capsuleVoice else colors.capsuleFg,
+                            height = 56.dp,
+                            color = colors.sun,
                         )
 
                         val preview = savedText ?: state.livePreview
@@ -238,9 +234,8 @@ class QuickNoteActivity : ComponentActivity() {
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 text = preview,
-                                fontFamily = NewsreaderFontFamily,
                                 fontSize = 15.5.sp,
-                                color = colors.capsuleFg,
+                                color = colors.pillInk,
                                 maxLines = 3,
                                 overflow = TextOverflow.StartEllipsis,
                             )
@@ -276,7 +271,7 @@ class QuickNoteActivity : ComponentActivity() {
                     if (!concernsSurface(note.value, token)) return
                     note.value = null
                     if (outcome.text.isEmpty()) {
-                        notice.value = "Didn't catch that · tap to try again"
+                        notice.value = "Nothing came through. Tap to try again"
                         return
                     }
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

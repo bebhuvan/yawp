@@ -2,6 +2,7 @@ package io.github.bebhuvan.yawp.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,17 +27,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 
-// The settings language (DECISIONS.md D42): a page is named once, in the reading serif; groups
-// are small capitals like the days in the list; a row is the thing you tap, saying what it is
+// The settings language (DECISIONS.md D42, D55): a page is named once, large; a row is the thing you tap, saying what it is
 // set to now; no rules between rows and no button at the end of every line.
 
-/** Back, then the page's name in the serif. Nothing is named twice. */
+/** Back, then the page's name. Nothing is named twice. */
 @Composable
 fun YawpPageHeader(
     title: String,
@@ -65,10 +67,10 @@ fun YawpPageHeader(
         }
         Text(
             text = title,
-            fontFamily = NewsreaderFontFamily,
-            fontSize = 34.sp,
-            lineHeight = 40.sp,
-            letterSpacing = (-0.02).sp,
+            fontSize = 40.sp,
+            lineHeight = 44.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.045).em,
             color = colors.ink,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp),
         )
@@ -86,7 +88,7 @@ fun YawpPageHeader(
     }
 }
 
-/** A row that opens something: its name, what it is set to, and a chevron. */
+/** A row that opens something: its name, what it is set to or how to use it, and a chevron. */
 @Composable
 fun YawpLinkRow(
     title: String,
@@ -102,7 +104,7 @@ fun YawpLinkRow(
         RowText(
             title = title,
             detail = value,
-            titleColor = if (destructive) colors.coralText else colors.ink,
+            titleColor = if (destructive) colors.warn else colors.ink,
             detailColor = valueColor ?: colors.dim,
             modifier = Modifier.weight(1f),
         )
@@ -157,7 +159,8 @@ fun YawpStepperRow(
         StepButton("−", canDecrease, "Less", onDecrease)
         Text(
             text = valueLabel,
-            style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.ink, fontFeatureSettings = "tnum"),
+            style = TextStyle(fontFamily = AlbertSans, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.ink, fontFeatureSettings = "tnum"),
+            textAlign = TextAlign.Center,
             modifier = Modifier
                 .widthIn(min = 44.dp)
                 .padding(horizontal = 4.dp),
@@ -166,7 +169,7 @@ fun YawpStepperRow(
     }
 }
 
-/** One of a few choices, as pills: the chosen one is ink. */
+/** One of a few choices, as pills: the chosen one is yellow and heavier. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun <T> YawpChoiceRow(
@@ -193,12 +196,12 @@ fun <T> YawpChoiceRow(
                 Text(
                     text = label,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (active) colors.paper else colors.ink,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) colors.onSun else colors.ink,
                     modifier = Modifier
                         .clip(YawpPillShape)
-                        .background(if (active) colors.ink else colors.field)
-                        .clickable(role = Role.RadioButton) { onSelect(value) }
+                        .background(if (active) colors.sun else colors.field)
+                        .selectable(selected = active, role = Role.RadioButton) { onSelect(value) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }

@@ -52,6 +52,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpStepperRow
 import io.github.bebhuvan.yawp.ui.components.YawpSwitchRow
 import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -108,7 +109,7 @@ fun PreferencesScreen(
             YawpPageHeader(title = "Settings", onBack = onBack)
 
             if (state.unfinished.isNotEmpty()) {
-                Group("Unfinished")
+                Group("Not written yet")
                 for (rec in state.unfinished) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -121,7 +122,7 @@ fun PreferencesScreen(
                             Text(Formatters.unfinishedTime(rec.at), fontSize = 16.sp, color = colors.ink)
                             Text(Formatters.duration(rec.seconds), fontSize = 13.5.sp, color = colors.dim)
                         }
-                        YawpTextButton(text = "Transcribe", onClick = { onRetryUnfinished(rec) })
+                        YawpTextButton(text = "Try again", onClick = { onRetryUnfinished(rec) })
                         YawpTextButton(text = "Delete", onClick = { onDeleteUnfinished(rec) }, color = colors.dim)
                     }
                 }
@@ -155,7 +156,7 @@ fun PreferencesScreen(
                     settings.autoClean -> "Uses ${settings.transform.model}, sentence by sentence as you speak; cancelling may not stop them"
                     else -> "Off. Tidies names, punctuation and questions with your AI model"
                 },
-                detailColor = if (settings.autoClean && !autoCleanReady) colors.coralText else null,
+                detailColor = if (settings.autoClean && !autoCleanReady) colors.warn else null,
                 checked = settings.autoClean,
                 onCheckedChange = { on ->
                     onUpdateSettings { it.copy(autoClean = on) }
@@ -163,13 +164,13 @@ fun PreferencesScreen(
                 },
             )
             YawpSwitchRow(
-                title = "Spoken commands",
+                title = "Take orders",
                 detail = "Say \"new paragraph\", \"new line\" or \"scratch that\"",
                 checked = settings.spokenCommands,
                 onCheckedChange = { on -> onUpdateSettings { it.copy(spokenCommands = on) } },
             )
             YawpSwitchRow(
-                title = "Leave out filler words",
+                title = "Lose the ums",
                 detail = "Um, uh, er and hmm",
                 checked = settings.dropFillers,
                 onCheckedChange = { on -> onUpdateSettings { it.copy(dropFillers = on) } },
@@ -189,7 +190,7 @@ fun PreferencesScreen(
                 YawpLinkRow(
                     title = "Microphone",
                     value = "Not allowed yet. Tap to allow",
-                    valueColor = colors.coralText,
+                    valueColor = colors.warn,
                     onClick = onRequestMicPermission,
                 )
             }
@@ -201,7 +202,7 @@ fun PreferencesScreen(
                         "It can't recognise private browsing: use the yawp keyboard there"
                     else -> "Off. A small button over any keyboard, to talk without switching"
                 },
-                detailColor = if (settings.floatingCapsule && !isAccessibilityEnabled) colors.coralText else null,
+                detailColor = if (settings.floatingCapsule && !isAccessibilityEnabled) colors.warn else null,
                 checked = settings.floatingCapsule,
                 onCheckedChange = { on ->
                     onUpdateSettings { it.copy(floatingCapsule = on) }
@@ -263,8 +264,8 @@ fun PreferencesScreen(
                     BasicTextField(
                         value = testDraft,
                         onValueChange = { testDraft = it },
-                        cursorBrush = SolidColor(colors.coral),
-                        textStyle = TextStyle(fontSize = 16.sp, color = colors.ink),
+                        cursorBrush = SolidColor(colors.ink),
+                        textStyle = TextStyle(fontFamily = AlbertSans, fontSize = 16.sp, color = colors.ink),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -307,7 +308,7 @@ fun PreferencesScreen(
                 onSelect = { appearance -> onUpdateSettings { it.copy(appearance = appearance) } },
             )
             YawpSwitchRow(
-                title = "Sounds",
+                title = "Make a little noise",
                 detail = "A soft chime when listening starts and stops",
                 checked = settings.sounds,
                 onCheckedChange = { on -> onUpdateSettings { it.copy(sounds = on) } },

@@ -3,33 +3,32 @@
 package io.github.bebhuvan.yawp.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import io.github.bebhuvan.yawp.ui.components.YawpSpeakButton
-import io.github.bebhuvan.yawp.ui.components.YawpTextButton
-import io.github.bebhuvan.yawp.ui.components.SpeakAction
-import io.github.bebhuvan.yawp.ui.components.speakActionOnPress
-import io.github.bebhuvan.yawp.ui.components.speakActionOnRelease
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,13 +46,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.Dictation
@@ -62,16 +68,23 @@ import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.YawpUiState
-import io.github.bebhuvan.yawp.ui.components.VoiceMode
+import io.github.bebhuvan.yawp.ui.components.SpeakAction
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
+import io.github.bebhuvan.yawp.ui.components.YawpPillShape
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
+import io.github.bebhuvan.yawp.ui.components.YawpSpeakButton
+import io.github.bebhuvan.yawp.ui.components.YawpStarDot
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
+import io.github.bebhuvan.yawp.ui.components.YawpWordmark
+import io.github.bebhuvan.yawp.ui.components.speakActionOnPress
+import io.github.bebhuvan.yawp.ui.components.speakActionOnRelease
+import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import java.time.LocalDate
 
 private const val PAGE_SIZE = 150
@@ -97,7 +110,7 @@ internal fun groupByDay(items: List<Dictation>, nowEpochSeconds: Long): List<His
         val day = Formatters.dayKey(item.at)
         if (day != lastDay) {
             val (title, subtitle) = Formatters.dayHeading(item.at, nowEpochSeconds)
-            rows.add(HistoryListItem.DayHeader("day_${item.id}", title.uppercase(), subtitle))
+            rows.add(HistoryListItem.DayHeader("day_${item.id}", title, subtitle))
             lastDay = day
         }
         rows.add(HistoryListItem.Entry(item))
@@ -141,6 +154,10 @@ fun DeskHistoryScreen(
     }
     val showDesk = query.isEmpty && !starredOnly
     val showSpeak = showDesk && !searchOpen
+    val noModel = state.status is EngineStatus.Unavailable && !hasAnyModel(state)
+    // Nothing said yet: the words and the button have the whole screen to themselves.
+    val firstRun = state.history.isEmpty() && state.unfinished.isEmpty()
+    val showSheet = showSpeak && firstRun && !noModel
     val latestState by rememberUpdatedState(state)
 
     val groupedRows = remember(selected, visibleLimit) {
@@ -152,7 +169,7 @@ fun DeskHistoryScreen(
             .fillMaxSize()
             .background(colors.paper),
     ) {
-        // Two destinations named in the reading serif; tools on the right (DECISIONS.md D38).
+        // The name, then everywhere you can go from here (DECISIONS.md D55).
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
@@ -160,28 +177,18 @@ fun DeskHistoryScreen(
                 .height(64.dp)
                 .padding(start = 24.dp, end = 12.dp),
         ) {
-            Text(
-                text = "Said",
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.01).sp,
-                color = colors.ink,
-            )
-            Spacer(Modifier.width(10.dp))
+            YawpWordmark()
+            Spacer(Modifier.weight(1f))
             Text(
                 text = "Pages",
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 24.sp,
-                letterSpacing = (-0.01).sp,
-                color = colors.dim,
-                // Padded inside the rounded tap area, so its corners never clip the letters.
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.ink,
                 modifier = Modifier
-                    .clip(YawpButtonShape)
-                    .clickable(onClick = onOpenPages)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .clip(YawpPillShape)
+                    .clickable(role = Role.Button, onClick = onOpenPages)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             )
-            Spacer(Modifier.weight(1f))
             YawpToolIconButton(
                 iconRes = R.drawable.ic_search,
                 description = "Search dictations",
@@ -191,19 +198,9 @@ fun DeskHistoryScreen(
                     searchOpen = !searchOpen
                     if (!searchOpen) {
                         searchText = ""
+                        starredOnly = false
                         visibleLimit = PAGE_SIZE
                     }
-                },
-            )
-            // Starred is a filter you can see; the lines open Settings (DECISIONS.md D42).
-            YawpToolIconButton(
-                iconRes = if (starredOnly) R.drawable.ic_star_filled else R.drawable.ic_star_outline,
-                description = if (starredOnly) "Show all dictations" else "Show starred only",
-                activeBackground = starredOnly,
-                tint = if (starredOnly) colors.coral else colors.ink,
-                onClick = {
-                    starredOnly = !starredOnly
-                    visibleLimit = PAGE_SIZE
                 },
             )
             YawpToolIconButton(
@@ -221,37 +218,56 @@ fun DeskHistoryScreen(
                     searchText = it
                     visibleLimit = PAGE_SIZE
                 },
+                starredOnly = starredOnly,
+                onToggleStarred = {
+                    starredOnly = !starredOnly
+                    visibleLimit = PAGE_SIZE
+                },
             )
         }
 
-        Box(
+        BoxWithConstraints(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier.fillMaxSize(),
         ) {
+            val sheetHeight = minOf(330.dp, maxHeight * 0.52f)
+            val bottomRoom = when {
+                showSheet -> sheetHeight
+                showSpeak -> 190.dp
+                else -> 40.dp
+            } + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
-                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = if (showSpeak) 190.dp else 40.dp),
+                contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = bottomRoom),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
                     .fillMaxSize(),
             ) {
                 if (showDesk) {
-                    item(key = "desk") {
-                        DeskSection(
-                            state = state,
-                            hasMicPermission = hasMicPermission,
-                            isImeEnabled = isImeEnabled,
-                            isImeSelected = isImeSelected,
-                            onRequestMicPermission = onRequestMicPermission,
-                            onOpenImeSettings = onOpenImeSettings,
-                            onShowImePicker = onShowImePicker,
-                            onOpenModels = onOpenModels,
-                            onToggleNote = onToggleNote,
-                        )
+                    val notice = deskNotice(state, hasMicPermission, isImeEnabled)
+                    if (firstRun) {
+                        item(key = "first_run") {
+                            FirstRunWords(needsModel = noModel, onOpenModels = onOpenModels)
+                        }
+                    }
+                    if (notice != null && !searchOpen && !(firstRun && noModel)) {
+                        item(key = "notice") {
+                            DeskCard(title = notice.title, body = notice.body) {
+                                YawpInkButton(
+                                    text = notice.action,
+                                    onClick = when (notice) {
+                                        DeskNotice.NO_MODEL, DeskNotice.MODEL_TROUBLE -> onOpenModels
+                                        DeskNotice.NO_MICROPHONE -> onRequestMicPermission
+                                        DeskNotice.NO_KEYBOARD -> onOpenImeSettings
+                                        DeskNotice.LISTENING_ELSEWHERE -> onToggleNote
+                                    },
+                                )
+                            }
+                        }
                     }
 
-                    if (state.unfinished.isNotEmpty()) {
+                    if (state.unfinished.isNotEmpty() && !searchOpen) {
                         item(key = "unfinished_banner") {
-                            UnfinishedInlineBanner(
+                            UnfinishedCard(
                                 items = state.unfinished,
                                 onRetry = onRetryUnfinished,
                                 onDelete = onDeleteUnfinished,
@@ -285,13 +301,15 @@ fun DeskHistoryScreen(
 
                 when {
                     state.history.isEmpty() -> {
-                        item(key = "empty") {
-                            Text(
-                                text = "What you say is kept here, to search, copy and export.",
-                                fontSize = 14.sp,
-                                color = colors.dim,
-                                modifier = Modifier.padding(top = 24.dp),
-                            )
+                        if (!showDesk) {
+                            item(key = "empty") {
+                                Text(
+                                    text = "What you say is kept here, to search, copy and export.",
+                                    fontSize = 15.sp,
+                                    color = colors.dim,
+                                    modifier = Modifier.padding(top = 24.dp),
+                                )
+                            }
                         }
                     }
 
@@ -299,16 +317,16 @@ fun DeskHistoryScreen(
                         item(key = "no_matches") {
                             Column(modifier = Modifier.padding(top = 48.dp)) {
                                 Text(
-                                    text = "No matches",
-                                    fontFamily = NewsreaderFontFamily,
-                                    fontSize = 26.sp,
+                                    text = if (starredOnly && query.isEmpty) "Nothing starred yet" else "You never said that.",
+                                    fontSize = 28.sp,
+                                    letterSpacing = (-0.035).em,
                                     fontWeight = FontWeight.Medium,
                                     color = colors.ink,
                                 )
                                 Spacer(Modifier.height(6.dp))
                                 Text(
                                     text = if (starredOnly && query.isEmpty) {
-                                        "Star a dictation to keep it easy to find."
+                                        "Press and hold anything you said, then star it."
                                     } else {
                                         "Try fewer or different words."
                                     },
@@ -355,16 +373,32 @@ fun DeskHistoryScreen(
                 }
             }
 
-            if (showSpeak) {
+            val enabled = state.status is EngineStatus.Ready || state.status is EngineStatus.Starting
+            val onTap = { if (latestState.status is EngineStatus.Ready) onToggleNote() }
+            val onPressDown = {
+                if (speakActionOnPress(latestState.status) == SpeakAction.START) onToggleNote()
+            }
+            val onPressUp = { heldMs: Long ->
+                if (speakActionOnRelease(latestState.status, heldMs) == SpeakAction.STOP) onToggleNote()
+            }
+            val caption = deskCaption(state.status, firstRun)
+            if (showSheet) {
+                SpeakSheet(
+                    caption = caption,
+                    enabled = enabled,
+                    onTap = onTap,
+                    onPressDown = onPressDown,
+                    onPressUp = onPressUp,
+                    height = sheetHeight,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+            } else if (showSpeak && !(firstRun && noModel)) {
                 SpeakDock(
-                    enabled = state.status is EngineStatus.Ready || state.status is EngineStatus.Starting,
-                    onTap = { if (latestState.status is EngineStatus.Ready) onToggleNote() },
-                    onPressDown = {
-                        if (speakActionOnPress(latestState.status) == SpeakAction.START) onToggleNote()
-                    },
-                    onPressUp = { heldMs ->
-                        if (speakActionOnRelease(latestState.status, heldMs) == SpeakAction.STOP) onToggleNote()
-                    },
+                    caption = caption,
+                    enabled = enabled,
+                    onTap = onTap,
+                    onPressDown = onPressDown,
+                    onPressUp = onPressUp,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -387,6 +421,8 @@ fun DeskHistoryScreen(
 private fun SearchLine(
     query: String,
     onQueryChange: (String) -> Unit,
+    starredOnly: Boolean,
+    onToggleStarred: () -> Unit,
 ) {
     val colors = LocalYawpColors.current
     var focused by remember { mutableStateOf(false) }
@@ -400,14 +436,14 @@ private fun SearchLine(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp),
+            .padding(horizontal = 24.dp, vertical = 4.dp),
     ) {
         Column(modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp),
+                    .height(48.dp),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_search),
@@ -419,8 +455,8 @@ private fun SearchLine(
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search dictations",
-                            fontSize = 15.sp,
+                            text = "What did you say?",
+                            fontSize = 17.sp,
                             color = colors.dim,
                         )
                     }
@@ -428,8 +464,8 @@ private fun SearchLine(
                         value = query,
                         onValueChange = onQueryChange,
                         singleLine = true,
-                        cursorBrush = SolidColor(colors.coral),
-                        textStyle = TextStyle(fontSize = 15.sp, color = colors.ink),
+                        cursorBrush = SolidColor(colors.ink),
+                        textStyle = TextStyle(fontFamily = AlbertSans, fontSize = 17.sp, color = colors.ink),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
@@ -450,151 +486,118 @@ private fun SearchLine(
                     .height(1.dp)
                     .background(if (focused) colors.ink else colors.line),
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .clip(YawpPillShape)
+                    .background(if (starredOnly) colors.sun else colors.field)
+                    .toggleable(value = starredOnly, role = Role.Checkbox) { onToggleStarred() }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            ) {
+                YawpStarDot(Modifier.clearAndSetSemantics {})
+                Text(
+                    text = "Starred",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (starredOnly) colors.onSun else colors.ink,
+                )
+            }
         }
     }
 }
 
+private fun hasAnyModel(state: YawpUiState): Boolean =
+    state.customModels.isNotEmpty() || ModelCatalog.MODELS.any { it.name in state.installedModels }
+
+/** Something that stands between you and speaking, with the one thing to do about it. */
+internal enum class DeskNotice(val title: String, val body: String, val action: String) {
+    NO_MODEL(
+        "yawp has lost its ears",
+        "It needs a speech model to listen with. It downloads once, then works without the internet.",
+        "Get a model",
+    ),
+    MODEL_TROUBLE(
+        "The speech model didn't open",
+        "Open models to try it again or choose another.",
+        "Open models",
+    ),
+    NO_MICROPHONE(
+        "Let yawp hear you",
+        "It needs the microphone, and only listens after you tap.",
+        "Allow microphone",
+    ),
+    NO_KEYBOARD(
+        "Talk in every app",
+        "Turn on the yawp keyboard and it types what you say, wherever you are writing.",
+        "Keyboard settings",
+    ),
+    LISTENING_ELSEWHERE(
+        "Listening",
+        "Started outside this screen. It is typed where you began.",
+        "Finish",
+    ),
+}
+
+internal fun deskNotice(state: YawpUiState, hasMicPermission: Boolean, isImeEnabled: Boolean): DeskNotice? {
+    val status = state.status
+    return when {
+        status is EngineStatus.Recording && !state.recordingIsNote -> DeskNotice.LISTENING_ELSEWHERE
+        status is EngineStatus.Unavailable -> if (hasAnyModel(state)) DeskNotice.MODEL_TROUBLE else DeskNotice.NO_MODEL
+        else -> when {
+            !hasMicPermission -> DeskNotice.NO_MICROPHONE
+            // The floating button types everywhere too, so then the keyboard is not missing.
+            // It waits until there is something to show for it: first run asks for one thing only.
+            !isImeEnabled && !state.settings.floatingCapsule && state.history.isNotEmpty() -> DeskNotice.NO_KEYBOARD
+            else -> null
+        }
+    }
+}
+
+/** The words under the speak button: what yawp is doing, or what the button does. */
+internal fun deskCaption(status: EngineStatus, firstRun: Boolean): String = when (status) {
+    is EngineStatus.Loading -> "Waking up"
+    is EngineStatus.Starting -> "One moment"
+    is EngineStatus.Recording -> "Listening"
+    is EngineStatus.Transcribing -> "Writing it down"
+    is EngineStatus.Unavailable -> "Needs a speech model"
+    is EngineStatus.Ready -> if (firstRun) "Tap, or hold to talk" else "Go on, say something"
+}
+
+/** Before anything has been said: one invitation, large (DECISIONS.md D55). */
 @Composable
-private fun DeskSection(
-    state: YawpUiState,
-    hasMicPermission: Boolean,
-    isImeEnabled: Boolean,
-    isImeSelected: Boolean,
-    onRequestMicPermission: () -> Unit,
-    onOpenImeSettings: () -> Unit,
-    onShowImePicker: () -> Unit,
-    onOpenModels: () -> Unit,
-    onToggleNote: () -> Unit,
-) {
+private fun FirstRunWords(needsModel: Boolean, onOpenModels: () -> Unit) {
     val colors = LocalYawpColors.current
-    val noneInstalled = ModelCatalog.MODELS.all { it.name !in state.installedModels } &&
-        state.customModels.isEmpty()
-
-    data class DeskCopy(
-        val mode: VoiceMode,
-        val headline: String,
-        val body: String,
-        val actionLabel: String? = null,
-        val onAction: (() -> Unit)? = null,
-    )
-
-    val desk = when (val s = state.status) {
-        is EngineStatus.Loading -> DeskCopy(
-            mode = VoiceMode.RESTING,
-            headline = "Getting ready.",
-            body = "Loading ${ModelCatalog.displayTitle(s.model)}.",
-        )
-
-        is EngineStatus.Starting -> DeskCopy(
-            mode = VoiceMode.RESTING,
-            headline = "One moment.",
-            body = "Opening the microphone.",
-        )
-
-        is EngineStatus.Recording -> DeskCopy(
-            mode = VoiceMode.LISTENING,
-            headline = "Listening.",
-            body = if (state.livePreview.isNotEmpty()) {
-                state.livePreview
-            } else {
-                "Tap the stop button when you're done. Saved as a note in history."
-            },
-            actionLabel = "Stop and save",
-            onAction = onToggleNote,
-        )
-
-        is EngineStatus.Transcribing -> DeskCopy(
-            mode = VoiceMode.WRITING,
-            headline = "Writing.",
-            body = "Turning what you said into text, on this phone.",
-        )
-
-        is EngineStatus.Unavailable -> {
-            if (noneInstalled) {
-                DeskCopy(
-                    mode = VoiceMode.OFF,
-                    headline = "Say it. It's written.",
-                    body = "yawp turns your voice into text in any Android app, and it listens on this phone. To begin, download a speech model.",
-                    actionLabel = "Get a model",
-                    onAction = onOpenModels,
-                )
-            } else {
-                DeskCopy(
-                    mode = VoiceMode.OFF,
-                    headline = "Choose a model.",
-                    body = s.reason,
-                    actionLabel = "Open models",
-                    onAction = onOpenModels,
-                )
-            }
-        }
-
-        is EngineStatus.Ready -> {
-            val modelTitle = ModelCatalog.displayTitle(s.model)
-            when {
-                !hasMicPermission -> DeskCopy(
-                    mode = VoiceMode.RESTING,
-                    headline = "Allow the microphone.",
-                    body = "$modelTitle is loaded and ready. Grant microphone permission to speak.",
-                    actionLabel = "Allow microphone",
-                    onAction = onRequestMicPermission,
-                )
-
-                !isImeEnabled -> DeskCopy(
-                    mode = VoiceMode.RESTING,
-                    headline = "Enable the keyboard.",
-                    body = "Turn on yawp Voice in Android keyboard settings to dictate directly into any app. $modelTitle, on this phone.",
-                    actionLabel = "Keyboard settings",
-                    onAction = onOpenImeSettings,
-                )
-
-                !isImeSelected -> DeskCopy(
-                    mode = VoiceMode.RESTING,
-                    headline = "Ready when you are.",
-                    body = if (state.settings.floatingCapsule) {
-                        "Hold the button below to talk, or tap the floating mic in any app. $modelTitle, on this phone."
-                    } else {
-                        "Hold the button below to talk, or switch to the yawp keyboard in any app. $modelTitle, on this phone."
-                    },
-                )
-
-                else -> DeskCopy(
-                    mode = VoiceMode.RESTING,
-                    headline = "Ready when you are.",
-                    body = "Hold the button below to talk. In other apps, the yawp keyboard listens as soon as it opens. $modelTitle, on this phone.",
-                )
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 28.dp, bottom = 12.dp),
-    ) {
+    Column(modifier = Modifier.padding(top = 36.dp, bottom = 20.dp)) {
         Text(
-            text = desk.headline,
-            fontFamily = NewsreaderFontFamily,
-            fontSize = 34.sp,
-            lineHeight = 38.sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = (-0.02).sp,
-            color = if (desk.mode == VoiceMode.LISTENING) colors.coralText else colors.ink,
+            text = if (needsModel) "First, yawp needs ears." else "Go on, say something.",
+            fontSize = 46.sp,
+            lineHeight = 48.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.05).em,
+            color = colors.ink,
         )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = desk.body,
-            fontSize = 14.sp,
-            lineHeight = 21.sp,
-            color = colors.dim,
-        )
-        if (desk.actionLabel != null && desk.onAction != null) {
-            Spacer(Modifier.height(22.dp))
-            YawpInkButton(text = desk.actionLabel, onClick = desk.onAction)
-        }
         Spacer(Modifier.height(16.dp))
+        Text(
+            text = if (needsModel) {
+                "Download a speech model once and yawp can listen, even without the internet. Your voice stays on this phone."
+            } else {
+                "It gets written down here, on this phone. Nobody else hears it."
+            },
+            fontSize = 17.sp,
+            lineHeight = 25.sp,
+            color = colors.ink,
+        )
+        if (needsModel) {
+            Spacer(Modifier.height(26.dp))
+            YawpInkButton(text = "Get a model", onClick = onOpenModels)
+        }
     }
 }
+
+/** The room under the speak button, shared with the listening page so both buttons line up. */
+internal val SPEAK_DOCK_BELOW = 60.dp
 
 /**
  * The speak button in the thumb's reach, with the list fading out behind it. A tap starts
@@ -602,6 +605,7 @@ private fun DeskSection(
  */
 @Composable
 private fun SpeakDock(
+    caption: String,
     enabled: Boolean,
     onTap: () -> Unit,
     onPressDown: () -> Unit,
@@ -614,14 +618,14 @@ private fun SpeakDock(
         verticalArrangement = Arrangement.Bottom,
         modifier = modifier
             .fillMaxWidth()
-            .height(180.dp)
             .background(
                 Brush.verticalGradient(
                     0f to colors.paper.copy(alpha = 0f),
-                    0.38f to colors.paper,
+                    0.24f to colors.paper,
                 ),
             )
-            .padding(bottom = 22.dp),
+            .navigationBarsPadding()
+            .padding(top = 44.dp),
     ) {
         YawpSpeakButton(
             description = "Speak a note",
@@ -630,45 +634,97 @@ private fun SpeakDock(
             onPressUp = onPressUp,
             enabled = enabled,
         )
-        Spacer(Modifier.height(12.dp))
+        Box(contentAlignment = Alignment.TopCenter, modifier = Modifier.height(SPEAK_DOCK_BELOW)) {
+            Text(
+                text = caption,
+                fontSize = 14.5.sp,
+                color = colors.dim,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+        }
+    }
+}
+
+/** On first run the button is as big as the invitation, on a yellow sheet. */
+@Composable
+private fun SpeakSheet(
+    caption: String,
+    enabled: Boolean,
+    onTap: () -> Unit,
+    onPressDown: () -> Unit,
+    onPressUp: (heldMs: Long) -> Unit,
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalYawpColors.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp))
+            .background(colors.zone)
+            .navigationBarsPadding()
+            .height(height),
+    ) {
+        YawpSpeakButton(
+            description = "Speak a note",
+            onClick = onTap,
+            onPressDown = onPressDown,
+            onPressUp = onPressUp,
+            enabled = enabled,
+            size = minOf(172.dp, height * 0.56f),
+            color = if (colors.isDark) colors.sun else colors.star,
+        )
+        Spacer(Modifier.height(22.dp))
+        Text(text = caption, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.ink)
+    }
+}
+
+/** A quiet grey card for the few things that need you, said plainly. */
+@Composable
+private fun DeskCard(title: String, body: String, actions: @Composable RowScope.() -> Unit) {
+    val colors = LocalYawpColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.field)
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Text(text = title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.015).em, color = colors.ink)
         Text(
-            text = buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) { append("Hold to talk") }
-                withStyle(SpanStyle(color = colors.dim)) { append(" · tap to keep going") }
-            },
-            fontSize = 13.sp,
+            text = body,
+            fontSize = 15.sp,
+            lineHeight = 21.sp,
+            color = colors.dim,
+            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            content = actions,
         )
     }
 }
 
+/** A recording that was never turned into text: what it is, that it is safe, and two choices. */
 @Composable
-private fun UnfinishedInlineBanner(
+private fun UnfinishedCard(
     items: List<UnfinishedRecording>,
     onRetry: (UnfinishedRecording) -> Unit,
     onDelete: (UnfinishedRecording) -> Unit,
 ) {
     val colors = LocalYawpColors.current
     val first = items.firstOrNull() ?: return
-    // One quiet line, not a banner: what it is, then two actions in words (DECISIONS.md D38).
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp),
+    val which = "${Formatters.unfinishedTime(first.at)}, ${Formatters.duration(first.seconds)}."
+    DeskCard(
+        title = if (items.size == 1) "One recording isn't written yet" else "${items.size} recordings aren't written yet",
+        body = "${if (items.size == 1) which else "The first: $which"} The sound is safe on this phone.",
     ) {
-        Text(
-            text = if (items.size == 1) {
-                "Unfinished, ${Formatters.duration(first.seconds)}"
-            } else {
-                "${items.size} unfinished recordings"
-            },
-            fontSize = 13.5.sp,
-            color = colors.dim,
-            maxLines = 1,
-        )
-        YawpTextButton(text = "Transcribe", onClick = { onRetry(first) }, fontSize = 13.5.sp)
-        YawpTextButton(text = "Delete", onClick = { onDelete(first) }, color = colors.dim, fontSize = 13.5.sp)
+        YawpTextButton(text = "Try again", onClick = { onRetry(first) }, fontSize = 15.sp)
+        YawpTextButton(text = "Delete", onClick = { onDelete(first) }, color = colors.dim, fontSize = 15.sp)
     }
 }
 
@@ -676,30 +732,24 @@ private fun UnfinishedInlineBanner(
 private fun DayHeadingRow(title: String, subtitle: String) {
     val colors = LocalYawpColors.current
     Row(
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 30.dp, bottom = 4.dp),
+            .padding(top = 28.dp, bottom = 8.dp),
     ) {
         Text(
             text = title,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.08.emOrSp(),
-            color = colors.dim,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.04).em,
+            color = colors.ink,
+            modifier = Modifier.alignByBaseline(),
         )
         if (subtitle.isNotEmpty()) {
-            Text(
-                text = subtitle,
-                fontSize = 11.5.sp,
-                color = colors.dim,
-            )
+            Text(text = subtitle, fontSize = 14.sp, color = colors.dim, modifier = Modifier.alignByBaseline())
         }
     }
 }
-
-private fun Double.emOrSp() = (this * 11.5).sp
 
 @Composable
 private fun DictationRow(
@@ -743,28 +793,27 @@ private fun DictationRow(
                 )
                 .padding(vertical = 12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${Formatters.clock(item.at)} · ${Formatters.duration(item.seconds)}",
-                    style = TextStyle(fontSize = 12.sp, color = colors.dim, fontFeatureSettings = "tnum"),
-                )
-                if (item.starred) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        painter = painterResource(R.drawable.ic_star_filled),
-                        contentDescription = "Starred",
-                        tint = colors.coral,
-                        modifier = Modifier.size(11.dp),
-                    )
-                }
-            }
             Text(
                 text = annotated ?: AnnotatedString(item.text),
-                fontFamily = NewsreaderFontFamily,
-                fontSize = 18.sp,
-                lineHeight = 27.sp,
+                fontSize = 17.sp,
+                lineHeight = 25.sp,
+                letterSpacing = (-0.005).em,
                 color = colors.ink,
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val small = TextStyle(
+                    fontFamily = AlbertSans,
+                    fontSize = 13.5.sp,
+                    color = colors.dim,
+                    fontFeatureSettings = "tnum",
+                )
+                Text(text = Formatters.clock(item.at), style = small)
+                Text(text = Formatters.duration(item.seconds), style = small)
+                if (item.starred) YawpStarDot()
+            }
         }
         // A long press shows the entry's actions as words under it, not a floating menu.
         AnimatedVisibility(visible = actionsOpen) {
@@ -780,7 +829,7 @@ private fun DictationRow(
                 )
                 YawpTextButton(
                     text = "Delete",
-                    color = colors.coralText,
+                    color = colors.warn,
                     onClick = { actionsOpen = false; onDelete() },
                 )
                 Spacer(Modifier.weight(1f))
@@ -809,11 +858,10 @@ internal fun ExportFormatDialog(
     }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (colors.isDark) colors.field else colors.paper,
+        containerColor = colors.dialog,
         title = {
             Text(
                 text = "Export ${Formatters.plural(itemCount, "dictation")}",
-                fontFamily = NewsreaderFontFamily,
                 fontSize = 22.sp,
                 color = colors.ink,
             )

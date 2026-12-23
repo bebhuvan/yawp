@@ -123,6 +123,10 @@ def main():
         DRAWABLE / "ic_launcher_foreground.xml": vector(108, outline(12, 108, 0.56), INK),
         DRAWABLE / "ic_launcher_monochrome.xml": vector(108, outline(12, 108, 0.56), "#ff000000"),
         DRAWABLE / "ic_yawp_mark.xml": vector(24, outline(13, 24, 0.98), INK),
+        DRAWABLE / "ic_stop.xml": vector(24, tile(24, 4.0), INK).replace(
+            "<path", '<group android:pivotX="12" android:pivotY="12" android:rotation="-7"\n'
+            '        android:scaleX="0.75" android:scaleY="0.75">\n    <path', 1
+        ).replace("Z\" />", "Z\" />\n    </group>"),
     }
     for path, content in files.items():
         path.write_text(content, encoding="utf-8")
