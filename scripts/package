@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Builds the Linux release: one archive with both programs, their desktop files and an
+# installer, and its checksum, in target/package/.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+name="yawp-$version-linux-x86_64"
+out=target/package
+cargo build --release --locked
+rm -rf "$out"
+install -Dm755 -t "$out/$name" target/release/yawp target/release/yawp-ctl scripts/install
+install -Dm644 -t "$out/$name" dist/* LICENSE THIRD-PARTY.md README.md
+install -Dm644 -t "$out/$name" linux/src/ui/fonts/OFL.txt
+tar -C "$out" -czf "$out/$name.tar.gz" "$name"
+rm -r "${out:?}/$name"
+(cd "$out" && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
+echo "$out/$name.tar.gz"

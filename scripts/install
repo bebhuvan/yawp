@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Installs yawp for the current user, from an unpacked release or a finished build.
+# Nothing is written outside ~/.local.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+if [[ -x $here/yawp ]]; then
+    programs=$here dist=$here
+else
+    programs=$here/../target/release dist=$here/../dist
+fi
+id=io.github.bebhuvan.Yawp
+bin=$HOME/.local/bin share=${XDG_DATA_HOME:-$HOME/.local/share}
+
+install -Dm755 -t "$bin" "$programs/yawp" "$programs/yawp-ctl"
+install -Dm644 -t "$share/applications" "$dist/$id.desktop"
+install -Dm644 -t "$share/icons/hicolor/scalable/apps" "$dist/$id.svg"
+
+echo "Installed. Open yawp from your app launcher."
+for tool in wtype wl-copy; do
+    command -v "$tool" >/dev/null || echo "Missing: $tool. yawp needs wtype and wl-clipboard to type."
+done
+case ":$PATH:" in
+*":$bin:"*) ;;
+*) echo "Note: $bin is not in your PATH, so shortcuts need the full path: $bin/yawp-ctl" ;;
+esac

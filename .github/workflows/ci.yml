@@ -34,3 +34,14 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       - run: gitleaks git --redact --no-banner
       - run: scripts/verify
+
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: android/scripts/fetch-engine
+      # The runner image carries the Android SDK and JDK 21.
+      - working-directory: android
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew testDebugUnitTest lintDebug assembleRelease --max-workers=2

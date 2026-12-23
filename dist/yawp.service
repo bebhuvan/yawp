@@ -3,7 +3,9 @@
 # systemctl --user enable --now yawp
 [Unit]
 Description=yawp voice typing
-After=pipewire.service
+# Starts once the desktop is up, and stops with it.
+After=graphical-session.target pipewire.service
+PartOf=graphical-session.target
 
 [Service]
 ExecStart=%h/.local/bin/yawp daemon

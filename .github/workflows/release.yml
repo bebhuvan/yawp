@@ -1,0 +1,38 @@
+# Pushing a tag such as v1.0.0 builds the Linux app and puts it in a draft release.
+# A person adds the Android app, signed with a key that never leaves their computer,
+# and publishes it (README.md, "Release").
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 # 2026-11-24
+    permissions:
+      contents: write # to create the draft release
+    steps:
+      - name: Build tools and system libraries
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            ca-certificates curl git bzip2 build-essential pkg-config clang libclang-dev \
+            rustup gh libpipewire-0.3-dev libasound2-dev \
+            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          rustup toolchain install
+          scripts/fetch sherpa-onnx-lib
+          scripts/package
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --notes-file CHANGELOG.md target/package/*
