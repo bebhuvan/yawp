@@ -252,6 +252,7 @@ fn config(settings: &Settings) -> Config {
         model: settings.model.clone(),
         threads: settings.threads,
         pause_seconds: settings.pause_seconds,
+        vocabulary: settings.vocabulary.clone(),
     }
 }
 
@@ -618,6 +619,7 @@ impl App {
                     None => self.toast(&message),
                 }
             }
+            Event::Notice(message) => self.toast(&message),
             Event::Show => self.show_window(),
         }
     }

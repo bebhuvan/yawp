@@ -452,7 +452,7 @@ mod tests {
             std::env::var("YAWP_MODELS").map_err(|_| "set YAWP_MODELS to models dir")?,
         );
         let engine =
-            Engine::load(&models.join("parakeet-110m"), 4).map_err(|e| e.to_string())?;
+            Engine::load(&models.join("parakeet-110m"), 4, &[]).map_err(|e| e.to_string())?;
         let mut detector = PhraseDetector::load(
             &models.join("silero-vad/silero_vad.onnx"),
             PhraseRules::default(),

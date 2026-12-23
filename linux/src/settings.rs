@@ -32,7 +32,8 @@ pub struct Settings {
     pub appearance: Appearance,
     /// Words the model gets wrong, and what to write instead.
     pub replacements: Vec<Replacement>,
-    /// Personal vocabulary (names, places, terms) shared with Auto-clean.
+    /// Personal vocabulary (names, places, terms) the speech model listens for
+    /// and Auto-clean spells right.
     pub vocabulary: Vec<String>,
     /// Automatically clean finished dictations with the configured AI backend.
     pub auto_clean: bool,
@@ -162,12 +163,13 @@ impl Settings {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e),
         };
-        let settings: Self = serde_json::from_str(&text).map_err(|e| {
+        let mut settings: Self = serde_json::from_str(&text).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("{}: {e}", path.display()),
             )
         })?;
+        settings.replace_retired_model();
         settings.check().map_err(|problem| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -183,6 +185,19 @@ impl Settings {
         let mut json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         json.push('\n');
         save::replace(path, json.as_bytes())
+    }
+
+    /// The first default clean-up model was withdrawn by its provider in 2026 and
+    /// now answers every request with an error.
+    fn replace_retired_model(&mut self) {
+        if let TransformBackend::OpenAiCompatible {
+            base_url, model, ..
+        } = &mut self.transform
+            && base_url.contains("openrouter.ai")
+            && model == "google/gemini-2.5-flash"
+        {
+            transform::DEFAULT_MODEL.clone_into(model);
+        }
     }
 
     fn check(&self) -> Result<(), String> {
@@ -222,6 +237,18 @@ mod tests {
 
     fn temp(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("yawp-settings-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn a_retired_clean_up_model_is_replaced_on_loading() -> io::Result<()> {
+        let path = temp("retired.json");
+        let mut old = Settings::default();
+        if let TransformBackend::OpenAiCompatible { model, .. } = &mut old.transform {
+            *model = "google/gemini-2.5-flash".into();
+        }
+        old.save(&path)?;
+        assert_eq!(Settings::load(&path)?, Settings::default());
+        fs::remove_file(path)
     }
 
     #[test]

@@ -734,11 +734,19 @@ fn initial_transform_fields(
         crate::transform::TransformBackend::Cli { command } => (
             true,
             String::from("https://openrouter.ai/api/v1"),
-            String::from("google/gemini-2.5-flash"),
+            String::from(crate::transform::DEFAULT_MODEL),
             String::from("$OPENROUTER_API_KEY"),
             command.clone(),
         ),
     }
+}
+
+fn text_row(title: &str, text: &str, visible: bool) -> adw::EntryRow {
+    adw::EntryRow::builder()
+        .title(title)
+        .text(text)
+        .visible(visible)
+        .build()
 }
 
 fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
@@ -779,26 +787,10 @@ fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         ]))
         .visible(!is_cli)
         .build();
-    let base_url = adw::EntryRow::builder()
-        .title("Base URL")
-        .text(&init_url)
-        .visible(!is_cli)
-        .build();
-    let model = adw::EntryRow::builder()
-        .title("Model")
-        .text(&init_model)
-        .visible(!is_cli)
-        .build();
-    let api_key = adw::EntryRow::builder()
-        .title("API key or $ENV_VAR")
-        .text(&init_key)
-        .visible(!is_cli)
-        .build();
-    let cli_cmd = adw::EntryRow::builder()
-        .title("CLI command ($YAWP_INSTRUCTION)")
-        .text(&init_cmd)
-        .visible(is_cli)
-        .build();
+    let base_url = text_row("Base URL", &init_url, !is_cli);
+    let model = text_row("Model", &init_model, !is_cli);
+    let api_key = text_row("API key or $ENV_VAR", &init_key, !is_cli);
+    let cli_cmd = text_row("CLI command ($YAWP_INSTRUCTION)", &init_cmd, is_cli);
 
     attach_model_fetcher(app, &base_url, &api_key, &model);
     attach_provider_presets(&provider_row, &base_url, &api_key, &model);
@@ -843,13 +835,11 @@ fn ai_polish_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
     let f = save_backend.clone();
     api_key.connect_changed(move |_| f());
     cli_cmd.connect_changed(move |_| save_backend());
-
     ai_group.add(&mode_row);
     ai_group.add(&provider_row);
-    ai_group.add(&base_url);
-    ai_group.add(&api_key);
-    ai_group.add(&model);
-    ai_group.add(&cli_cmd);
+    for row in [base_url, api_key, model, cli_cmd] {
+        ai_group.add(&row);
+    }
     ai_group
 }
 

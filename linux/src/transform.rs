@@ -5,7 +5,8 @@
 //! - Local CLI pipes (`stdin` -> `stdout`), such as `gemini`, `opencode`,
 //!   `claude`, or `llm`.
 //!
-//! Never runs on the hot path of live voice typing; zero new Rust dependencies.
+//! Polish runs when clicked; Auto-clean, when switched on, after each dictation.
+//! Zero new Rust dependencies.
 
 use std::{
     env,
@@ -13,7 +14,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
@@ -24,8 +25,17 @@ use serde::{Deserialize, Serialize};
 /// Maximum time an external transform may take before being stopped.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Tight timeout for opt-in Auto-clean after dictation stops (falls back to raw text).
-const AUTO_CLEAN_TIMEOUT: Duration = Duration::from_secs(5);
+/// The model a fresh install asks for; also what a retired default becomes.
+pub const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
+
+/// How long Auto-clean may keep the user waiting before the words are typed as
+/// heard. Longer text takes a model longer to write out.
+fn auto_clean_timeout(text: &str) -> Duration {
+    let per_character = Duration::from_millis(5) * u32::try_from(text.len()).unwrap_or(u32::MAX);
+    Duration::from_millis(2500)
+        .saturating_add(per_character)
+        .min(Duration::from_secs(6))
+}
 
 const AUTO_CLEAN_BASE_INSTRUCTION: &str = "You clean up raw speech-to-text transcripts for a voice keyboard. \
      The speaker may use non-US or Indian English accents, proper names, or technical terms \
@@ -67,7 +77,7 @@ impl Default for TransformBackend {
     fn default() -> Self {
         Self::OpenAiCompatible {
             base_url: "https://openrouter.ai/api/v1".into(),
-            model: "google/gemini-2.5-flash".into(),
+            model: DEFAULT_MODEL.into(),
             api_key: "$OPENROUTER_API_KEY".into(),
         }
     }
@@ -190,8 +200,9 @@ pub fn can_auto_clean(backend: &TransformBackend) -> bool {
     }
 }
 
-/// Runs fast Auto-clean on a finished dictation, disabling hidden reasoning on
-/// providers that support it and falling back safely on degenerate replies.
+/// Runs fast Auto-clean on dictated text, over `connection` when one was opened
+/// ahead, disabling hidden reasoning on providers that support it and falling
+/// back safely on degenerate replies.
 ///
 /// # Errors
 /// When the backend is misconfigured, times out, or fails.
@@ -199,29 +210,35 @@ pub fn auto_clean(
     backend: &TransformBackend,
     text: &str,
     vocabulary: &[String],
+    connection: Option<Connection>,
 ) -> io::Result<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Ok(String::new());
     }
     let instruction = build_auto_clean_instruction(vocabulary);
+    let timeout = auto_clean_timeout(trimmed);
     let cleaned = match backend {
         TransformBackend::OpenAiCompatible {
-            base_url,
-            model,
-            api_key,
-        } => run_openai_with_options(
-            base_url,
-            model,
-            api_key,
-            &instruction,
-            trimmed,
-            AUTO_CLEAN_TIMEOUT,
-            Some(0.0),
-            true,
-        )?,
+            base_url, model, ..
+        } => {
+            let payload = build_chat_request_with_options(
+                model.trim(),
+                &instruction,
+                trimmed,
+                &completions_url(base_url)?,
+                Some(0.0),
+                true,
+            )?;
+            let connection = match connection {
+                Some(open) => open,
+                None => Connection::open(backend)?
+                    .ok_or_else(|| io::Error::other("no provider to connect to"))?,
+            };
+            parse_chat_response(&connection.curl.finish(payload.as_bytes(), timeout)?)?
+        }
         TransformBackend::Cli { command } => {
-            run_cli_with_timeout(command, &instruction, trimmed, AUTO_CLEAN_TIMEOUT)?
+            run_cli_with_timeout(command, &instruction, trimmed, timeout)?
         }
     };
     Ok(accept_auto_clean_output(trimmed, cleaned.trim()).to_owned())
@@ -258,35 +275,19 @@ pub fn run(backend: &TransformBackend, instruction: &str, text: &str) -> io::Res
             base_url,
             model,
             api_key,
-        } => run_openai_with_options(
-            base_url,
-            model,
-            api_key,
-            instruction,
-            text,
-            TIMEOUT,
-            None,
-            false,
-        ),
+        } => run_openai(base_url, model, api_key, instruction, text),
         TransformBackend::Cli { command } => {
             run_cli_with_timeout(command, instruction, text, TIMEOUT)
         }
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal helper shared by Polish and fast Auto-clean"
-)]
-fn run_openai_with_options(
+fn run_openai(
     base_url: &str,
     model: &str,
     api_key: &str,
     instruction: &str,
     text: &str,
-    timeout: Duration,
-    temperature: Option<f64>,
-    disable_reasoning: bool,
 ) -> io::Result<String> {
     let endpoint = completions_url(base_url)?;
     let local = is_local_http(&endpoint);
@@ -298,17 +299,10 @@ fn run_openai_with_options(
         ));
     }
 
-    let payload = build_chat_request_with_options(
-        model.trim(),
-        instruction,
-        text,
-        &endpoint,
-        temperature,
-        disable_reasoning,
-    )?;
+    let payload =
+        build_chat_request_with_options(model.trim(), instruction, text, &endpoint, None, false)?;
     let config = SecretConfig::create(&endpoint, key.as_deref())?;
-    let max_time = timeout.as_secs().max(1).to_string();
-    let connect_time = timeout.as_secs().clamp(1, 15).to_string();
+    let max_time = TIMEOUT.as_secs().to_string();
 
     let mut cmd = Command::new("curl");
     cmd.args([
@@ -318,7 +312,7 @@ fn run_openai_with_options(
         "--max-time",
         &max_time,
         "--connect-timeout",
-        &connect_time,
+        "15",
         "--config",
     ])
     .arg(&config.path)
@@ -326,7 +320,7 @@ fn run_openai_with_options(
     if !local {
         cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
     }
-    let output = run_with_stdin_timeout(&mut cmd, payload.as_bytes(), "curl", timeout)?;
+    let output = run_with_stdin_timeout(&mut cmd, payload.as_bytes(), "curl", TIMEOUT)?;
     parse_chat_response(&output)
 }
 
@@ -354,14 +348,14 @@ fn run_cli_with_timeout(
     Ok(trimmed.to_owned())
 }
 
-fn run_with_stdin(cmd: &mut Command, input: &[u8], label: &str) -> io::Result<String> {
+fn run_with_stdin(cmd: &mut Command, input: &[u8], label: &'static str) -> io::Result<String> {
     run_with_stdin_timeout(cmd, input, label, TIMEOUT)
 }
 
 fn run_with_stdin_timeout(
     cmd: &mut Command,
     input: &[u8],
-    label: &str,
+    label: &'static str,
     timeout: Duration,
 ) -> io::Result<String> {
     run_with_stdin_limits(cmd, input, label, timeout, MAX_OUTPUT_BYTES)
@@ -370,90 +364,169 @@ fn run_with_stdin_timeout(
 fn run_with_stdin_limits(
     cmd: &mut Command,
     input: &[u8],
-    label: &str,
+    label: &'static str,
     timeout: Duration,
     max_output_bytes: u64,
 ) -> io::Result<String> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot run {label}: {e}")))?;
+    Running::start(cmd, label, max_output_bytes)?.finish(input, timeout)
+}
 
-    let stdin_pipe = child.stdin.take();
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let payload = input.to_vec();
-    let stdin_thread = thread::spawn(move || -> io::Result<()> {
-        if let Some(mut pipe) = stdin_pipe {
-            pipe.write_all(&payload)?;
-        }
-        Ok(())
-    });
-    let stdout_thread = thread::spawn(move || -> io::Result<Vec<u8>> {
-        let mut buf = Vec::new();
-        if let Some(pipe) = stdout_pipe {
-            pipe.take(max_output_bytes + 1).read_to_end(&mut buf)?;
-        }
-        Ok(buf)
-    });
-    let stderr_thread = thread::spawn(move || -> io::Result<Vec<u8>> {
-        let mut buf = Vec::new();
-        if let Some(pipe) = stderr_pipe {
-            pipe.take(MAX_STDERR_BYTES).read_to_end(&mut buf)?;
-        }
-        Ok(buf)
-    });
+type Reader = thread::JoinHandle<io::Result<Vec<u8>>>;
 
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() > timeout {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other(format!(
-                "{label} timed out after {} s",
-                timeout.as_secs()
-            )));
-        }
-        thread::sleep(Duration::from_millis(10));
-    };
+/// A started program that has not been given its input yet. Dropping it stops it.
+#[derive(Debug)]
+struct Running {
+    child: Child,
+    label: &'static str,
+    max_output_bytes: u64,
+    /// Taken when the output is collected.
+    readers: Option<(Reader, Reader)>,
+}
 
-    let stdin_res = stdin_thread
-        .join()
-        .unwrap_or_else(|_| Err(io::Error::other("stdin writer panicked")));
-    let stdout = stdout_thread
-        .join()
-        .unwrap_or_else(|_| Err(io::Error::other("stdout reader panicked")))?;
-    let stderr = stderr_thread
-        .join()
-        .unwrap_or_else(|_| Err(io::Error::other("stderr reader panicked")))?;
-
-    if stdout.len() as u64 > max_output_bytes {
-        return Err(io::Error::other(format!("{label} output exceeded limit")));
+impl Running {
+    fn start(cmd: &mut Command, label: &'static str, max_output_bytes: u64) -> io::Result<Self> {
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| io::Error::new(e.kind(), format!("cannot run {label}: {e}")))?;
+        let readers = Some((
+            read_in_background(child.stdout.take(), max_output_bytes + 1),
+            read_in_background(child.stderr.take(), MAX_STDERR_BYTES),
+        ));
+        Ok(Self {
+            child,
+            label,
+            max_output_bytes,
+            readers,
+        })
     }
-    if !status.success() {
-        let err = String::from_utf8_lossy(&stderr);
-        let body = String::from_utf8_lossy(&stdout);
-        let detail = if err.trim().is_empty() {
-            body.trim()
-        } else {
-            err.trim()
+
+    /// Sends `input`, waits at most `timeout` and returns the program's output.
+    fn finish(mut self, input: &[u8], timeout: Duration) -> io::Result<String> {
+        let label = self.label;
+        let stdin_pipe = self.child.stdin.take();
+        let payload = input.to_vec();
+        let stdin_thread = thread::spawn(move || -> io::Result<()> {
+            if let Some(mut pipe) = stdin_pipe {
+                pipe.write_all(&payload)?;
+            }
+            Ok(())
+        });
+
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = self.child.try_wait()? {
+                break status;
+            }
+            if started.elapsed() > timeout {
+                return Err(io::Error::other(format!(
+                    "{label} timed out after {:.1} s",
+                    timeout.as_secs_f32()
+                )));
+            }
+            thread::sleep(Duration::from_millis(10));
         };
-        return Err(io::Error::other(format!("{label} failed: {detail}")));
+
+        let stdin_res = stdin_thread
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("stdin writer panicked")));
+        let Some((stdout, stderr)) = self.readers.take() else {
+            return Err(io::Error::other(format!("{label} was already read")));
+        };
+        let stdout = stdout
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("stdout reader panicked")))?;
+        let stderr = stderr
+            .join()
+            .unwrap_or_else(|_| Err(io::Error::other("stderr reader panicked")))?;
+
+        if stdout.len() as u64 > self.max_output_bytes {
+            return Err(io::Error::other(format!("{label} output exceeded limit")));
+        }
+        if !status.success() {
+            let err = String::from_utf8_lossy(&stderr);
+            let body = String::from_utf8_lossy(&stdout);
+            let detail = if err.trim().is_empty() {
+                body.trim()
+            } else {
+                err.trim()
+            };
+            return Err(io::Error::other(format!("{label} failed: {detail}")));
+        }
+        if let Err(e) = stdin_res
+            && e.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(e);
+        }
+        Ok(String::from_utf8_lossy(&stdout).into_owned())
     }
-    if let Err(e) = stdin_res
-        && e.kind() != io::ErrorKind::BrokenPipe
-    {
-        return Err(e);
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Already finished in the ordinary case, when both calls do nothing.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+fn read_in_background(pipe: Option<impl Read + Send + 'static>, limit: u64) -> Reader {
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = pipe {
+            pipe.take(limit).read_to_end(&mut buf)?;
+        }
+        Ok(buf)
+    })
+}
+
+/// A request opened before its text is known, so the secure connection (a few
+/// milliseconds, but sometimes a second) is ready by the time decoding is done.
+/// Dropping it closes the connection with nothing sent.
+#[derive(Debug)]
+pub struct Connection {
+    curl: Running,
+    /// Read by curl as it starts; removed when the request is over.
+    _config: SecretConfig,
+}
+
+impl Connection {
+    /// Starts connecting to `backend`; `None` for a local command, which has
+    /// nothing to connect to.
+    ///
+    /// # Errors
+    /// When the backend is misconfigured or curl cannot be started.
+    pub fn open(backend: &TransformBackend) -> io::Result<Option<Self>> {
+        let TransformBackend::OpenAiCompatible {
+            base_url, api_key, ..
+        } = backend
+        else {
+            return Ok(None);
+        };
+        let endpoint = completions_url(base_url)?;
+        let config = SecretConfig::create(&endpoint, resolve_secret(api_key)?.as_deref())?;
+        let mut cmd = Command::new("curl");
+        cmd.args(["--silent", "--show-error", "--fail-with-body"])
+            // Uploading from stdin connects first and reads the body when it comes;
+            // `--data-binary @-` would wait for the body before connecting.
+            .args(["--request", "POST", "--upload-file", "-"])
+            .args(["--header", "Expect:"])
+            .arg("--config")
+            .arg(&config.path);
+        if !is_local_http(&endpoint) {
+            cmd.args(["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]);
+        }
+        Ok(Some(Self {
+            curl: Running::start(&mut cmd, "curl", MAX_OUTPUT_BYTES)?,
+            _config: config,
+        }))
+    }
 }
 
 /// Temporary `0600` curl config file so API keys never appear in `/proc/cmdline`.
+#[derive(Debug)]
 struct SecretConfig {
     path: PathBuf,
 }
@@ -782,6 +855,60 @@ mod tests {
             accept_auto_clean_output("hi jaminin", "Hi Gemini."),
             "Hi Gemini."
         );
+        Ok(())
+    }
+
+    #[test]
+    fn auto_clean_waits_longer_for_longer_text_but_never_long() {
+        assert_eq!(auto_clean_timeout("").as_millis(), 2500);
+        assert_eq!(auto_clean_timeout(&"a".repeat(200)).as_millis(), 3500);
+        assert_eq!(auto_clean_timeout(&"a".repeat(9000)).as_secs(), 6);
+    }
+
+    #[test]
+    fn connects_before_the_text_is_known_and_sends_it_once() -> io::Result<()> {
+        use std::{
+            io::{BufRead, BufReader},
+            net::TcpListener,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let backend = TransformBackend::OpenAiCompatible {
+            base_url: format!("http://{}/v1", listener.local_addr()?),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let connection = Connection::open(&backend)?;
+        // Accepting here, before any text exists, is what is being tested.
+        let (mut stream, _) = listener.accept()?;
+        let server = thread::spawn(move || -> io::Result<String> {
+            let mut lines = BufReader::new(stream.try_clone()?).lines();
+            let mut request = String::new();
+            // The body comes in chunks; one of length 0 ends it.
+            while let Some(line) = lines.next().transpose()? {
+                request.push_str(&line);
+                request.push('\n');
+                if line == "0" {
+                    break;
+                }
+            }
+            let reply = r#"{"choices":[{"message":{"content":"Hello."}}]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            )?;
+            Ok(request)
+        });
+        assert_eq!(auto_clean(&backend, "um hello", &[], connection)?, "Hello.");
+        let request = server
+            .join()
+            .map_err(|_| io::Error::other("server panicked"))??;
+        assert!(
+            request.starts_with("POST /v1/chat/completions"),
+            "{request}"
+        );
+        assert_eq!(request.matches("um hello").count(), 1, "{request}");
         Ok(())
     }
 

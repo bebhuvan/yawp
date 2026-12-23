@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fmt, fs, io,
     path::{Path, PathBuf},
 };
@@ -17,7 +18,15 @@ pub const SAMPLE_RATE: u32 = 16_000;
 /// A loaded speech model, kept in memory so each dictation pays only for decoding.
 pub struct Engine {
     recognizer: OfflineRecognizer,
+    /// The personal vocabulary in the engine's `A/B/C` form; `None` when empty
+    /// or when the model family cannot be told what to listen for.
+    hotwords: Option<String>,
 }
+
+/// How strongly a vocabulary term is favoured. Measured in DECISIONS.md D43.
+const HOTWORDS_SCORE: f32 = 1.5;
+/// Alternatives kept open while decoding with a vocabulary (the engine's default).
+const BEAM: i32 = 4;
 
 impl fmt::Debug for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -35,6 +44,11 @@ pub enum EngineError {
     /// The model is of a family yawp does not load.
     UnknownFamily(String),
     MissingFile(PathBuf),
+    /// The word pieces the personal vocabulary needs could not be written.
+    Vocabulary {
+        path: PathBuf,
+        source: io::Error,
+    },
     /// The engine refused the model files; its own reason went to stderr.
     Rejected(PathBuf),
     /// The engine produced no readable result for an utterance.
@@ -51,6 +65,11 @@ impl fmt::Display for EngineError {
             ),
             Self::UnknownFamily(kind) => write!(f, "not a speech model yawp can load: '{kind}'"),
             Self::MissingFile(path) => write!(f, "model file missing: {}", path.display()),
+            Self::Vocabulary { path, source } => write!(
+                f,
+                "could not prepare your vocabulary at {} ({source})",
+                path.display()
+            ),
             Self::Rejected(dir) => write!(f, "the engine could not load {}", dir.display()),
             Self::NoResult => f.write_str("the engine returned no result"),
         }
@@ -61,15 +80,20 @@ impl std::error::Error for EngineError {}
 
 impl Engine {
     /// Loads the model in `dir`, as laid out by `scripts/fetch` or placed by
-    /// the user with a `kind` file.
+    /// the user with a `kind` file. `vocabulary` holds names and terms to listen
+    /// for; only transducers (the Parakeet models) can use it, others ignore it.
     ///
     /// # Errors
     /// When the model is not fully installed or the engine rejects its files.
-    pub fn load(dir: &Path, threads: u16) -> Result<Self, EngineError> {
-        let config = build_config(dir, threads)?;
+    pub fn load(dir: &Path, threads: u16, vocabulary: &[String]) -> Result<Self, EngineError> {
+        let mut config = build_config(dir, threads)?;
+        let hotwords = listen_for(&mut config, dir, vocabulary)?;
         let recognizer =
             OfflineRecognizer::create(&config).ok_or_else(|| EngineError::Rejected(dir.into()))?;
-        Ok(Self { recognizer })
+        Ok(Self {
+            recognizer,
+            hotwords,
+        })
     }
 
     /// Transcribes 16 kHz mono samples in `[-1, 1]`.
@@ -77,7 +101,10 @@ impl Engine {
     /// # Errors
     /// When the engine produces no readable result.
     pub fn transcribe(&self, samples: &[f32]) -> Result<String, EngineError> {
-        let stream = self.recognizer.create_stream();
+        let stream = match &self.hotwords {
+            Some(hotwords) => self.recognizer.create_stream_with_hotwords(hotwords),
+            None => self.recognizer.create_stream(),
+        };
         stream.accept_waveform(SAMPLE_RATE.cast_signed(), samples);
         self.recognizer.decode(&stream);
         stream
@@ -85,6 +112,81 @@ impl Engine {
             .map(|result| result.text)
             .ok_or(EngineError::NoResult)
     }
+}
+
+/// Sets `config` up to favour `vocabulary` and returns the terms in the engine's
+/// form, or `None` (leaving the faster greedy decoding) when there is nothing to do.
+fn listen_for(
+    config: &mut OfflineRecognizerConfig,
+    dir: &Path,
+    vocabulary: &[String],
+) -> Result<Option<String>, EngineError> {
+    if config.model_config.transducer.encoder.is_none() {
+        return Ok(None);
+    }
+    let path = dir.join("tokens.txt");
+    let tokens = fs::read_to_string(&path).map_err(|_| EngineError::MissingFile(path))?;
+    let Some(hotwords) = hotwords(vocabulary, &tokens) else {
+        return Ok(None);
+    };
+    let pieces = dir.join("bpe.vocab");
+    write_pieces(&pieces, &tokens).map_err(|source| EngineError::Vocabulary {
+        path: pieces.clone(),
+        source,
+    })?;
+    config.decoding_method = Some("modified_beam_search".into());
+    config.max_active_paths = BEAM;
+    config.hotwords_score = HOTWORDS_SCORE;
+    config.model_config.modeling_unit = Some("bpe".into());
+    config.model_config.bpe_vocab = Some(pieces.to_string_lossy().into_owned());
+    Ok(Some(hotwords))
+}
+
+/// Joins the terms the model can spell with `/`. A term holding a letter the
+/// model has no token for (Devanagari in an English model) is left out, as are
+/// words starting with `:`, `#` or `@`, which the engine reads as options.
+fn hotwords(vocabulary: &[String], tokens: &str) -> Option<String> {
+    let letters: HashSet<char> = tokens
+        .lines()
+        .filter_map(|line| line.rsplit_once(' '))
+        .flat_map(|(piece, _)| piece.chars())
+        .collect();
+    let mut terms: Vec<String> = Vec::new();
+    for term in vocabulary {
+        let term = term.split_whitespace().collect::<Vec<_>>().join(" ");
+        let spellable = term
+            .chars()
+            .all(|c| c == ' ' || (c != '/' && letters.contains(&c)));
+        let option = term
+            .split(' ')
+            .any(|word| word.starts_with([':', '#', '@']));
+        if !term.is_empty() && spellable && !option && !terms.contains(&term) {
+            terms.push(term);
+        }
+    }
+    (!terms.is_empty()).then(|| terms.join("/"))
+}
+
+/// Writes the model's word pieces in the form the engine splits hotwords with.
+/// `SentencePiece` scores a BPE piece by its rank, and `tokens.txt` lists the
+/// pieces in rank order, so the score is the negated index.
+fn write_pieces(path: &Path, tokens: &str) -> io::Result<()> {
+    let mut pieces = String::with_capacity(tokens.len() + tokens.lines().count());
+    for line in tokens.lines() {
+        if let Some((piece, index)) = line.rsplit_once(' ') {
+            pieces.push_str(piece);
+            pieces.push_str("\t-");
+            pieces.push_str(index);
+            pieces.push('\n');
+        }
+    }
+    if fs::read_to_string(path).is_ok_and(|existing| existing == pieces) {
+        return Ok(());
+    }
+    // In one step, so a second yawp loading the same model never reads half a file.
+    let partial = path.with_extension(format!("vocab.{}", std::process::id()));
+    fs::write(&partial, pieces)?;
+    fs::rename(&partial, path)
 }
 
 /// Builds a `sherpa-onnx` recognizer config from a model directory's `kind`
@@ -249,6 +351,52 @@ mod tests {
 
     fn touch(dir: &Path, name: &str, content: &str) -> io::Result<()> {
         fs::write(dir.join(name), content)
+    }
+
+    const TOKENS: &str = "<unk> 0\n▁Bh 1\nuvan 2\nB 3\nh 4\nu 5\nv 6\na 7\nn 8\n: 9\n";
+
+    #[test]
+    fn hotwords_keep_only_what_the_model_can_spell() {
+        let terms = |list: &[&str]| {
+            let list: Vec<String> = list.iter().map(|&t| t.into()).collect();
+            hotwords(&list, TOKENS)
+        };
+        assert_eq!(
+            terms(&[" Bhuvan ", "Bhuvan", "भुवन", "a/b", ":a", "Bhuvan  Ban", ""]),
+            Some("Bhuvan/Bhuvan Ban".into())
+        );
+        assert_eq!(terms(&["भुवन"]), None);
+        assert_eq!(terms(&[]), None);
+    }
+
+    #[test]
+    fn vocabulary_turns_on_beam_search_for_transducers_only()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp_dir("vocabulary")?;
+        touch(&dir, "tokens.txt", TOKENS)?;
+        let names = ["Bhuvan".to_owned()];
+
+        let mut whisper = OfflineRecognizerConfig::default();
+        assert_eq!(listen_for(&mut whisper, &dir, &names)?, None);
+
+        let mut parakeet = OfflineRecognizerConfig::default();
+        parakeet.model_config.transducer.encoder = Some("encoder".into());
+        let greedy = parakeet.decoding_method.clone();
+        assert_eq!(listen_for(&mut parakeet, &dir, &[])?, None);
+        assert_eq!(parakeet.decoding_method, greedy);
+
+        assert_eq!(
+            listen_for(&mut parakeet, &dir, &names)?.as_deref(),
+            Some("Bhuvan")
+        );
+        assert_eq!(
+            parakeet.decoding_method.as_deref(),
+            Some("modified_beam_search")
+        );
+        let pieces = fs::read_to_string(dir.join("bpe.vocab"))?;
+        assert!(pieces.starts_with("<unk>\t-0\n▁Bh\t-1\n"), "{pieces}");
+        fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]

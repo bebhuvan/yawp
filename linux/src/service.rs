@@ -33,6 +33,7 @@ use yawp_core::{
 use crate::{
     app::now,
     capture,
+    clean::EarlyClean,
     control::{self, Command},
     models, paths,
     transform::{self, TransformBackend},
@@ -71,6 +72,8 @@ pub enum Event {
     /// A failed dictation's audio was kept here; the failure follows.
     Kept(PathBuf),
     Failed(String),
+    /// Something to tell the user that did not stop the dictation.
+    Notice(String),
     /// A client asked to open the window.
     Show,
 }
@@ -101,6 +104,8 @@ pub struct Config {
     pub model: String,
     pub threads: u16,
     pub pause_seconds: f32,
+    /// Names and terms the speech model should listen for.
+    pub vocabulary: Vec<String>,
 }
 
 /// Settings for opt-in AI Auto-clean after local transcription finishes.
@@ -109,6 +114,13 @@ pub struct AutoCleanOptions {
     pub enabled: bool,
     pub backend: TransformBackend,
     pub vocabulary: Vec<String>,
+}
+
+impl AutoCleanOptions {
+    /// Whether it is switched on and has somewhere to send text.
+    pub fn active(&self) -> bool {
+        self.enabled && transform::can_auto_clean(&self.backend)
+    }
 }
 
 enum Job {
@@ -644,8 +656,12 @@ fn load(config: &Config) -> Result<Loaded, String> {
             config.model
         ));
     }
-    let engine =
-        Engine::load(&models_dir.join(&config.model), config.threads).map_err(|e| e.to_string())?;
+    let engine = Engine::load(
+        &models_dir.join(&config.model),
+        config.threads,
+        &config.vocabulary,
+    )
+    .map_err(|e| e.to_string())?;
     let detector = detector(config)?;
     // The first decode pays one-off setup inside the engine; pay it now, not on
     // the user's first dictation. A model that cannot decode silence is broken.
@@ -686,6 +702,7 @@ fn configure(
     if let Some(l) = loaded.as_mut()
         && l.config.model == config.model
         && l.config.threads == config.threads
+        && l.config.vocabulary == config.vocabulary
     {
         if l.config != config {
             match detector(&config) {
@@ -735,6 +752,8 @@ fn transcribe(
         spoken_commands: true,
         drop_fillers: false,
         auto_clean: AutoCleanOptions::default(),
+        early: EarlyClean::default(),
+        clean_problem: None,
     };
     for job in inbox {
         transcriber.handle(job);
@@ -757,6 +776,10 @@ struct Transcriber<'a> {
     spoken_commands: bool,
     drop_fillers: bool,
     auto_clean: AutoCleanOptions,
+    /// Sentences of the recording in progress already being cleaned.
+    early: EarlyClean,
+    /// Why Auto-clean last failed, so the same reason is not shown every time.
+    clean_problem: Option<String>,
 }
 
 impl Transcriber<'_> {
@@ -774,6 +797,7 @@ impl Transcriber<'_> {
                     spool.discard();
                 }
                 self.fault = None;
+                self.early = EarlyClean::default();
                 let started = if let Some(l) = self.loaded.as_mut() {
                     self.live = Some(Live::begin(&mut l.detector));
                     self.spool = paths::unfinished()
@@ -848,6 +872,10 @@ impl Transcriber<'_> {
         }
         let before = dictation.samples();
         dictation.feed(&l.engine, &mut l.detector, piece);
+        self.early
+            .hear(dictation.settled(), &self.auto_clean, |text| {
+                tidy_text(text, &self.words, self.spoken_commands, self.drop_fillers)
+            });
         if before < max_samples && dictation.samples() >= max_samples {
             eprintln!("yawp: recording reached its time limit; stopping it");
             // Through the socket like any client, so it is ordered with
@@ -874,22 +902,35 @@ impl Transcriber<'_> {
             return Err("no dictation was in progress".into());
         };
         let samples = dictation.samples();
-        let words = &self.words;
-        let spoken_commands = self.spoken_commands;
-        let drop_fillers = self.drop_fillers;
-        let auto_clean = &self.auto_clean;
+        // Connecting overlaps with the last of the decoding.
+        let connection = if self.auto_clean.active() && self.fault.is_none() {
+            transform::Connection::open(&self.auto_clean.backend)
+                .map_err(|e| eprintln!("yawp: could not connect for auto-clean early: {e}"))
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let started = Instant::now();
         let result = match (self.fault.take(), self.loaded.as_mut()) {
             (Some(fault), _) => Err(fault),
             (None, Some(l)) => dictation
                 .finish(&l.engine, &mut l.detector)
-                .map(|text| {
-                    let text = tidy_text(&text, words, spoken_commands, drop_fillers);
-                    let text = apply_auto_clean(text, auto_clean);
-                    (text, samples, l.config.model.clone())
-                })
+                .map(|text| (text, l.config.model.clone()))
                 .map_err(|e| e.to_string()),
             (None, None) => Err("no model is loaded".into()),
         };
+        let decoded = started.elapsed();
+        let tidying = Instant::now();
+        let result = result.map(|(text, model)| {
+            let text = self.polish(&text, connection);
+            eprintln!(
+                "yawp: decoded in {} ms, tidied in {} ms",
+                decoded.as_millis(),
+                tidying.elapsed().as_millis()
+            );
+            (text, samples, model)
+        });
         let final_result = result.map_err(|why| self.keep(why, &dictation.into_audio()));
         // Remove the live spool only after we have either finished text or a
         // saved WAV in unfinished/.
@@ -897,6 +938,25 @@ impl Transcriber<'_> {
             spool.discard();
         }
         final_result
+    }
+
+    /// Tidies a finished dictation and, when switched on, auto-cleans it. If that
+    /// fails the words stay as heard, and the user is told why once.
+    fn polish(&mut self, text: &str, connection: Option<transform::Connection>) -> String {
+        let text = tidy_text(text, &self.words, self.spoken_commands, self.drop_fillers);
+        let cleaned = std::mem::take(&mut self.early).finish(&text, &self.auto_clean, connection);
+        if let Some(why) = &cleaned.problem
+            && cleaned.problem != self.clean_problem
+        {
+            emit(
+                self.events,
+                Event::Notice(format!(
+                    "Auto-clean didn't work, so your words are as heard ({why})"
+                )),
+            );
+        }
+        self.clean_problem = cleaned.problem;
+        cleaned.text
     }
 
     /// Keeps a failed dictation's audio and says so in the message. Under half
@@ -924,10 +984,6 @@ impl Transcriber<'_> {
             );
             return;
         }
-        let words = &self.words;
-        let spoken_commands = self.spoken_commands;
-        let drop_fillers = self.drop_fillers;
-        let auto_clean = &self.auto_clean;
         let Some(l) = self.loaded.as_mut() else {
             emit(
                 self.events,
@@ -941,12 +997,11 @@ impl Transcriber<'_> {
                 live.feed(&l.engine, &mut l.detector, piece);
             }
             live.finish(&l.engine, &mut l.detector)
-                .map(|text| {
-                    let text = tidy_text(&text, words, spoken_commands, drop_fillers);
-                    (apply_auto_clean(text, auto_clean), audio.len())
-                })
+                .map(|text| (text, audio.len()))
                 .map_err(|e| e.to_string())
         });
+        let model = l.config.model.clone();
+        let decoded = decoded.map(|(text, samples)| (self.polish(&text, None), samples));
         match decoded {
             Ok((text, samples)) => {
                 #[expect(
@@ -959,7 +1014,7 @@ impl Transcriber<'_> {
                     Event::Finished {
                         text: text.trim().to_owned(),
                         seconds,
-                        model: l.config.model.clone(),
+                        model,
                         outcome: Outcome::Recovered(path.to_owned()),
                     },
                 );
@@ -970,23 +1025,6 @@ impl Transcriber<'_> {
                     "Trying the recording again failed ({why}). It is still kept."
                 )),
             ),
-        }
-    }
-}
-
-fn apply_auto_clean(local_text: String, options: &AutoCleanOptions) -> String {
-    if !options.enabled
-        || local_text.trim().is_empty()
-        || !transform::can_auto_clean(&options.backend)
-    {
-        return local_text;
-    }
-    match transform::auto_clean(&options.backend, &local_text, &options.vocabulary) {
-        Ok(cleaned) if !cleaned.trim().is_empty() => cleaned,
-        Ok(_) => local_text,
-        Err(e) => {
-            eprintln!("yawp: auto-clean skipped ({e}); keeping local transcript");
-            local_text
         }
     }
 }
@@ -1180,11 +1218,14 @@ mod tests {
             spoken_commands: true,
             drop_fillers: false,
             auto_clean: super::AutoCleanOptions::default(),
+            early: super::EarlyClean::default(),
+            clean_problem: None,
         };
         transcriber.handle(Job::Configure(Config {
             model: "parakeet-110m".into(),
             threads: 4,
             pause_seconds: 0.4,
+            vocabulary: Vec::new(),
         }));
         assert!(transcriber.loaded.is_some(), "model loads");
 
@@ -1244,11 +1285,14 @@ mod tests {
             spoken_commands: true,
             drop_fillers: false,
             auto_clean: super::AutoCleanOptions::default(),
+            early: super::EarlyClean::default(),
+            clean_problem: None,
         };
         transcriber.handle(Job::Configure(Config {
             model: "../nonexistent".into(),
             threads: 2,
             pause_seconds: 0.4,
+            vocabulary: Vec::new(),
         }));
         let (reply, started) = mpsc::channel();
         transcriber.handle(Job::Begin(reply));

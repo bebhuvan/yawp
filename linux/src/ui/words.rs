@@ -77,8 +77,8 @@ fn add_vocabulary_section(app: &Rc<App>, page: &adw::PreferencesPage) {
     let vocab_group = adw::PreferencesGroup::builder()
         .title("Personal vocabulary")
         .description(
-            "Names, places, and terms you use often. Shared with Auto-clean so it spells them \
-             right. Separate multiple entries with commas.",
+            "Names, places, and terms you use often. Parakeet listens for them, and Auto-clean \
+             spells them right. Separate multiple entries with commas.",
         )
         .build();
     let vocab_entry = adw::EntryRow::builder().title("Names or terms").build();

@@ -4,6 +4,7 @@
 mod app;
 mod bench;
 mod capture;
+mod clean;
 mod control;
 mod history;
 mod login;
@@ -40,9 +41,12 @@ yawp: fast local voice typing
   yawp paste-last                                        paste the last dictation again
   yawp fetch [NAME...]                                   list models, or download and verify them
   yawp transcribe [--model NAME] [--threads N] FILE...  print the text of 16 kHz WAV files
-  yawp bench      [--model NAME] [--threads N] [--live [--pause S]] DIR
+  yawp bench      [--model NAME] [--threads N] [--live [--pause S] [--join S]]
+                  [--vocabulary FILE] DIR
                   accuracy and speed on DIR/*.wav + *.txt; --live decodes phrase by phrase
-                  --pause S: silence that ends a phrase (default 0.4 s)
+                  --pause S: silence that ends a phrase (default 0.8 s)
+                  --join S: decode phrases together until they span this long (default 12 s)
+                  --vocabulary FILE: names and terms to listen for, one per line
 
 Models live in $XDG_DATA_HOME/yawp/models (default ~/.local/share/yawp/models);
 settings in $XDG_CONFIG_HOME/yawp/settings.json; history beside the models.
@@ -191,6 +195,8 @@ struct Options {
     threads: u16,
     live: bool,
     pause: Option<f32>,
+    join: Option<f32>,
+    vocabulary: Vec<String>,
     inputs: Vec<String>,
 }
 
@@ -204,6 +210,8 @@ impl Options {
             threads: defaults.threads,
             live: false,
             pause: None,
+            join: None,
+            vocabulary: Vec::new(),
             inputs: Vec::new(),
         };
         let mut args = args.iter();
@@ -233,6 +241,21 @@ impl Options {
                             .ok_or_else(|| io::Error::other("--pause must be 0.1 to 5 seconds"))?,
                     );
                 }
+                "--join" => {
+                    options.join = Some(
+                        value()?
+                            .parse()
+                            .ok()
+                            .filter(|s: &f32| (0.0..=30.0).contains(s))
+                            .ok_or_else(|| io::Error::other("--join must be 0 to 30 seconds"))?,
+                    );
+                }
+                "--vocabulary" => {
+                    options.vocabulary = std::fs::read_to_string(value()?)?
+                        .lines()
+                        .map(str::to_owned)
+                        .collect();
+                }
                 "--threads" => {
                     options.threads =
                         value()?.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
@@ -253,14 +276,21 @@ impl Options {
         if let Some(pause) = self.pause {
             rules.min_pause_seconds = pause;
         }
+        if let Some(join) = self.join {
+            rules.join_seconds = join;
+        }
         let path = paths::models()?.join("silero-vad/silero_vad.onnx");
         PhraseDetector::load(&path, rules).map_err(io::Error::other)
     }
 
     fn load(&self) -> io::Result<(Engine, std::time::Duration)> {
         let started = Instant::now();
-        let engine = Engine::load(&paths::models()?.join(&self.model), self.threads)
-            .map_err(io::Error::other)?;
+        let engine = Engine::load(
+            &paths::models()?.join(&self.model),
+            self.threads,
+            &self.vocabulary,
+        )
+        .map_err(io::Error::other)?;
         Ok((engine, started.elapsed()))
     }
 }
