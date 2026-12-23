@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,14 +42,6 @@ class HistoryModelsTest {
         assertEquals("café", text.substring(spans[0].start, spans[0].end))
     }
 
-    @Test
-    fun exportFormatsRoundTripExtensions() {
-        for (format in ExportFormat.entries) {
-            assertEquals(format, ExportFormat.fromExtension(format.extension))
-        }
-        assertEquals(ExportFormat.MARKDOWN, ExportFormat.fromExtension("MD"))
-        assertNull(ExportFormat.fromExtension("exe"))
-    }
 
     @Test
     fun exportsCarryTextTimeAndStars() {

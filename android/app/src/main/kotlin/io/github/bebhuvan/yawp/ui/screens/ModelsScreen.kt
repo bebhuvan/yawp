@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
@@ -71,7 +70,7 @@ fun ModelsScreen(
                 YawpPageHeader(
                     title = "Speech models",
                     onBack = onBack,
-                    intro = "They run on this phone; nothing you say leaves it. Each download is checked against its known fingerprint before use.",
+                    intro = "They run on this phone, and your voice never leaves it. Each download is checked against its known fingerprint before use.",
                 )
                 Spacer(Modifier.height(18.dp))
 
@@ -104,7 +103,9 @@ fun ModelsScreen(
 
                 YawpSectionTitle("Your own models", modifier = Modifier.padding(horizontal = 24.dp))
                 Text(
-                    text = "Import a sherpa-onnx model folder: Indian languages with IndicConformer or Indic-Transcribe, or Whisper, Moonshine, SenseVoice and others.",
+                    text = "Import a sherpa-onnx model folder: Indian languages with IndicConformer or Indic-Transcribe, or Whisper, Moonshine, SenseVoice and others. " +
+                        "Besides the model's own files (tokens.txt, encoder.int8.onnx and so on) it needs a text file named \"kind\" holding one word: " +
+                        "parakeet, nemo_ctc, canary, cohere_transcribe, whisper, moonshine, sense_voice or qwen3_asr.",
                     fontSize = 14.sp,
                     lineHeight = 21.sp,
                     color = colors.dim,

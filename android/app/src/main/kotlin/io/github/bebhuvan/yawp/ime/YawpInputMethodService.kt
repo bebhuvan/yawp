@@ -3,6 +3,9 @@ package io.github.bebhuvan.yawp.ime
 import io.github.bebhuvan.yawp.ui.components.HOLD_TO_TALK_MS
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -42,7 +45,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -79,7 +81,6 @@ import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
-import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
@@ -108,10 +109,11 @@ class YawpInputMethodService :
 
     private val imeNotice = mutableStateOf<String?>(null)
     private val imeDoneMode = mutableStateOf(false)
-    private val imeHoldingDictation = mutableStateOf(false)
+    /** The dictation this keyboard started; one from elsewhere in yawp is not its to stop. */
+    private val ownDictation = mutableStateOf<Long?>(null)
     private val hasMicPermission = mutableStateOf(false)
     private val imePinnedOpen = mutableStateOf(false)
-    private val lastCommittedLength = mutableIntStateOf(0)
+    private val lastCommitted = mutableStateOf("")
 
     @Volatile
     private var inputSessionId = 0L
@@ -149,7 +151,8 @@ class YawpInputMethodService :
                 val doneMode by imeDoneMode
                 val micOk by hasMicPermission
                 val pinned by imePinnedOpen
-                val undoLen by lastCommittedLength
+                val committed by lastCommitted
+                val own by ownDictation
 
                 YawpTheme(appearance = state.settings.appearance) {
                     YawpImeKeyboard(
@@ -161,7 +164,8 @@ class YawpInputMethodService :
                         showDoneTick = doneMode,
                         hasMicPermission = micOk,
                         pinnedOpen = pinned,
-                        canUndo = undoLen > 0,
+                        canUndo = committed.isNotEmpty(),
+                        ownsDictation = own != null,
                         onPressDown = { handleDictatePressDown() },
                         onPressUp = { isHold -> handleDictatePressUp(isHold) },
                         onFinish = { finishDictation() },
@@ -185,25 +189,26 @@ class YawpInputMethodService :
         if (!restarting) {
             cancelPendingAutoReturn()
             inputSessionId += 1L
-            lastCommittedLength.intValue = 0
-            if (imeHoldingDictation.value) {
-                imeHoldingDictation.value = false
-                tapStartedThisGesture = false
-                returnAfterCommit = false
-                coordinator.stopDictation()
-            }
+            lastCommitted.value = ""
+            finishOwnDictation()
         }
+    }
+
+    /** Lets go of this keyboard's dictation, if it has one; its words still go to the history. */
+    private fun finishOwnDictation() {
+        val token = ownDictation.value ?: return
+        ownDictation.value = null
+        tapStartedThisGesture = false
+        returnAfterCommit = false
+        coordinator.stopDictation(token)
     }
 
     override fun onFinishInput() {
         cancelPendingAutoReturn()
         inputSessionId += 1L
-        if (imeHoldingDictation.value) {
-            imeHoldingDictation.value = false
-            tapStartedThisGesture = false
-            returnAfterCommit = false
+        if (ownDictation.value != null) {
             clearComposingPreview()
-            coordinator.stopDictation()
+            finishOwnDictation()
         }
         super.onFinishInput()
     }
@@ -230,7 +235,7 @@ class YawpInputMethodService :
         if (!state.settings.autoStartListening) return
         if (imePinnedOpen.value) return
         if (!hasMicPermission.value) return
-        if (isPasswordField(info)) {
+        if (info != null && isPasswordInputType(info.inputType)) {
             imeNotice.value = "Password field — tap Speak if needed"
             return
         }
@@ -258,22 +263,17 @@ class YawpInputMethodService :
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         cancelPendingAutoReturn()
-        if (imeHoldingDictation.value) {
-            imeHoldingDictation.value = false
-            tapStartedThisGesture = false
-            returnAfterCommit = false
+        if (ownDictation.value != null) {
             clearComposingPreview()
-            coordinator.stopDictation()
+            finishOwnDictation()
         }
         lifecycleRegistry.pauseAndStopIfActive()
     }
 
     override fun onDestroy() {
         cancelPendingAutoReturn()
-        if (imeHoldingDictation.value) {
-            imeHoldingDictation.value = false
-            coordinator.cancelDictation()
-        }
+        // Android may shut the keyboard mid-sentence; what was said is kept in the history.
+        finishOwnDictation()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -306,7 +306,9 @@ class YawpInputMethodService :
         val currentStatus = coordinator.state.value.status
         when (currentStatus) {
             is EngineStatus.Ready -> startImeRecording(autoStarted = false)
-            is EngineStatus.Recording -> Unit // Handled on release to toggle stop cleanly.
+            // This keyboard's own recording is stopped on release, so the toggle is clean.
+            is EngineStatus.Starting, is EngineStatus.Recording ->
+                if (ownDictation.value == null) imeNotice.value = LISTENING_ELSEWHERE
             is EngineStatus.Unavailable -> {
                 if (coordinator.state.value.installedModels.isEmpty()) {
                     imeNotice.value = "Download a speech model in yawp"
@@ -326,23 +328,17 @@ class YawpInputMethodService :
     }
 
     private fun handleDictatePressUp(wasLongHold: Boolean) {
-        if (!imeHoldingDictation.value) return
-        if (wasLongHold) {
-            tapStartedThisGesture = false
-            coordinator.stopDictation()
-        } else if (tapStartedThisGesture) {
-            // Short tap toggles into hands-free listening; next tap stops it.
-            tapStartedThisGesture = false
-        } else {
-            coordinator.stopDictation()
-        }
+        val token = ownDictation.value ?: return
+        // A short tap that started it leaves it listening hands-free; the next tap stops it.
+        if (wasLongHold || !tapStartedThisGesture) coordinator.stopDictation(token)
+        tapStartedThisGesture = false
     }
 
     private fun finishDictation() {
-        if (!imeHoldingDictation.value) return
+        val token = ownDictation.value ?: return
         tapStartedThisGesture = false
         performHaptic(confirm = false)
-        coordinator.stopDictation()
+        coordinator.stopDictation(token)
     }
 
     private fun togglePin() {
@@ -355,11 +351,10 @@ class YawpInputMethodService :
         val sessionId = inputSessionId
         imeNotice.value = null
         imeDoneMode.value = false
-        imeHoldingDictation.value = true
-        tapStartedThisGesture = !autoStarted
-        performHaptic(confirm = false)
-        coordinator.startDictation(
+        val field = currentInputEditorInfo
+        val token = coordinator.startDictation(
             isNote = false,
+            private = field != null && isPrivateField(field.inputType, field.imeOptions),
             callbacks = object : RecordingCallbacks {
                 override fun onLivePreview(previewText: String) {
                     if (sessionId != inputSessionId) return
@@ -375,14 +370,12 @@ class YawpInputMethodService :
                 }
 
                 override fun onFinished(outcome: DictationOutcome) {
-                    imeHoldingDictation.value = false
+                    ownDictation.value = null
                     tapStartedThisGesture = false
                     val shouldReturn = returnAfterCommit ||
                         (coordinator.state.value.settings.autoReturnKeyboard && !imePinnedOpen.value)
                     returnAfterCommit = false
 
-                    val keptInHistory = coordinator.state.value.settings.keep !=
-                        io.github.bebhuvan.yawp.data.Keep.NOTHING
                     if (outcome.typingText.isEmpty()) {
                         if (sessionId == inputSessionId) {
                             clearComposingPreview()
@@ -393,7 +386,7 @@ class YawpInputMethodService :
                     }
                     if (sessionId != inputSessionId) {
                         imeDoneMode.value = false
-                        imeNotice.value = if (keptInHistory) {
+                        imeNotice.value = if (outcome.keptInHistory) {
                             "Switched field — kept in history"
                         } else {
                             "Switched field — text not inserted"
@@ -409,7 +402,7 @@ class YawpInputMethodService :
                             true
                         }.getOrDefault(false)
                         if (committed) {
-                            lastCommittedLength.intValue = outcome.typingText.length
+                            lastCommitted.value = outcome.typingText
                             imeDoneMode.value = true
                             imeNotice.value = "Typed"
                             performHaptic(confirm = true)
@@ -417,34 +410,28 @@ class YawpInputMethodService :
                                 scheduleAutoReturn()
                             }
                         } else {
-                            imeNotice.value = if (keptInHistory) {
-                                "Couldn't insert here — kept in history"
-                            } else {
-                                "Couldn't insert here (history is off)"
-                            }
+                            imeNotice.value = notInserted(outcome)
                         }
                     } else {
-                        imeNotice.value = if (keptInHistory) {
-                            "Couldn't insert here — kept in history"
-                        } else {
-                            "Couldn't insert here (history is off)"
-                        }
+                        imeNotice.value = notInserted(outcome)
                     }
                 }
 
                 override fun onCancelled() {
+                    ownDictation.value = null
                     if (sessionId == inputSessionId) {
-                        imeHoldingDictation.value = false
+                        val shouldReturn = returnAfterCommit
                         tapStartedThisGesture = false
                         returnAfterCommit = false
                         clearComposingPreview()
                         imeNotice.value = null
+                        if (shouldReturn) returnToPreviousKeyboard()
                     }
                 }
 
                 override fun onFailed(reason: String) {
+                    ownDictation.value = null
                     if (sessionId == inputSessionId) {
-                        imeHoldingDictation.value = false
                         tapStartedThisGesture = false
                         returnAfterCommit = false
                         clearComposingPreview()
@@ -453,16 +440,27 @@ class YawpInputMethodService :
                 }
             },
         )
+        if (token == null) {
+            imeNotice.value = LISTENING_ELSEWHERE
+            return
+        }
+        ownDictation.value = token
+        tapStartedThisGesture = !autoStarted
+        performHaptic(confirm = false)
     }
 
+    private fun notInserted(outcome: DictationOutcome): String =
+        if (outcome.keptInHistory) "Couldn't insert here — kept in history" else "Couldn't insert here, and not kept"
+
     private fun cancelDictation() {
+        val token = ownDictation.value ?: return
         cancelPendingAutoReturn()
         val shouldReturn = coordinator.state.value.settings.autoReturnKeyboard && !imePinnedOpen.value
-        imeHoldingDictation.value = false
+        ownDictation.value = null
         tapStartedThisGesture = false
         returnAfterCommit = false
         clearComposingPreview()
-        coordinator.cancelDictation()
+        coordinator.cancelDictation(token)
         performHaptic(confirm = false)
         if (shouldReturn) {
             lastAutoReturnAtMs = SystemClock.elapsedRealtime()
@@ -472,10 +470,10 @@ class YawpInputMethodService :
 
     private fun handleSwitchKeyboard() {
         cancelPendingAutoReturn()
-        if (imeHoldingDictation.value) {
+        ownDictation.value?.let { token ->
             // Finish and commit in-progress speech before returning so nothing is lost.
             returnAfterCommit = true
-            coordinator.stopDictation()
+            coordinator.stopDictation(token)
             return
         }
         returnToPreviousKeyboard()
@@ -507,43 +505,31 @@ class YawpInputMethodService :
         }
     }
 
-    private fun isPasswordField(info: EditorInfo?): Boolean {
-        info ?: return false
-        val cls = info.inputType and InputType.TYPE_MASK_CLASS
-        val variation = info.inputType and InputType.TYPE_MASK_VARIATION
-        return when (cls) {
-            InputType.TYPE_CLASS_TEXT ->
-                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-
-            InputType.TYPE_CLASS_NUMBER ->
-                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-
-            else -> false
-        }
-    }
-
     private fun canUseComposingText(info: EditorInfo?): Boolean {
         info ?: return false
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         if (cls != InputType.TYPE_CLASS_TEXT) return false
-        return !isPasswordField(info)
+        return !isPasswordInputType(info.inputType)
     }
 
     private fun undoLastCommit() {
-        val len = lastCommittedLength.intValue
-        if (len <= 0) return
+        val committed = lastCommitted.value
         val ic = currentInputConnection ?: return
+        lastCommitted.value = ""
+        val before = runCatching { ic.getTextBeforeCursor(committed.length, 0) }.getOrNull()
+        if (!canUndoCommit(committed, before)) {
+            imeDoneMode.value = false
+            imeNotice.value = "The text has changed, so nothing was undone"
+            return
+        }
         val ok = runCatching {
             ic.beginBatchEdit()
             ic.finishComposingText()
-            ic.deleteSurroundingText(len, 0)
+            ic.deleteSurroundingText(committed.length, 0)
             ic.endBatchEdit()
             true
         }.getOrDefault(false)
         if (ok) {
-            lastCommittedLength.intValue = 0
             imeDoneMode.value = false
             imeNotice.value = "Undone"
             performHaptic(confirm = false)
@@ -566,7 +552,7 @@ class YawpInputMethodService :
             true
         }.getOrDefault(false)
         if (ok) {
-            lastCommittedLength.intValue = formatted.length
+            lastCommitted.value = formatted
             imeDoneMode.value = true
             imeNotice.value = "Inserted last"
         }
@@ -580,7 +566,7 @@ class YawpInputMethodService :
             ic.commitText(text, 1)
             ic.endBatchEdit()
         }
-        lastCommittedLength.intValue = 0
+        lastCommitted.value = ""
     }
 
     private fun deleteOneBackward() {
@@ -590,14 +576,16 @@ class YawpInputMethodService :
             if (!selected.isNullOrEmpty()) {
                 ic.commitText("", 1)
             } else {
-                ic.deleteSurroundingText(1, 0)
+                // Code points, so an emoji goes whole instead of leaving half a character.
+                ic.deleteSurroundingTextInCodePoints(1, 0)
             }
         }
-        lastCommittedLength.intValue = 0
+        lastCommitted.value = ""
     }
 
     private fun performEnter() {
         val ic = currentInputConnection ?: return
+        lastCommitted.value = ""
         val info = currentInputEditorInfo
         val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
         val hasAction = info != null &&
@@ -642,6 +630,7 @@ class YawpInputMethodService :
     companion object {
         private const val AUTO_RETURN_DELAY_MS = 150L
         private const val AUTO_RETURN_COOLDOWN_MS = 800L
+        private const val LISTENING_ELSEWHERE = "yawp is already listening elsewhere"
     }
 }
 
@@ -656,6 +645,7 @@ private fun YawpImeKeyboard(
     hasMicPermission: Boolean,
     pinnedOpen: Boolean,
     canUndo: Boolean,
+    ownsDictation: Boolean,
     onPressDown: () -> Unit,
     onPressUp: (wasLongHold: Boolean) -> Unit,
     onFinish: () -> Unit,
@@ -670,9 +660,12 @@ private fun YawpImeKeyboard(
     onOpenApp: () -> Unit,
 ) {
     val colors = LocalYawpColors.current
-    val isListening = status is EngineStatus.Recording
+    val isListening = status is EngineStatus.Recording && ownsDictation
     val isWriting = status is EngineStatus.Transcribing
-    val isCompactSingleShot = (isListening || isWriting) && !pinnedOpen
+    // The big zone stays while a finger is on it: swapping it out mid-press would lose the
+    // release, and a hold would go on listening.
+    var zonePressed by remember { mutableStateOf(false) }
+    val isCompactSingleShot = ownsDictation && (isListening || isWriting) && !pinnedOpen && !zonePressed
 
     val mode = when {
         !hasMicPermission -> VoiceMode.OFF
@@ -687,6 +680,8 @@ private fun YawpImeKeyboard(
         !hasMicPermission -> "Allow microphone in yawp"
         isListening -> "Listening"
         isWriting -> "Writing"
+        status is EngineStatus.Recording -> "Listening elsewhere in yawp"
+        status is EngineStatus.Starting -> "Opening the microphone…"
         status is EngineStatus.Loading -> "Getting ${ModelCatalog.displayTitle(status.model)} ready…"
         status is EngineStatus.Unavailable -> notice ?: status.reason
         notice != null -> notice
@@ -801,10 +796,13 @@ private fun YawpImeKeyboard(
         } else {
             ImeVoiceZone(
                 status = status,
+                isListening = isListening,
+                pressed = zonePressed,
                 mode = mode,
                 level = level,
                 livePreview = livePreview,
                 hasMicPermission = hasMicPermission,
+                onPressedChange = { zonePressed = it },
                 onPressDown = onPressDown,
                 onPressUp = onPressUp,
             )
@@ -896,25 +894,29 @@ private fun ImeSmallIconButton(
 @Composable
 private fun ImeVoiceZone(
     status: EngineStatus,
+    isListening: Boolean,
+    pressed: Boolean,
     mode: VoiceMode,
     level: Float,
     livePreview: String,
     hasMicPermission: Boolean,
+    onPressedChange: (Boolean) -> Unit,
     onPressDown: () -> Unit,
     onPressUp: (wasLongHold: Boolean) -> Unit,
 ) {
     val colors = LocalYawpColors.current
-    val isListening = status is EngineStatus.Recording
     val label = when {
         !hasMicPermission -> "Allow the microphone in yawp"
         status is EngineStatus.Unavailable -> "Choose a speech model in yawp"
         status is EngineStatus.Loading -> "Getting ready…"
         status is EngineStatus.Transcribing -> "Writing…"
+        isListening && pressed -> "Release to finish"
         isListening -> "Tap to finish"
+        status is EngineStatus.Recording -> "Finish the other recording first"
         else -> "Tap to speak · hold to talk"
     }
 
-    var pressed by remember { mutableStateOf(false) }
+    val latestOnPressedChange by rememberUpdatedState(onPressedChange)
     val latestOnPressDown by rememberUpdatedState(onPressDown)
     val latestOnPressUp by rememberUpdatedState(onPressUp)
 
@@ -932,15 +934,27 @@ private fun ImeVoiceZone(
                     else -> colors.key
                 },
             )
-            .semantics { contentDescription = label }
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+                // TalkBack never touches the pointer code below; its double tap is a short tap.
+                onClick(label = label) {
+                    latestOnPressDown()
+                    latestOnPressUp(false)
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     val downTime = System.currentTimeMillis()
-                    pressed = true
+                    latestOnPressedChange(true)
                     latestOnPressDown()
-                    waitForUpOrCancellation()
-                    pressed = false
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        latestOnPressedChange(false)
+                    }
                     latestOnPressUp(System.currentTimeMillis() - downTime >= HOLD_TO_TALK_MS)
                 }
             }
@@ -1032,6 +1046,7 @@ private fun ImeRepeatableIconKey(
 ) {
     val colors = LocalYawpColors.current
     var held by remember { mutableStateOf(false) }
+    val latestOnTrigger by rememberUpdatedState(onTrigger)
 
     androidx.compose.runtime.LaunchedEffect(held) {
         if (held) {
@@ -1050,7 +1065,14 @@ private fun ImeRepeatableIconKey(
             .size(52.dp, 50.dp)
             .clip(ImeKeyShape)
             .background(if (held) colors.field else colors.key)
-            .semantics { contentDescription = description }
+            .semantics {
+                contentDescription = description
+                role = Role.Button
+                onClick(label = description) {
+                    latestOnTrigger()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)

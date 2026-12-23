@@ -4,6 +4,6 @@
     <string name="ime_name">yawp Voice</string>
     <string name="ime_subtype_voice">Voice dictation</string>
     <string name="accessibility_service_label">yawp Floating Mic</string>
-    <string name="accessibility_service_description">Shows a small floating microphone capsule above your keyboard when typing, and inserts your local offline dictation at the cursor. Never reads passwords, never logs screen text, and never uses the network.</string>
+    <string name="accessibility_service_description">Shows a small floating microphone capsule above your keyboard when typing, and inserts what you dictate at the cursor. Your speech is recognised on this phone. Never works in password fields and never stores or sends what is on your screen. If you turned on Auto-clean, the words you dictate go to the AI provider you chose.</string>
     <string name="qs_tile_note_label">yawp Note</string>
 </resources>

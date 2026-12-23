@@ -74,12 +74,6 @@ class ChunkedAudioBuffer(
 
     fun toFloatArray(): FloatArray = slice(baseSample, totalSamples)
 
-    fun clear() {
-        chunks.clear()
-        baseSample = 0
-        tailOffset = 0
-        totalSamples = 0
-    }
 
     companion object {
         const val SAMPLE_RATE = 16_000

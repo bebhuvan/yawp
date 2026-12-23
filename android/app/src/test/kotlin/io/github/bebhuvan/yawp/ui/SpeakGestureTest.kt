@@ -27,6 +27,12 @@ class SpeakGestureTest {
     }
 
     @Test
+    fun aHoldReleasedBeforeTheMicrophoneOpenedStillStops() {
+        assertEquals(SpeakAction.STOP, speakActionOnRelease(EngineStatus.Starting, HOLD_TO_TALK_MS))
+        assertEquals(SpeakAction.NONE, speakActionOnPress(EngineStatus.Starting))
+    }
+
+    @Test
     fun releasingATapKeepsListeningHandsFree() {
         assertEquals(SpeakAction.NONE, speakActionOnRelease(EngineStatus.Recording, HOLD_TO_TALK_MS - 1))
         assertEquals(SpeakAction.NONE, speakActionOnRelease(EngineStatus.Transcribing, 3_500))

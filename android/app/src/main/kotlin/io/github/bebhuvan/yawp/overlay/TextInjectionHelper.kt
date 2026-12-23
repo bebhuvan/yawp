@@ -48,3 +48,9 @@ object TextInjectionHelper {
         return SpliceResult(text = combined, cursor = combined.length)
     }
 }
+
+/** Which text field has the cursor, as far as Android lets another app tell. */
+internal data class FieldIdentity(val packageName: String?, val windowId: Int, val viewId: Int)
+
+/** Text goes only into the field it was dictated for; an unknown one is treated as another. */
+internal fun sameField(started: FieldIdentity?, now: FieldIdentity): Boolean = started == now

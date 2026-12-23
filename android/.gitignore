@@ -8,3 +8,4 @@ app/libs/*.aar
 *.aab
 *.keystore
 *.jks
+keystore.properties

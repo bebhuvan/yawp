@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,7 +53,7 @@ fun YawpHairline(modifier: Modifier = Modifier) {
 }
 
 /**
- * Primary action button: solid ink, 12 dp corners, 46 dp tall (DECISIONS.md D38).
+ * Primary action button: a solid ink pill, at least 44 dp tall (DECISIONS.md D38).
  */
 @Composable
 fun YawpInkButton(

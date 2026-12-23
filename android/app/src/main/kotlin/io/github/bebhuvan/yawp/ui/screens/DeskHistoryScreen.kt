@@ -14,7 +14,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -78,9 +76,33 @@ import java.time.LocalDate
 
 private const val PAGE_SIZE = 150
 
-private sealed interface HistoryListItem {
-    data class DayHeader(val date: LocalDate, val title: String, val subtitle: String) : HistoryListItem
-    data class Entry(val dictation: Dictation) : HistoryListItem
+internal sealed interface HistoryListItem {
+    val key: String
+
+    data class DayHeader(override val key: String, val title: String, val subtitle: String) : HistoryListItem
+
+    data class Entry(val dictation: Dictation) : HistoryListItem {
+        override val key get() = "id_${dictation.id}"
+    }
+}
+
+/**
+ * [items] under a heading for each day. The list crashes on a repeated key, and a clock set back
+ * can bring a day round twice, so a heading is keyed by the dictation under it, not by its date.
+ */
+internal fun groupByDay(items: List<Dictation>, nowEpochSeconds: Long): List<HistoryListItem> {
+    val rows = ArrayList<HistoryListItem>()
+    var lastDay: LocalDate? = null
+    for (item in items) {
+        val day = Formatters.dayKey(item.at)
+        if (day != lastDay) {
+            val (title, subtitle) = Formatters.dayHeading(item.at, nowEpochSeconds)
+            rows.add(HistoryListItem.DayHeader("day_${item.id}", title.uppercase(), subtitle))
+            lastDay = day
+        }
+        rows.add(HistoryListItem.Entry(item))
+    }
+    return rows
 }
 
 @Composable
@@ -122,19 +144,7 @@ fun DeskHistoryScreen(
     val latestState by rememberUpdatedState(state)
 
     val groupedRows = remember(selected, visibleLimit) {
-        val list = ArrayList<HistoryListItem>()
-        var lastDay: LocalDate? = null
-        val now = System.currentTimeMillis() / 1000L
-        for (item in selected.take(visibleLimit)) {
-            val day = Formatters.dayKey(item.at)
-            if (day != lastDay) {
-                val (title, subtitle) = Formatters.dayHeading(item.at, now)
-                list.add(HistoryListItem.DayHeader(day, title.uppercase(), subtitle))
-                lastDay = day
-            }
-            list.add(HistoryListItem.Entry(item))
-        }
-        list
+        groupByDay(selected.take(visibleLimit), System.currentTimeMillis() / 1000L)
     }
 
     Column(
@@ -312,12 +322,7 @@ fun DeskHistoryScreen(
                     else -> {
                         items(
                             items = groupedRows,
-                            key = { row ->
-                                when (row) {
-                                    is HistoryListItem.DayHeader -> "day_${row.date}"
-                                    is HistoryListItem.Entry -> "id_${row.dictation.id}"
-                                }
-                            },
+                            key = { row -> row.key },
                         ) { row ->
                             when (row) {
                                 is HistoryListItem.DayHeader -> DayHeadingRow(row.title, row.subtitle)
@@ -352,7 +357,7 @@ fun DeskHistoryScreen(
 
             if (showSpeak) {
                 SpeakDock(
-                    enabled = state.status is EngineStatus.Ready,
+                    enabled = state.status is EngineStatus.Ready || state.status is EngineStatus.Starting,
                     onTap = { if (latestState.status is EngineStatus.Ready) onToggleNote() },
                     onPressDown = {
                         if (speakActionOnPress(latestState.status) == SpeakAction.START) onToggleNote()
@@ -470,7 +475,6 @@ private fun DeskSection(
         val headline: String,
         val body: String,
         val actionLabel: String? = null,
-        val primaryAction: Boolean = true,
         val onAction: (() -> Unit)? = null,
     )
 
@@ -479,6 +483,12 @@ private fun DeskSection(
             mode = VoiceMode.RESTING,
             headline = "Getting ready.",
             body = "Loading ${ModelCatalog.displayTitle(s.model)}.",
+        )
+
+        is EngineStatus.Starting -> DeskCopy(
+            mode = VoiceMode.RESTING,
+            headline = "One moment.",
+            body = "Opening the microphone.",
         )
 
         is EngineStatus.Recording -> DeskCopy(
@@ -490,7 +500,6 @@ private fun DeskSection(
                 "Tap the stop button when you're done. Saved as a note in history."
             },
             actionLabel = "Stop and save",
-            primaryAction = true,
             onAction = onToggleNote,
         )
 
@@ -505,9 +514,8 @@ private fun DeskSection(
                 DeskCopy(
                     mode = VoiceMode.OFF,
                     headline = "Say it. It's written.",
-                    body = "yawp turns your voice into text across any Android app, completely offline. To begin, download a speech model.",
+                    body = "yawp turns your voice into text in any Android app, and it listens on this phone. To begin, download a speech model.",
                     actionLabel = "Get a model",
-                    primaryAction = true,
                     onAction = onOpenModels,
                 )
             } else {
@@ -516,7 +524,6 @@ private fun DeskSection(
                     headline = "Choose a model.",
                     body = s.reason,
                     actionLabel = "Open models",
-                    primaryAction = true,
                     onAction = onOpenModels,
                 )
             }
@@ -530,7 +537,6 @@ private fun DeskSection(
                     headline = "Allow the microphone.",
                     body = "$modelTitle is loaded and ready. Grant microphone permission to speak.",
                     actionLabel = "Allow microphone",
-                    primaryAction = true,
                     onAction = onRequestMicPermission,
                 )
 
@@ -539,7 +545,6 @@ private fun DeskSection(
                     headline = "Enable the keyboard.",
                     body = "Turn on yawp Voice in Android keyboard settings to dictate directly into any app. $modelTitle, on this phone.",
                     actionLabel = "Keyboard settings",
-                    primaryAction = true,
                     onAction = onOpenImeSettings,
                 )
 
@@ -585,11 +590,7 @@ private fun DeskSection(
         )
         if (desk.actionLabel != null && desk.onAction != null) {
             Spacer(Modifier.height(22.dp))
-            if (desk.primaryAction) {
-                YawpInkButton(text = desk.actionLabel, onClick = desk.onAction)
-            } else {
-                YawpSoftButton(text = desk.actionLabel, onClick = desk.onAction)
-            }
+            YawpInkButton(text = desk.actionLabel, onClick = desk.onAction)
         }
         Spacer(Modifier.height(16.dp))
     }

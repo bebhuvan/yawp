@@ -4,7 +4,7 @@ Private, local voice keyboard (`InputMethodService`) and companion desk app for 
 
 ## Architecture
 
-Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdlib targets, `android/` consumes the official SHA-256-pinned `sherpa-onnx` v2.0.3 Android AAR (`sherpa-onnx-static-link-onnxruntime-2.0.3.aar`, SHA-256 `7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4`) directly via `SpeechEngine`, matching the exact `core/src/engine.rs` model families and `core/src/live.rs` algorithm. Swapping to `yawp-core` over Rust JNI later only touches the `engine/` package.
+Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdlib targets, `android/` consumes the official SHA-256-pinned `sherpa-onnx` v2.0.3 Android AAR (`sherpa-onnx-static-link-onnxruntime-2.0.3.aar`, SHA-256 `7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4`) directly from the `engine/` package, matching the `core/src/engine.rs` model families and `core/src/live.rs` algorithm. Swapping to `yawp-core` over Rust JNI later only touches the `engine/` package.
 
 ### Modules & Packages (`io.github.bebhuvan.yawp`)
 
@@ -12,7 +12,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `TextProcessor.kt` (`forTyping` preserving newlines, `applySpokenCommands` for `new paragraph`/`new line`/`scratch that` + optional filler stripping, `replaceWords` with Indic virama/nukta/ZWJ preservation)
   - `HistoryModels.kt` (`Dictation`, `HistoryQuery` + highlight ranges, `ExportFormat` + RFC 4180 CSV formula guard)
   - `ModelCatalog.kt` (SHA-256 pinned curated catalog from `assets.tsv`, custom model discovery & family detection)
-  - `ChunkedAudioBuffer.kt` (1-second fixed chunks instead of a growing array, WAV header/PCM16 codec)
+  - `ChunkedAudioBuffer.kt` (1-second fixed chunks instead of a growing array)
   - `LivePhrasePlanner.kt` (VAD rules, the 0.25 s margin, audible-energy check for quiet speech)
   - `JoinedPhrases.kt` (decodes neighbouring phrases together until 8 s of speech settles; D43)
   - `Hotwords.kt` (the vocabulary terms Parakeet can spell, in the engine's form; D44)
@@ -25,13 +25,15 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `TextTransformer.kt` (on-demand BYOK OpenAI-compatible AI Polish client + 4 writer-focused presets, HTTPS-only except localhost)
   - `EarlyClean.kt` (cleans settled sentences while you are still speaking; D45)
   - `SpeedLog.kt` (`speed.jsonl`: how long the last 200 dictations kept you waiting, never any words; shown under Settings › Advanced › Speed; D46)
+  - `ImportCheck.kt` (refuses a picked folder that is not a loadable model before copying it)
   - `ModelInstaller.kt` (HTTPS-only manual-redirect download, SHA-256 verification before extraction, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
 - `engine/` — Single-process speech runtime:
   - `SherpaConfigBuilder.kt` (maps all 8 `yawp-core` families: `parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`)
   - `MemoryGuard.kt` (`ActivityManager.MemoryInfo` + `/proc/meminfo` safety check before loading)
-  - `AudioRecorder.kt` (16 kHz mono `AudioRecord`, RMS loudness, 10-minute cap)
+  - `AudioRecorder.kt` (16 kHz mono `AudioRecord`, RMS loudness, reads out the last buffered words after a stop)
+  - `SessionGate.kt` (one dictation at a time; who may stop it, and what may be kept of it)
   - `CuePlayer.kt` (70 ms rising/falling E5/A5 sine cues via `AudioTrack`)
-  - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, retry of unfinished WAVs, pending config queue)
+  - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, retry of unfinished WAVs, pending config queue, 60-minute recording limit)
 - `ime/` — Android `InputMethodService`:
   - `YawpInputMethodService.kt` (Compose-hosted voice keyboard with `LifecycleOwner` + `SavedStateRegistryOwner`, tap-to-toggle or hold-to-talk, live `setComposingText` previews, batch `commitText` with trailing space, quick switch/space/backspace/enter controls)
 - `ui/` — Jetpack Compose UI matching D38 (white and neutral, coral only for voice):
@@ -43,12 +45,14 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
 
 ## Build & Verify
 
+You need JDK 21 and the Android SDK with platform 36. Point `ANDROID_HOME` at the SDK, or write
+`sdk.dir=/path/to/Sdk` in `android/local.properties`. The app is compiled with JDK 17, which Gradle
+downloads by itself if it is not installed.
+
 ```bash
 cd android
 ./scripts/fetch-engine          # Downloads & SHA-256 verifies sherpa-onnx AAR into app/libs/
 
-export JAVA_HOME=/home/bebhuvan/.local/share/mise/installs/java/temurin-21.0.13+9.0.LTS
-export ANDROID_HOME=/home/bebhuvan/Android/Sdk
 # If the host has unreachable IPv6 routes, force IPv4 for Gradle wrapper/downloads:
 export GRADLE_OPTS="-Djava.net.preferIPv4Stack=true"
 
@@ -58,8 +62,40 @@ export GRADLE_OPTS="-Djava.net.preferIPv4Stack=true"
 
 Resource limits are enforced in `gradle.properties` (`-Xmx2g`, `org.gradle.workers.max=2`, `org.gradle.parallel=false`).
 
+### Release builds
+
+`./gradlew assembleRelease --max-workers=2` makes an APK for 64-bit ARM phones only (`arm64-v8a`);
+32-bit phones cannot install it. It is unsigned, and so not installable, until you create
+`android/keystore.properties`, which git ignores:
+
+```properties
+storeFile=/path/outside/the/repository/yawp-release.jks
+storePassword=...
+keyAlias=...
+keyPassword=...
+```
+
+Keep the key and its passwords backed up: Android only updates an installed app with one signed by
+the same key. For the same reason a release APK cannot replace a debug build. Uninstall the debug
+build first, which **deletes its history, pages and settings**, so export the history before that.
+
+## Privacy
+
+- Speech is recognised on the phone. Audio is never sent anywhere.
+- The network is used to download the models you pick and, only if you set up an AI provider, to send
+  it *text*: a page or selection when you tap Polish, or each dictation when Auto-clean is on.
+- Dictations into password fields, and into fields that ask keyboards not to learn (private browsing),
+  are typed and kept nowhere: not in history, not as audio, not sent to Auto-clean.
+- The provider's API key is stored as plain text in `settings.json` in the app's private storage,
+  which other apps cannot read. If that file is ever damaged, a `settings.json.damaged` copy beside
+  it holds the key too. Changing to another provider's address clears the key.
+
 ## Adding Custom or Indic Models
 
 Place any `sherpa-onnx` offline model directory containing a `kind` file (`parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine`, `sense_voice`, or `qwen3_asr`) and optional `language` file into:
 - In-app **Models → Import model folder…** (via Android file picker), or
-- `Android/data/io.github.bebhuvan.yawp/files/models/<name>/` via `adb push` or a file manager.
+- `Android/data/io.github.bebhuvan.yawp/files/models/<name>/` via `adb push`. File managers are generally
+  kept out of `Android/data` on Android 11 and newer.
+
+yawp's own models and the voice detector are never loaded from there, because only the ones it
+downloaded itself have been checked.

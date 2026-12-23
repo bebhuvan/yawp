@@ -156,6 +156,26 @@ class UnfinishedStore(private val dir: File) {
         return saved
     }
 
+    /**
+     * Deletes the recording in [spool] only once [save] has stored its words. If that fails the
+     * audio is kept as an unfinished recording; returns what to tell the user, or null.
+     */
+    fun discardOnceSaved(spool: RecordingSpool?, atEpochSeconds: Long, save: () -> Unit): String? {
+        try {
+            save()
+        } catch (e: IOException) {
+            val kept = try {
+                spool != null && keepFromSpool(spool, atEpochSeconds) != null
+            } catch (_: IOException) {
+                // The spool file itself is still there and is recovered when yawp next starts.
+                return "${e.message}. The audio comes back under Unfinished recordings when yawp restarts"
+            }
+            return if (kept) "${e.message}. Audio kept under Unfinished recordings" else "${e.message}"
+        }
+        spool?.discard()
+        return null
+    }
+
     fun keep(samples: FloatArray, atEpochSeconds: Long): File? {
         if (samples.size < MIN_SAMPLES) return null
         if (!dir.exists() && !dir.mkdirs()) {

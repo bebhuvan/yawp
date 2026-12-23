@@ -48,7 +48,7 @@ import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpColors
 import kotlinx.coroutines.delay
 
-/** How long a note may run; the engine stops it here (DECISIONS.md D37). */
+/** How long a note may run, 60 minutes; the engine stops it here. */
 internal const val RECORDING_LIMIT_SECONDS = YawpEngineCoordinator.MAX_RECORDING_SAMPLES / WavCodec.SAMPLE_RATE
 
 /** The line under the button: what a tap does, or, in the last minute, how long is left. */

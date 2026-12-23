@@ -26,15 +26,15 @@ data class CustomModel(
     val family: String,
 )
 
-enum class ModelFamily(val canonicalKind: String) {
-    NEMO_TRANSDUCER("parakeet"),
-    NEMO_CTC("nemo_ctc"),
-    CANARY("canary"),
-    COHERE_TRANSCRIBE("cohere_transcribe"),
-    WHISPER("whisper"),
-    MOONSHINE("moonshine"),
-    SENSE_VOICE("sense_voice"),
-    QWEN3_ASR("qwen3_asr");
+enum class ModelFamily {
+    NEMO_TRANSDUCER,
+    NEMO_CTC,
+    CANARY,
+    COHERE_TRANSCRIBE,
+    WHISPER,
+    MOONSHINE,
+    SENSE_VOICE,
+    QWEN3_ASR;
 
     companion object {
         fun parse(kind: String): ModelFamily? = when (kind.trim()) {
@@ -157,13 +157,13 @@ object ModelCatalog {
         CuratedModel(
             name = "parakeet-110m",
             title = "Parakeet Fast",
-            summary = "English · fastest, about 0.15 s after you stop · 2.8 % word errors",
+            summary = "English · fastest and smallest · 2.8 % word errors",
             isRecommended = true,
         ),
         CuratedModel(
             name = "parakeet-v2",
             title = "Parakeet Accurate",
-            summary = "English · most accurate, 2.3 % word errors · about 0.5 s after you stop",
+            summary = "English · most accurate, a little slower · 2.3 % word errors",
         ),
         CuratedModel(
             name = "parakeet-v3",
@@ -204,6 +204,9 @@ object ModelCatalog {
     ).associateBy { it.name }
 
     fun findCurated(name: String): CuratedModel? = MODELS.firstOrNull { it.name == name }
+
+    /** Whether yawp downloads [name] itself and checks it against a known fingerprint. */
+    fun isPinned(name: String): Boolean = name in ASSETS
 
     fun displayTitle(name: String): String = findCurated(name)?.title ?: name
 

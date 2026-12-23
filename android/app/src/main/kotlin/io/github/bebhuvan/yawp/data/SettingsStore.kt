@@ -143,7 +143,8 @@ class SettingsStore(private val file: File) {
             }
         } catch (e: Exception) {
             val backup = runCatching { AtomicFileOps.setAsideDamaged(file) }.getOrNull()
-            runCatching { save(Settings()) }
+            // Only over a file that has been copied aside; otherwise the original stays.
+            if (backup != null) runCatching { save(Settings()) }
             val detail = backup?.let { "; backup saved at ${it.name}" }.orEmpty()
             SettingsLoadResult(
                 Settings(),

@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.data
 
+import io.github.bebhuvan.yawp.BuildConfig
 import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.core.PinnedAsset
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -12,7 +13,6 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
-import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,7 +61,7 @@ object HttpsDownloadTransport : DownloadTransport {
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
             conn.requestMethod = "GET"
-            conn.setRequestProperty("User-Agent", "yawp-android/0.1.0")
+            conn.setRequestProperty("User-Agent", "yawp-android/${BuildConfig.VERSION_NAME}")
             try {
                 val code = conn.responseCode
                 if (code in 300..399) {
@@ -115,11 +115,8 @@ class ModelInstaller(
 
     fun install(
         name: String,
-        onProgress: (doneBytes: Long, totalBytes: Long) -> Unit,
         cancel: AtomicBoolean,
-        onPhaseProgress: (phase: InstallPhase, doneBytes: Long, totalBytes: Long) -> Unit = { phase, done, total ->
-            if (phase == InstallPhase.DOWNLOADING) onProgress(done, total)
-        },
+        onPhaseProgress: (phase: InstallPhase, doneBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
     ) {
         synchronized(installLock) {
             if (!modelsDir.exists() && !modelsDir.mkdirs()) {

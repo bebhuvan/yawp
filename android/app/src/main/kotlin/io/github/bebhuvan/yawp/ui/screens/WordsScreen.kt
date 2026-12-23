@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.WordReplacement
 import io.github.bebhuvan.yawp.data.Settings
-import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors

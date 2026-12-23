@@ -7,6 +7,7 @@ import io.github.bebhuvan.yawp.core.WordReplacement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -104,6 +105,61 @@ class PersistenceStoresTest {
     }
 
     @Test
+    fun aRecordingRecoveredLaterTakesItsPlaceInTime() {
+        val store = HistoryStore(File(temp.root, "recovered.jsonl"))
+        store.open()
+        store.add(300, 1f, "m", "today")
+        store.add(100, 1f, "m", "recovered from last week")
+        store.add(300, 1f, "m", "same second, later")
+        assertEquals(
+            listOf("same second, later", "today", "recovered from last week"),
+            store.itemsNewestFirst().map { it.text },
+        )
+    }
+
+    @Test
+    fun historyOpensEvenWhenADamagedFileCannotBeRepaired() {
+        val file = File(temp.root, "full.jsonl")
+        file.writeText("""{"id":1,"at":10,"seconds":1.0,"model":"m","text":"kept"}""" + "\nnot json\n")
+        val before = file.readText()
+        // Every backup name is taken, which fails the repair just as a full disk does.
+        for (attempt in 1 until 100) {
+            File(temp.root, "full.jsonl.damaged" + if (attempt == 1) "" else "-$attempt").createNewFile()
+        }
+        val opened = HistoryStore(file).open()
+        assertEquals(listOf("kept"), opened.itemsNewestFirst.map { it.text })
+        assertTrue(opened.warning!!.contains("couldn't be repaired"))
+        assertEquals(before, file.readText())
+    }
+
+    @Test
+    fun aHistoryThatCannotBeReadIsNeverWrittenOver() {
+        // A folder in its place fails to read just as a bad disk does.
+        val unreadable = temp.newFolder("unreadable.jsonl")
+        val store = HistoryStore(unreadable)
+        assertThrows(IOException::class.java) { store.open() }
+        assertThrows(IOException::class.java) { store.add(1, 1f, "m", "new") }
+        assertThrows(IOException::class.java) { store.clear() }
+        assertTrue(unreadable.isDirectory)
+    }
+
+    @Test
+    fun audioIsLetGoOnlyOnceItsWordsAreSaved() {
+        val store = UnfinishedStore(temp.newFolder("settle"))
+        val saved = store.startSpool(100).also { it.append(FloatArray(32_000)) }
+        assertNull(store.discardOnceSaved(saved, 100) {})
+        assertTrue(!saved.pcmFile.exists())
+        assertTrue(store.list().isEmpty())
+
+        val unsaved = store.startSpool(200).also { it.append(FloatArray(32_000)) }
+        val problem = store.discardOnceSaved(unsaved, 200) { throw IOException("No space left") }
+        assertTrue(problem!!.contains("No space left") && problem.contains("Unfinished recordings"))
+        assertEquals(listOf(200L), store.list().map { it.at })
+
+        assertEquals("No space left", store.discardOnceSaved(null, 300) { throw IOException("No space left") })
+    }
+
+    @Test
     fun pruningKeepsStarredAndRecentDictations() {
         val file = File(temp.root, "prune.jsonl")
         val store = HistoryStore(file)
@@ -154,6 +210,13 @@ class PersistenceStoresTest {
             threw = true
         }
         assertTrue(threw)
+    }
+
+    @Test
+    fun aMinuteWithNoPhraseIsDecodedHalfAMinuteAtATime() {
+        val second = LivePhrasePlanner.SAMPLE_RATE
+        assertNull(LivePhrasePlanner.quietAudioToDecode(retained = 60 * second, total = 90 * second))
+        assertEquals(61 * second, LivePhrasePlanner.quietAudioToDecode(retained = 61 * second, total = 91 * second))
     }
 
     @Test

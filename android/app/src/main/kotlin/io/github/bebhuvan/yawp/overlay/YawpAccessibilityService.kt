@@ -34,12 +34,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import kotlin.math.hypot
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -47,7 +46,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +60,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,7 +91,6 @@ import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
 import io.github.bebhuvan.yawp.ui.theme.YawpTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,7 +128,11 @@ class YawpAccessibilityService :
 
     private val capsuleNotice = mutableStateOf<String?>(null)
     private val capsuleDoneMode = mutableStateOf(false)
-    private val capsuleHolding = mutableStateOf(false)
+    /** The dictation the capsule started; one from elsewhere in yawp is not its to stop. */
+    private val ownDictation = mutableStateOf<Long?>(null)
+
+    /** The field that had the cursor when the capsule's dictation began. */
+    private var targetField: FieldIdentity? = null
 
     private var hasEditableFocus = false
     private var isPasswordFocused = false
@@ -152,7 +158,6 @@ class YawpAccessibilityService :
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        instance = this
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         coordinator.ensureLoaded()
@@ -161,11 +166,7 @@ class YawpAccessibilityService :
 
         serviceScope.launch {
             coordinator.state.collectLatest { state ->
-                if (!state.settings.floatingCapsule && capsuleHolding.value) {
-                    capsuleHolding.value = false
-                    coordinator.cancelDictation()
-                    stopMicForeground()
-                }
+                if (!state.settings.floatingCapsule) stopOwnDictation()
                 syncOverlayVisibility()
                 updateOverlayPosition(expanded = isCapsuleExpanded(state.status))
             }
@@ -183,21 +184,18 @@ class YawpAccessibilityService :
     }
 
     override fun onInterrupt() {
-        if (capsuleHolding.value) {
-            capsuleHolding.value = false
-            coordinator.cancelDictation()
-            stopMicForeground()
-        }
+        stopOwnDictation()
+    }
+
+    /** Finishes rather than discards: Android interrupts at any moment, and the words were said. */
+    private fun stopOwnDictation() {
+        ownDictation.value?.let { coordinator.stopDictation(it) }
     }
 
     override fun onDestroy() {
-        instance = null
         clearNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
         clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
-        if (capsuleHolding.value) {
-            capsuleHolding.value = false
-            coordinator.cancelDictation()
-        }
+        stopOwnDictation()
         stopMicForeground()
         removeOverlay()
         serviceScope.cancel()
@@ -237,7 +235,7 @@ class YawpAccessibilityService :
             isOwnAppForeground = activeAppPkg == packageName
         }
 
-        val focused = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        val focused = focusedNode()
         if (focused != null) {
             hasEditableFocus = focused.isEditable
             isPasswordFocused = focused.isPassword
@@ -251,8 +249,10 @@ class YawpAccessibilityService :
     // dictation from the yawp keyboard shares the engine but is not the capsule's to show.
     private fun isCapsuleExpanded(status: EngineStatus): Boolean =
         capsuleExpandedFor(
-            capsuleStarted = capsuleHolding.value,
-            engineBusy = status is EngineStatus.Recording || status is EngineStatus.Transcribing,
+            capsuleStarted = ownDictation.value != null,
+            engineBusy = status is EngineStatus.Starting ||
+                status is EngineStatus.Recording ||
+                status is EngineStatus.Transcribing,
             showingResult = capsuleDoneMode.value || capsuleNotice.value != null,
         )
 
@@ -402,6 +402,11 @@ class YawpAccessibilityService :
     }
 
     private fun handleCapsulePressDown() {
+        refreshWindowContext()
+        if (isPasswordFocused) {
+            showTransientNotice("Not in password fields", delayMs = 1800L)
+            return
+        }
         val hasMic = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO,
@@ -414,8 +419,8 @@ class YawpAccessibilityService :
         when (val status = coordinator.state.value.status) {
             is EngineStatus.Ready -> startCapsuleRecording()
             // A tap must always answer: these two used to do nothing, which looked broken.
-            is EngineStatus.Recording -> {
-                if (!capsuleHolding.value) showTransientNotice("Already listening in yawp", delayMs = 1800L)
+            is EngineStatus.Starting, is EngineStatus.Recording -> {
+                if (ownDictation.value == null) showTransientNotice(LISTENING_ELSEWHERE, delayMs = 1800L)
             }
             is EngineStatus.Unavailable -> {
                 if (coordinator.state.value.installedModels.isEmpty()) {
@@ -436,28 +441,24 @@ class YawpAccessibilityService :
     }
 
     private fun handleCapsulePressUp(wasLongHold: Boolean) {
-        if (!capsuleHolding.value) return
-        if (wasLongHold) {
-            tapStartedThisGesture = false
-            coordinator.stopDictation()
-        } else if (tapStartedThisGesture) {
-            tapStartedThisGesture = false
-        } else {
-            coordinator.stopDictation()
-        }
+        val token = ownDictation.value ?: return
+        // A short tap that started it leaves it listening hands-free.
+        if (wasLongHold || !tapStartedThisGesture) coordinator.stopDictation(token)
+        tapStartedThisGesture = false
     }
 
     private fun finishCapsuleDictation() {
-        if (!capsuleHolding.value) return
+        val token = ownDictation.value ?: return
         tapStartedThisGesture = false
         performHaptic(confirm = false)
-        coordinator.stopDictation()
+        coordinator.stopDictation(token)
     }
 
     private fun cancelCapsuleDictation() {
-        capsuleHolding.value = false
+        val token = ownDictation.value ?: return
+        ownDictation.value = null
         tapStartedThisGesture = false
-        coordinator.cancelDictation()
+        coordinator.cancelDictation(token)
         stopMicForeground()
         performHaptic(confirm = false)
         capsuleNotice.value = null
@@ -469,21 +470,25 @@ class YawpAccessibilityService :
         clearNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
         capsuleNotice.value = null
         capsuleDoneMode.value = false
-        capsuleHolding.value = true
-        tapStartedThisGesture = true
-        performHaptic(confirm = false)
+        targetField = focusedNode()?.let(::identityOf)
         startMicForeground()
-        updateOverlayPosition(expanded = true)
 
-        coordinator.startDictation(
+        val token = coordinator.startDictation(
             isNote = false,
             callbacks = object : RecordingCallbacks {
                 override fun onLivePreview(previewText: String) = Unit
 
                 override fun onFinished(outcome: DictationOutcome) {
-                    capsuleHolding.value = false
+                    ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
+                    if (lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) {
+                        // Nothing left to type or show with; the clipboard is the last resort.
+                        if (!outcome.keptInHistory && outcome.typingText.isNotEmpty()) {
+                            copyToClipboard(outcome.typingText, sensitive = true)
+                        }
+                        return
+                    }
                     if (outcome.typingText.isEmpty()) {
                         showTransientNotice("Didn't catch that", delayMs = 1600L)
                         return
@@ -501,13 +506,14 @@ class YawpAccessibilityService :
                         }
 
                         InjectionResult.PASSWORD_BLOCKED -> {
-                            showTransientNotice("Password field — kept in history", delayMs = 2200L)
+                            val fate = if (outcome.keptInHistory) "kept in history" else "not typed"
+                            showTransientNotice("Password field — $fate", delayMs = 2200L)
                         }
                     }
                 }
 
                 override fun onCancelled() {
-                    capsuleHolding.value = false
+                    ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
                     capsuleNotice.value = null
@@ -516,16 +522,26 @@ class YawpAccessibilityService :
                 }
 
                 override fun onFailed(reason: String) {
-                    capsuleHolding.value = false
+                    ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
                     showTransientNotice(reason, delayMs = 2400L)
                 }
             },
         )
+        if (token == null) {
+            stopMicForeground()
+            showTransientNotice(LISTENING_ELSEWHERE, delayMs = 1800L)
+            return
+        }
+        ownDictation.value = token
+        tapStartedThisGesture = true
+        performHaptic(confirm = false)
+        updateOverlayPosition(expanded = true)
     }
 
     private fun showTransientNotice(message: String, delayMs: Long) {
+        if (lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) return
         clearNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
         capsuleNotice.value = message
         syncOverlayVisibility()
@@ -545,14 +561,25 @@ class YawpAccessibilityService :
         PASSWORD_BLOCKED,
     }
 
+    private fun focusedNode(): AccessibilityNodeInfo? =
+        runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+
+    private fun identityOf(node: AccessibilityNodeInfo) = FieldIdentity(
+        packageName = node.packageName?.toString(),
+        windowId = node.windowId,
+        // Android hashes a node by the id of its view, the only part of that id it lets us see.
+        viewId = node.hashCode(),
+    )
+
     private fun insertTextIntoFocusedField(text: String): InjectionResult {
-        val node = runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        if (node == null || !node.isEditable) {
+        val node = focusedNode()
+        if (node != null && node.isPassword) {
+            return InjectionResult.PASSWORD_BLOCKED
+        }
+        // The cursor may have moved to another chat or app since the words were said.
+        if (node == null || !node.isEditable || !sameField(targetField, identityOf(node))) {
             copyToClipboard(text, sensitive = false)
             return InjectionResult.COPIED_ONLY
-        }
-        if (node.isPassword) {
-            return InjectionResult.PASSWORD_BLOCKED
         }
 
         // Attempt 1: direct ACTION_SET_TEXT with cursor-aware splicing (does not touch clipboard).
@@ -682,9 +709,7 @@ class YawpAccessibilityService :
         private const val NOTIFICATION_CHANNEL_ID = "yawp_recording"
         private const val RECORDING_NOTIFICATION_ID = 4102
         private const val CLIPBOARD_RESTORE_DELAY_MS = 350L
-
-        @Volatile
-        private var instance: YawpAccessibilityService? = null
+        private const val LISTENING_ELSEWHERE = "Already listening in yawp"
 
         fun isEnabledInSystem(context: Context): Boolean {
             val enabled = Settings.Secure.getString(
@@ -698,7 +723,6 @@ class YawpAccessibilityService :
             }
         }
 
-        fun isRunning(): Boolean = instance != null
     }
 }
 
@@ -722,140 +746,163 @@ private fun FloatingCapsuleContent(
     val latestOnPressDown by rememberUpdatedState(onPressDown)
     val latestOnPressUp by rememberUpdatedState(onPressUp)
     val latestOnDragBy by rememberUpdatedState(onDragBy)
-
-    if (!expanded) {
-        // Waiting: the yawp mark on a small ink circle at the edge (DECISIONS.md D40).
-        // Tap = hands-free listening, Hold (>= 220ms still) = push-to-talk, Drag = reposition.
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(BUBBLE_DP.dp)
-                .clip(CircleShape)
-                .background(colors.capsuleBg)
-                .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape)
-                .pointerInput(Unit) {
-                    val slop = viewConfiguration.touchSlop
-                    val holdThresholdMs = 220L
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val downTime = System.currentTimeMillis()
-                        var totalDx = 0f
-                        var totalDy = 0f
-                        var dragging = false
-                        var holdStarted = false
-
-                        while (true) {
-                            val event = if (!dragging && !holdStarted) {
-                                val remaining = (holdThresholdMs - (System.currentTimeMillis() - downTime))
-                                    .coerceAtLeast(1L)
-                                withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                            } else {
-                                awaitPointerEvent()
-                            }
-                            if (event == null) {
-                                holdStarted = true
-                                latestOnPressDown()
-                                continue
-                            }
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val delta = change.positionChange()
-                            totalDx += delta.x
-                            totalDy += delta.y
-
-                            if (!dragging && !holdStarted && hypot(totalDx, totalDy) > slop) {
-                                dragging = true
-                            }
-                            if (dragging) {
-                                if (delta.x != 0f || delta.y != 0f) {
-                                    change.consume()
-                                    latestOnDragBy(delta.x, delta.y)
-                                }
-                            } else if (!holdStarted && System.currentTimeMillis() - downTime >= holdThresholdMs) {
-                                holdStarted = true
-                                latestOnPressDown()
-                            }
-
-                            if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                                when {
-                                    dragging -> Unit
-                                    holdStarted -> latestOnPressUp(true)
-                                    else -> {
-                                        latestOnPressDown()
-                                        latestOnPressUp(false)
-                                    }
-                                }
-                                break
-                            }
-                        }
-                    }
-                },
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_speak_mark),
-                contentDescription = "Dictate with yawp",
-                modifier = Modifier.size(29.dp),
-            )
-        }
-        return
-    }
+    val latestExpanded by rememberUpdatedState(expanded)
+    val latestOnFinish by rememberUpdatedState(onFinish)
 
     val isListening = status is EngineStatus.Recording
     val isWriting = status is EngineStatus.Transcribing
+    val canDiscard = isListening || status is EngineStatus.Starting
     val voiceMode = when {
         isListening -> VoiceMode.LISTENING
         isWriting -> VoiceMode.WRITING
         showDoneTick -> VoiceMode.DONE
         else -> VoiceMode.RESTING
     }
-    // One small ink pill, mostly ribbon (DECISIONS.md D40): × discards, a tap on the pill
-    // finishes, and a notice takes the ribbon's place when there is something to say.
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    // One node carries the touches for both shapes. If the bubble and the pill each had their own,
+    // opening the pill mid-press would drop the release, and a hold would go on listening.
+    // Tap = hands-free listening, Hold (>= 220ms still) = push-to-talk, Drag = reposition.
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .height(BUBBLE_DP.dp)
-            .widthIn(max = 300.dp)
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                val holdThresholdMs = 220L
+                awaitEachGesture {
+                    // A press the × has taken is not for the pill.
+                    val down = awaitFirstDown()
+                    if (latestExpanded) {
+                        if (waitForUpOrCancellation() != null) latestOnFinish()
+                        return@awaitEachGesture
+                    }
+                    val downTime = System.currentTimeMillis()
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var dragging = false
+                    var holdStarted = false
+
+                    while (true) {
+                        val event = if (!dragging && !holdStarted) {
+                            val remaining = (holdThresholdMs - (System.currentTimeMillis() - downTime))
+                                .coerceAtLeast(1L)
+                            withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                        } else {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            holdStarted = true
+                            latestOnPressDown()
+                            continue
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            if (holdStarted) latestOnPressUp(true)
+                            break
+                        }
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+
+                        if (!dragging && !holdStarted && hypot(totalDx, totalDy) > slop) {
+                            dragging = true
+                        }
+                        if (dragging) {
+                            if (delta.x != 0f || delta.y != 0f) {
+                                change.consume()
+                                latestOnDragBy(delta.x, delta.y)
+                            }
+                        } else if (!holdStarted && System.currentTimeMillis() - downTime >= holdThresholdMs) {
+                            holdStarted = true
+                            latestOnPressDown()
+                        }
+
+                        if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                            when {
+                                dragging -> Unit
+                                holdStarted -> latestOnPressUp(true)
+                                else -> {
+                                    latestOnPressDown()
+                                    latestOnPressUp(false)
+                                }
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+            .semantics {
+                role = Role.Button
+                if (!expanded) contentDescription = "Dictate with yawp"
+                onClick(label = if (expanded) "Finish" else "Dictate") {
+                    if (latestExpanded) {
+                        latestOnFinish()
+                    } else {
+                        latestOnPressDown()
+                        latestOnPressUp(false)
+                    }
+                    true
+                }
+            }
             .clip(CircleShape)
             .background(colors.capsuleBg)
-            .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape)
-            .clickable(enabled = isListening, onClickLabel = "Finish", onClick = onFinish)
-            .padding(start = if (isListening) 4.dp else 18.dp, end = 18.dp),
+            .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape),
     ) {
-        if (isListening) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onCancel),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_close),
-                    contentDescription = "Discard",
-                    tint = colors.capsuleDim,
-                    modifier = Modifier.size(15.dp),
+        if (!expanded) {
+            // Waiting: the yawp mark on a small ink circle at the edge (DECISIONS.md D40).
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(BUBBLE_DP.dp)) {
+                Image(
+                    painter = painterResource(R.drawable.ic_speak_mark),
+                    contentDescription = null,
+                    modifier = Modifier.size(29.dp),
                 )
             }
-            Spacer(Modifier.width(4.dp))
-        }
-        if (isListening || isWriting || showDoneTick || notice == null) {
-            VoiceLine(
-                mode = voiceMode,
-                level = level,
-                height = 30.dp,
-                points = 40,
-                breath = 0.14,
-                customColor = if (isListening) colors.capsuleVoice else colors.capsuleFg,
-                modifier = Modifier.width(108.dp),
-            )
         } else {
-            Text(
-                text = notice,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = colors.capsuleFg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // One small ink pill, mostly ribbon (DECISIONS.md D40): × discards, a tap on the pill
+            // finishes, and a notice takes the ribbon's place when there is something to say.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .height(BUBBLE_DP.dp)
+                    .widthIn(max = 300.dp)
+                    .padding(start = if (canDiscard) 4.dp else 18.dp, end = 18.dp),
+            ) {
+                if (canDiscard) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onCancel),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_close),
+                            contentDescription = "Discard",
+                            tint = colors.capsuleDim,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (canDiscard || isWriting || showDoneTick || notice == null) {
+                    VoiceLine(
+                        mode = voiceMode,
+                        level = level,
+                        height = 30.dp,
+                        points = 40,
+                        breath = 0.14,
+                        customColor = if (isListening) colors.capsuleVoice else colors.capsuleFg,
+                        modifier = Modifier.width(108.dp),
+                    )
+                } else {
+                    Text(
+                        text = notice,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.capsuleFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

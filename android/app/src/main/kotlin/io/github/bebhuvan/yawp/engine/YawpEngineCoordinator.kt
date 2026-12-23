@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.engine
 
 import android.content.ComponentCallbacks2
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -27,8 +28,9 @@ import io.github.bebhuvan.yawp.data.DictationSpeed
 import io.github.bebhuvan.yawp.data.EarlyClean
 import io.github.bebhuvan.yawp.data.FilePagesRepository
 import io.github.bebhuvan.yawp.data.HistoryStore
+import io.github.bebhuvan.yawp.data.ImportCheck
 import io.github.bebhuvan.yawp.data.InstallPhase
-import io.github.bebhuvan.yawp.data.Keep
+import io.github.bebhuvan.yawp.data.ListedFile
 import io.github.bebhuvan.yawp.data.ModelInstaller
 import io.github.bebhuvan.yawp.data.PagesRepository
 import io.github.bebhuvan.yawp.data.RecordingSpool
@@ -49,17 +51,20 @@ import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 sealed interface EngineStatus {
     data class Loading(val model: String) : EngineStatus
     data class Ready(val model: String) : EngineStatus
+
+    /** A dictation was asked for and the microphone is still opening. */
+    data object Starting : EngineStatus
     data object Recording : EngineStatus
     data object Transcribing : EngineStatus
     data class Unavailable(val reason: String) : EngineStatus
@@ -80,6 +85,8 @@ data class DictationOutcome(
     val seconds: Float,
     val model: String,
     val isNote: Boolean,
+    /** Whether the words also went into the history. */
+    val keptInHistory: Boolean,
 )
 
 interface RecordingCallbacks {
@@ -149,8 +156,7 @@ class YawpEngineCoordinator(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val audioRecorder = AudioRecorder()
-    private val sessionGeneration = AtomicLong(0L)
-    private val activeSessionToken = AtomicLong(0L)
+    private val gate = SessionGate()
     private val downloadCancels = HashMap<String, AtomicBoolean>()
 
     private val _state = MutableStateFlow(YawpUiState())
@@ -175,8 +181,10 @@ class YawpEngineCoordinator(private val context: Context) {
     private var pendingConfigFuture: ScheduledFuture<*>? = null
 
     private class ActiveSession(
-        val token: Long = 0L,
+        val token: Long = SessionGate.NONE,
         val isNote: Boolean,
+        /** Spoken into a password or no-learning field: typed there and kept nowhere. */
+        val private: Boolean = false,
         val callbacks: RecordingCallbacks,
         var spool: RecordingSpool? = null,
     ) {
@@ -198,10 +206,10 @@ class YawpEngineCoordinator(private val context: Context) {
         modelsDir.mkdirs()
         defaultPagesDir.mkdirs()
         val settingsResult = settingsStore.load()
-        val historyResult = historyStore.open()
-        val nowSec = System.currentTimeMillis() / 1000L
-        historyStore.prune(settingsResult.settings.keep, nowSec)
-        val recoveredSpools = runCatching { unfinishedStore.recoverSpools() }.getOrDefault(0)
+        val historyWarning = orWarn("Couldn't read your history", null) { historyStore.open().warning }
+        orWarn("Couldn't clear out old history", 0) {
+            historyStore.prune(settingsResult.settings.keep, System.currentTimeMillis() / 1000L)
+        }
         val historyNewest = historyStore.itemsNewestFirst()
 
         _state.update {
@@ -210,20 +218,35 @@ class YawpEngineCoordinator(private val context: Context) {
                 history = historyNewest,
                 lastDictationText = historyNewest.firstOrNull()?.text,
                 unfinished = unfinishedStore.list(),
-                speeds = speedLog.read(),
+                speeds = orWarn("Couldn't read the speed timings", emptyList()) { speedLog.read() },
             )
         }
         refreshModelInventory()
         settingsResult.warning?.let { _toasts.trySend(it) }
-        historyResult.warning?.let { _toasts.trySend(it) }
-        if (recoveredSpools > 0) {
-            val noun = if (recoveredSpools == 1) "recording" else "recordings"
-            _toasts.trySend("Recovered $recoveredSpools interrupted $noun")
-        }
+        historyWarning?.let { _toasts.trySend(it) }
 
         worker.execute {
             configureEngine(settingsResult.settings)
+            // Copying a long recording takes seconds, too long for the main thread. No dictation
+            // can start before this is done, so a spool found here is never one still in use.
+            recoverInterruptedRecordings()
         }
+    }
+
+    private fun recoverInterruptedRecordings() {
+        val recovered = unfinishedStore.recoverSpools()
+        if (recovered == 0) return
+        _state.update { it.copy(unfinished = unfinishedStore.list()) }
+        val noun = if (recovered == 1) "recording" else "recordings"
+        _toasts.trySend("Recovered $recovered interrupted $noun")
+    }
+
+    /** A full or failing disk must not stop yawp from opening: says so and carries on. */
+    private fun <T> orWarn(problem: String, fallback: T, action: () -> T): T = try {
+        action()
+    } catch (e: IOException) {
+        _toasts.trySend("$problem: ${e.message}")
+        fallback
     }
 
     fun ensureLoaded() {
@@ -242,126 +265,152 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
+    /**
+     * Starts listening and returns the token that stops or cancels this dictation, or null when
+     * another one is under way; then nothing happens and no callback comes. A [private] dictation
+     * is typed and kept nowhere: no history, no recording on disk, nothing sent to Auto-clean.
+     */
     fun startDictation(
         isNote: Boolean,
+        private: Boolean = false,
         callbacks: RecordingCallbacks,
-    ) {
-        val token = sessionGeneration.incrementAndGet()
-        activeSessionToken.set(token)
-        worker.execute {
-            if (sessionGeneration.get() != token) {
-                onMain { callbacks.onCancelled() }
-                return@execute
+    ): Long? {
+        val token = gate.begin()
+        if (token == SessionGate.NONE) return null
+        _state.update {
+            if (it.status is EngineStatus.Ready) {
+                it.copy(status = EngineStatus.Starting, livePreview = "", recordingIsNote = isNote)
+            } else {
+                it
             }
-            if (activeSession != null) {
-                onMain { callbacks.onFailed("Already recording") }
-                return@execute
-            }
-            val currentModel = loadedModelName
-            val rec = recognizer
-            val detector = vad
-            if (rec == null || detector == null || currentModel == null) {
-                activeSessionToken.compareAndSet(token, 0L)
-                val reason = when (val s = _state.value.status) {
-                    is EngineStatus.Unavailable -> s.reason
-                    is EngineStatus.Loading -> "${ModelCatalog.displayTitle(s.model)} is getting ready"
-                    else -> "No speech model is ready"
-                }
-                onMain { callbacks.onFailed(reason) }
-                return@execute
-            }
+        }
+        worker.execute { openMicrophone(token, isNote, private, callbacks) }
+        return token
+    }
 
-            detector.reset()
-            val spool = runCatching {
+    private fun openMicrophone(token: Long, isNote: Boolean, private: Boolean, callbacks: RecordingCallbacks) {
+        if (!gate.isLive(token)) {
+            endStart(token)
+            onMain { callbacks.onCancelled() }
+            return
+        }
+        val currentModel = loadedModelName
+        val rec = recognizer
+        val detector = vad
+        if (rec == null || detector == null || currentModel == null) {
+            gate.end(token)
+            val reason = when (val s = _state.value.status) {
+                is EngineStatus.Unavailable -> s.reason
+                is EngineStatus.Loading -> "${ModelCatalog.displayTitle(s.model)} is getting ready"
+                else -> "No speech model is ready"
+            }
+            onMain { callbacks.onFailed(reason) }
+            return
+        }
+
+        detector.reset()
+        val spool = if (private) {
+            null
+        } else {
+            orWarn("Recording without a safety copy", null) {
                 unfinishedStore.startSpool(System.currentTimeMillis() / 1000L)
-            }.getOrNull()
-            val session = ActiveSession(token = token, isNote = isNote, callbacks = callbacks, spool = spool)
-            activeSession = session
-            val settings = _state.value.settings
-            if (autoCleans(settings)) {
-                session.early = EarlyClean(cleanExecutor) { text ->
-                    TextTransformer.autoClean(settings.transform, text, settings.vocabulary)
-                }
-                // Connecting can take a second; do it while the user speaks.
-                cleanExecutor.execute { TextTransformer.connectAhead(settings.transform) }
             }
+        }
+        val session = ActiveSession(token, isNote, private, callbacks, spool)
+        activeSession = session
+        val settings = _state.value.settings
+        if (!private && autoCleans(settings)) {
+            session.early = EarlyClean(cleanExecutor) { text ->
+                TextTransformer.autoClean(settings.transform, text, settings.vocabulary)
+            }
+            // Connecting can take a second; do it while the user speaks.
+            cleanExecutor.execute { TextTransformer.connectAhead(settings.transform) }
+        }
 
-            val started = audioRecorder.start(
-                onSamples = { samples, loudness ->
-                    _state.update { it.copy(level = loudness) }
-                    worker.execute {
-                        onAudioFrame(samples)
-                    }
-                },
-                onFault = { message ->
-                    worker.execute {
-                        onAudioFault(message)
-                    }
-                },
-            )
+        val started = audioRecorder.start(
+            onSamples = { samples, loudness ->
+                _state.update { it.copy(level = loudness) }
+                worker.execute {
+                    onAudioFrame(samples)
+                }
+            },
+            onFault = { message ->
+                worker.execute {
+                    onAudioFault(message)
+                }
+            },
+        )
 
-            started.onSuccess {
-                if (sessionGeneration.get() != token) {
-                    audioRecorder.stopAndJoin()
-                    session.spool?.discard()
-                    activeSession = null
-                    activeSessionToken.compareAndSet(token, 0L)
-                    onMain { callbacks.onCancelled() }
-                    return@execute
-                }
-                if (_state.value.settings.sounds) {
-                    CuePlayer.play(Cue.START)
-                }
-                _state.update {
-                    it.copy(
-                        status = EngineStatus.Recording,
-                        level = 0f,
-                        livePreview = "",
-                        recordingIsNote = isNote,
-                    )
-                }
-            }.onFailure { err ->
+        started.onSuccess {
+            if (!gate.isLive(token)) {
+                audioRecorder.stopAndJoin()
                 session.spool?.discard()
                 activeSession = null
-                activeSessionToken.compareAndSet(token, 0L)
-                val msg = err.message ?: "Could not open the microphone"
-                onMain { callbacks.onFailed(msg) }
+                endStart(token)
+                onMain { callbacks.onCancelled() }
+                return
+            }
+            if (_state.value.settings.sounds) {
+                CuePlayer.play(Cue.START)
+            }
+            _state.update {
+                it.copy(
+                    status = EngineStatus.Recording,
+                    level = 0f,
+                    livePreview = "",
+                    recordingIsNote = isNote,
+                )
+            }
+        }.onFailure { err ->
+            session.spool?.discard()
+            activeSession = null
+            endStart(token)
+            val msg = err.message ?: "Could not open the microphone"
+            onMain { callbacks.onFailed(msg) }
+        }
+    }
+
+    /** A dictation that never got going is over; the engine is as it was before it. */
+    private fun endStart(token: Long) {
+        gate.end(token)
+        _state.update {
+            // Another status means the engine is busy with something else and will say so itself.
+            if (it.status is EngineStatus.Starting) {
+                it.copy(status = readyOrUnavailableStatus(), recordingIsNote = false)
+            } else {
+                it
             }
         }
     }
 
-    fun stopDictation(overrideAsNote: Boolean = false) {
-        val targetToken = activeSessionToken.getAndSet(0L)
-        if (targetToken == 0L) return
+    /** Stops the dictation started as [token], or whichever is under way when it is null. */
+    fun stopDictation(token: Long? = null, overrideAsNote: Boolean = false) {
+        val targetToken = gate.stop(token)
+        if (targetToken == SessionGate.NONE) return
         val stoppedAt = SystemClock.elapsedRealtime()
-        // Non-blocking on UI thread: invalidate any queued start, stop AudioRecord immediately,
-        // join capture off-thread, then post finishActiveSession to worker strictly after the final frame.
-        val stopGen = sessionGeneration.incrementAndGet()
+        // Never blocks the UI thread: the capture thread is joined off it, and the work is
+        // finished strictly after the last frame has arrived. The gate stays shut until then.
         audioRecorder.requestStop()
         stopExecutor.execute {
-            if (sessionGeneration.get() == stopGen) {
-                audioRecorder.stopAndJoin()
-            }
+            audioRecorder.stopAndJoin()
             worker.execute {
                 finishActiveSession(targetToken, overrideAsNote, stoppedAt)
             }
         }
     }
 
-    fun cancelDictation() {
-        val targetToken = activeSessionToken.getAndSet(0L)
-        if (targetToken == 0L) return
-        val stopGen = sessionGeneration.incrementAndGet()
+    /** Discards the dictation started as [token], or whichever is under way when it is null. */
+    fun cancelDictation(token: Long? = null) {
+        val targetToken = gate.stop(token)
+        if (targetToken == SessionGate.NONE) return
         audioRecorder.requestStop()
         stopExecutor.execute {
-            if (sessionGeneration.get() == stopGen) {
-                audioRecorder.stopAndJoin()
-            }
+            audioRecorder.stopAndJoin()
             worker.execute {
                 val session = activeSession
                 if (session == null || session.token != targetToken) return@execute
-                audioRecorder.stopAndJoin()
                 activeSession = null
+                gate.end(targetToken)
                 session.spool?.discard()
                 if (_state.value.settings.sounds) {
                     CuePlayer.play(Cue.STOP)
@@ -388,19 +437,26 @@ class YawpEngineCoordinator(private val context: Context) {
         val prevSamples = session.audio.totalSamples
         session.audio.append(samples)
         session.spool?.let { spool ->
-            if (runCatching { spool.append(samples) }.isFailure) {
+            try {
+                spool.append(samples)
+            } catch (e: IOException) {
+                _toasts.trySend("Recording without a safety copy: ${e.message}")
                 spool.discard()
                 session.spool = null
             }
         }
         detector.acceptWaveform(samples)
+        // Once stopped, what is left is decoded in one go at the end; decoding each phrase of a
+        // backlog here first would only make the user wait for the same words twice.
+        if (!gate.isLive(session.token)) return
         decodeCompletedPhrases(session, rec, detector, livePreview = true)
         session.early?.hear(session.phrases.settled, ::tidy)
         if (LivePhrasePlanner.shouldDiscardDecodedAudio(session.audio.totalSamples)) {
+            LivePhrasePlanner.quietAudioToDecode(
+                retained = session.audio.retainedSamples(),
+                total = session.audio.totalSamples,
+            )?.let { until -> decodeQuietSpeech(session, rec, until) }
             session.audio.discardBefore(session.phrases.openFrom)
-        }
-        if (session.audio.retainedSamples() > MAX_RETAINED_UNDECODED_SAMPLES) {
-            session.audio.discardBefore(session.audio.totalSamples - MAX_RETAINED_UNDECODED_SAMPLES)
         }
 
         if (!session.stoppedByCap &&
@@ -424,7 +480,6 @@ class YawpEngineCoordinator(private val context: Context) {
     private fun finishActiveSession(targetToken: Long, overrideAsNote: Boolean, stoppedAt: Long) {
         val session = activeSession
         if (session == null || session.token != targetToken) return
-        audioRecorder.stopAndJoin()
         activeSession = null
         val isNote = session.isNote || overrideAsNote
         if (_state.value.settings.sounds) {
@@ -452,7 +507,7 @@ class YawpEngineCoordinator(private val context: Context) {
                 runCatching {
                     detector.flush()
                     decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                    decodeTrailingQuietSpeech(session, rec)
+                    decodeQuietSpeech(session, rec, session.audio.totalSamples)
                     session.decodeError?.let { throw IOException(it) }
                     session.phrases.text
                 }
@@ -467,12 +522,15 @@ class YawpEngineCoordinator(private val context: Context) {
             if (session.early != null) reportCleanProblem(cleaned.problem)
             val displayText = cleaned.text.trim()
             val typingText = TextProcessor.forTyping(cleaned.text)
+            val saves = goesIntoHistory(displayText, session.private, isNote, currentSettings.keep)
 
+            gate.end(targetToken)
             _state.update {
                 it.copy(
                     status = readyOrUnavailableStatus(),
                     livePreview = "",
-                    lastDictationText = displayText.ifEmpty { it.lastDictationText },
+                    lastDictationText = displayText.takeIf { text -> text.isNotEmpty() && !session.private }
+                        ?: it.lastDictationText,
                 )
             }
             val outcome = DictationOutcome(
@@ -481,6 +539,7 @@ class YawpEngineCoordinator(private val context: Context) {
                 seconds = seconds,
                 model = modelName,
                 isNote = isNote,
+                keptInHistory = saves,
             )
             // Deliver text to the caller before disk I/O so typing/injection feels instant.
             onMain { session.callbacks.onFinished(outcome) }
@@ -497,33 +556,33 @@ class YawpEngineCoordinator(private val context: Context) {
             // Durations only: the words are private and never logged.
             Log.i("yawp", "$speed")
 
-            val spoolToDiscard = session.spool
+            val spool = session.spool
             session.spool = null
-            val shouldSaveHistory = displayText.isNotEmpty() && (isNote || currentSettings.keep != Keep.NOTHING)
             val nowSec = System.currentTimeMillis() / 1000L
             settingsExecutor.execute {
-                spoolToDiscard?.discard()
-                runCatching { speedLog.add(speed) }
-                    .onFailure { Log.w("yawp", "could not keep timings: ${it.message}") }
-                _state.update { it.copy(speeds = speedLog.read()) }
-                if (shouldSaveHistory) {
-                    runCatching {
-                        historyStore.add(
-                            at = nowSec,
-                            seconds = seconds,
-                            model = modelName,
-                            text = displayText,
-                            starred = isNote,
-                        )
-                        historyStore.prune(currentSettings.keep, nowSec)
-                    }
-                    _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                val unsaved = unfinishedStore.discardOnceSaved(spool, nowSec) {
+                    if (saves) historyStore.add(nowSec, seconds, modelName, displayText, starred = isNote)
+                }
+                if (unsaved != null) {
+                    _toasts.trySend("Couldn't save to history: $unsaved")
+                    _state.update { it.copy(unfinished = unfinishedStore.list()) }
+                }
+                orWarn("Couldn't clear out old history", 0) { historyStore.prune(currentSettings.keep, nowSec) }
+                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                try {
+                    speedLog.add(speed)
+                    _state.update { it.copy(speeds = speedLog.read()) }
+                } catch (e: IOException) {
+                    // Only a measurement: not worth interrupting anyone for.
+                    Log.w("yawp", "could not keep timings: ${e.message}")
                 }
             }
         }.onFailure { err ->
             val spool = session.spool
             session.spool = null
-            val savedPath = if (spool != null) {
+            val savedPath = if (session.private) {
+                null
+            } else if (spool != null) {
                 runCatching {
                     unfinishedStore.keepFromSpool(spool, System.currentTimeMillis() / 1000L)
                 }.getOrNull() ?: keepUnfinishedAudio(session.audio.toFloatArray())
@@ -536,6 +595,7 @@ class YawpEngineCoordinator(private val context: Context) {
             } else {
                 reason
             }
+            gate.end(targetToken)
             _state.update {
                 it.copy(
                     status = readyOrUnavailableStatus(),
@@ -578,7 +638,8 @@ class YawpEngineCoordinator(private val context: Context) {
         }
         if (decoded && livePreview) {
             val preview = session.phrases.text
-            _state.update { it.copy(livePreview = preview) }
+            // A password must not appear in readable letters on yawp's own surfaces.
+            if (!session.private) _state.update { it.copy(livePreview = preview) }
             onMain { session.callbacks.onLivePreview(preview) }
         }
     }
@@ -596,9 +657,9 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private fun keepUnfinishedAudio(samples: FloatArray): File? {
         if (samples.size < UnfinishedStore.MIN_SAMPLES) return null
-        return runCatching {
+        return orWarn("Couldn't keep the audio", null) {
             unfinishedStore.keep(samples, System.currentTimeMillis() / 1000L)
-        }.getOrNull()
+        }
     }
 
     fun retryUnfinished(recording: UnfinishedRecording) {
@@ -640,7 +701,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     }
                     detector.flush()
                     decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                    decodeTrailingQuietSpeech(session, rec)
+                    decodeQuietSpeech(session, rec, session.audio.totalSamples)
                 }
                 session.decodeError?.let { throw IOException(it) }
 
@@ -656,8 +717,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     unfinishedStore.remove(recording.file)
                     _toasts.trySend("Recovered into history")
                 } else {
-                    unfinishedStore.remove(recording.file)
-                    _toasts.trySend("Recording had no speech; removed")
+                    _toasts.trySend("No speech found in that recording. It is still here, to try again or delete")
                 }
             }.onFailure { e ->
                 _toasts.trySend("Couldn't recover recording: ${e.message}")
@@ -735,16 +795,16 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    fun removeHistory(id: Long): Dictation? = runCatching {
+    fun removeHistory(id: Long): Dictation? = orWarn("Couldn't delete that dictation", null) {
         val removed = historyStore.remove(id)
         if (removed != null) {
             _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
         }
         removed
-    }.getOrNull()
+    }
 
     fun restoreHistory(item: Dictation) {
-        runCatching {
+        orWarn("Couldn't bring that dictation back", Unit) {
             historyStore.restore(item)
             _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
         }
@@ -782,7 +842,6 @@ class YawpEngineCoordinator(private val context: Context) {
             try {
                 installer.install(
                     name = name,
-                    onProgress = { _, _ -> },
                     cancel = cancel,
                     onPhaseProgress = { phase, done, total ->
                         val nowMs = System.currentTimeMillis()
@@ -862,7 +921,7 @@ class YawpEngineCoordinator(private val context: Context) {
         downloadExecutor.execute {
             runCatching {
                 installer.remove(name)
-                externalModelsDir?.let { ext ->
+                externalModelsDir?.takeUnless { ModelCatalog.isPinned(name) }?.let { ext ->
                     val extDir = File(ext, name)
                     if (extDir.exists()) {
                         val doomed = File(ext, "$name.removing")
@@ -895,9 +954,7 @@ class YawpEngineCoordinator(private val context: Context) {
                 if (!ModelCatalog.isValidModelName(folderName)) {
                     folderName = "custom-${System.currentTimeMillis() / 1000}"
                 }
-                if (folderName == ModelCatalog.DETECTOR_NAME ||
-                    ModelCatalog.findCurated(folderName) != null
-                ) {
+                if (ModelCatalog.isPinned(folderName)) {
                     folderName = "$folderName-custom"
                 }
                 val canonicalModels = modelsDir.canonicalFile
@@ -910,9 +967,21 @@ class YawpEngineCoordinator(private val context: Context) {
                 staging.mkdirs()
 
                 try {
-                    copyTreeRecursive(resolver, treeUri, treeDocId, staging)
-                    // Validate before moving into place (matches core/src/engine.rs).
-                    ModelCatalog.resolveSpec(staging, _state.value.settings.threads)
+                    val files = listTree(resolver, treeUri, treeDocId)
+                    val kind = files.firstOrNull { it.listed.path == "kind" }?.let { file ->
+                        openDocument(resolver, file).reader().use { reader ->
+                            val start = CharArray(ImportCheck.MAX_KIND_CHARS)
+                            String(start, 0, reader.read(start).coerceAtLeast(0))
+                        }
+                    }
+                    ImportCheck.layOut(
+                        staging = staging,
+                        kind = kind,
+                        files = files.map { it.listed },
+                        freeBytes = modelsDir.usableSpace,
+                        threads = _state.value.settings.threads,
+                    )
+                    copyFiles(resolver, files, staging)
                     if (destDir.exists()) destDir.deleteRecursively()
                     if (!staging.renameTo(destDir)) {
                         throw IOException("Cannot finalize imported model")
@@ -922,14 +991,11 @@ class YawpEngineCoordinator(private val context: Context) {
                 }
 
                 // Ensure silero-vad is available for custom-only users.
-                val hasVad = ModelCatalog.isInstalled(modelsDir, ModelCatalog.DETECTOR_NAME) ||
-                    externalModelsDir?.let { ModelCatalog.isInstalled(it, ModelCatalog.DETECTOR_NAME) } == true
                 var vadNote = ""
-                if (!hasVad) {
+                if (!ModelCatalog.isInstalled(modelsDir, ModelCatalog.DETECTOR_NAME)) {
                     runCatching {
                         installer.install(
                             name = ModelCatalog.DETECTOR_NAME,
-                            onProgress = { _, _ -> },
                             cancel = AtomicBoolean(false),
                         )
                     }.onFailure {
@@ -944,43 +1010,64 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    private fun copyTreeRecursive(
-        resolver: android.content.ContentResolver,
+    /** A file in a picked folder, with the address Android reads it by. */
+    private class PickedFile(val listed: ListedFile, val uri: Uri)
+
+    private fun listTree(
+        resolver: ContentResolver,
         treeUri: Uri,
-        parentDocId: String,
-        destDir: File,
-    ) {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        folderId: String,
+        prefix: String = "",
+        into: ArrayList<PickedFile> = ArrayList(),
+    ): List<PickedFile> {
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
         )
-        val cursor = resolver.query(childrenUri, projection, null, null, null) ?: return
-        try {
-            val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (cursor.moveToNext()) {
-                val docId = cursor.getString(idIdx)
-                val name = cursor.getString(nameIdx) ?: continue
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, folderId)
+        val cursor = resolver.query(childrenUri, projection, null, null, null)
+            ?: throw IOException("Android would not list the folder")
+        cursor.use {
+            while (it.moveToNext()) {
+                val id = it.getString(0)
+                val name = it.getString(1) ?: continue
                 if (name.contains('/') || name == "." || name == "..") continue
-                val mime = cursor.getString(mimeIdx)
-                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    val subDir = File(destDir, name).also { it.mkdirs() }
-                    copyTreeRecursive(resolver, treeUri, docId, subDir)
+                if (it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    listTree(resolver, treeUri, id, "$prefix$name/", into)
                 } else {
-                    val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    val outFile = File(destDir, name)
-                    resolver.openInputStream(fileUri)?.use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output, bufferSize = 65_536)
-                        }
-                    } ?: throw IOException("Unreadable file $name")
+                    // Some apps do not say how big a file is; the copy counts for itself.
+                    val bytes = if (it.isNull(3)) 0L else it.getLong(3)
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                    into.add(PickedFile(ListedFile("$prefix$name", bytes), uri))
+                }
+                if (into.size > ImportCheck.MAX_FILES) {
+                    throw IOException("this folder holds over ${ImportCheck.MAX_FILES} files, so it is not one model")
                 }
             }
-        } finally {
-            cursor.close()
+        }
+        return into
+    }
+
+    private fun openDocument(resolver: ContentResolver, file: PickedFile): InputStream =
+        resolver.openInputStream(file.uri) ?: throw IOException("Unreadable file ${file.listed.path}")
+
+    private fun copyFiles(resolver: ContentResolver, files: List<PickedFile>, destDir: File) {
+        var copied = 0L
+        val buffer = ByteArray(65_536)
+        for (file in files) {
+            openDocument(resolver, file).use { input ->
+                FileOutputStream(File(destDir, file.listed.path)).use { output ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        copied += read
+                        if (copied > ImportCheck.MAX_BYTES) throw IOException("it is over 4 GB, too large for a phone")
+                        output.write(buffer, 0, read)
+                    }
+                }
+            }
         }
     }
 
@@ -1051,14 +1138,12 @@ class YawpEngineCoordinator(private val context: Context) {
 
     /**
      * Safety net matching `decode_trailing_audible` in `core/src/live.rs`: speech too quiet for the
-     * detector, on its own or after louder phrases, is decoded rather than dropped.
+     * detector, on its own or after louder phrases, is decoded up to [until] rather than dropped.
      */
-    private fun decodeTrailingQuietSpeech(session: ActiveSession, rec: OfflineRecognizer) {
-        val from = session.phrases.decodedUntil
-        val total = session.audio.totalSamples
-        if (session.decodeError != null || total - from < WavCodec.SAMPLE_RATE) return
+    private fun decodeQuietSpeech(session: ActiveSession, rec: OfflineRecognizer, until: Int) {
+        if (session.decodeError != null || until - session.phrases.decodedUntil < WavCodec.SAMPLE_RATE) return
         try {
-            session.phrases.decodeQuiet(total, session::audible) { start, end ->
+            session.phrases.decodeQuiet(until, session::audible) { start, end ->
                 transcribeSlice(rec, session.audio.slice(start, end))
             }
         } catch (e: Throwable) {
@@ -1144,6 +1229,8 @@ class YawpEngineCoordinator(private val context: Context) {
         if (!ModelCatalog.isValidModelName(name)) return null
         val internal = File(modelsDir, name)
         if (File(internal, "kind").isFile) return internal
+        // Files on shared storage were never checked, so they may not pass for a checked download.
+        if (ModelCatalog.isPinned(name)) return null
         val external = externalModelsDir?.let { File(it, name) }
         if (external != null && File(external, "kind").isFile) return external
         return null
@@ -1238,14 +1325,9 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     private fun loadVad(pauseSeconds: Float): Vad {
-        val internalVad = File(File(modelsDir, ModelCatalog.DETECTOR_NAME), ModelCatalog.DETECTOR_FILENAME)
-        val externalVad = externalModelsDir?.let {
-            File(File(it, ModelCatalog.DETECTOR_NAME), ModelCatalog.DETECTOR_FILENAME)
-        }
-        val vadFile = when {
-            internalVad.isFile -> internalVad
-            externalVad != null && externalVad.isFile -> externalVad
-            else -> throw IOException("Voice detector (silero_vad.onnx) is missing; reinstall a model")
+        val vadFile = File(File(modelsDir, ModelCatalog.DETECTOR_NAME), ModelCatalog.DETECTOR_FILENAME)
+        if (!vadFile.isFile) {
+            throw IOException("The voice detector is missing. Downloading any of yawp's models brings it")
         }
         val rules = LivePhrasePlanner.PhraseRules(minPauseSeconds = pauseSeconds)
         val config = SherpaConfigBuilder.buildVadConfig(vadFile.absolutePath, rules)
@@ -1282,6 +1364,5 @@ class YawpEngineCoordinator(private val context: Context) {
 
     companion object {
         const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 3600 // 60 minutes
-        private const val MAX_RETAINED_UNDECODED_SAMPLES = WavCodec.SAMPLE_RATE * 60
     }
 }

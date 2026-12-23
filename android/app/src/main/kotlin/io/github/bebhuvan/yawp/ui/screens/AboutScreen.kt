@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.BuildConfig
@@ -59,7 +58,7 @@ fun AboutScreen(
                     )
                     Spacer(Modifier.height(18.dp))
                     Text(
-                        text = "Private voice typing. Everything happens on this phone: no account, no cloud, and no network except when you choose to download a speech model.",
+                        text = "Private voice typing. Your voice is turned into text on this phone and never leaves it. Text goes to an AI provider only if you set one up and turn on Auto-clean or tap Polish. No account, no tracking.",
                         fontFamily = NewsreaderFontFamily,
                         fontSize = 21.sp,
                         lineHeight = 29.sp,
@@ -74,8 +73,10 @@ fun AboutScreen(
                     YawpSectionTitle("Credits and licences", modifier = Modifier.padding(top = 34.dp, bottom = 8.dp))
                     Text(
                         text = "yawp is open-source software (MIT).\n" +
-                            "Speech recognition and Silero VAD run on sherpa-onnx (Apache-2.0) and ONNX Runtime.\n" +
+                            "Speech recognition runs on sherpa-onnx by the k2-fsa project (Apache-2.0) and ONNX Runtime by Microsoft (MIT).\n" +
                             "Parakeet models by NVIDIA (CC BY 4.0).\n" +
+                            "Silero VAD by the Silero Team (MIT).\n" +
+                            "Kotlin by JetBrains, AndroidX and Jetpack Compose by Google, Commons Compress by Apache (Apache-2.0).\n" +
                             "Newsreader typeface by Production Type (SIL OFL 1.1).",
                         fontSize = 14.sp,
                         lineHeight = 22.sp,

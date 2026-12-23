@@ -22,13 +22,19 @@ object LivePhrasePlanner {
         val threshold: Float = 0.3f,
         val minSpeechDuration: Float = 0.1f,
         val windowSize: Int = 512,
-    ) {
-        val bufferSeconds: Float get() = maxPhraseSeconds + 10.0f
-    }
+    )
 
     /** Short recordings are kept whole in memory; longer ones drop audio that has settled. */
     fun shouldDiscardDecodedAudio(totalSamples: Int): Boolean =
         totalSamples > JoinedPhrases.MAX_JOINED_SAMPLES
+
+    /**
+     * When the detector has reported no phrase for a minute, the point up to which the audio is
+     * decoded as quiet speech so that memory can be freed; otherwise null. It leaves the last
+     * half minute, longer than any phrase the detector may still be in the middle of.
+     */
+    fun quietAudioToDecode(retained: Int, total: Int): Int? =
+        if (retained > SAMPLE_RATE * 60) total - SAMPLE_RATE * 30 else null
 
     /**
      * Returns `true` when at least one 100 ms window has RMS loudness >= -46 dBFS,

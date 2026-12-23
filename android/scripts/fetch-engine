@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches and SHA-256 verifies the pinned sherpa-onnx Android AAR (DECISIONS.md D5, D35).
+# Fetches and SHA-256 verifies the pinned sherpa-onnx Android AAR (DECISIONS.md D5, D37).
 set -euo pipefail
 
 ANDROID_DIR="$(cd "$(dirname "$0")/.." && pwd)"

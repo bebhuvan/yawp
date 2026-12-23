@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.data.TextTransformer
+import io.github.bebhuvan.yawp.data.TransformConfig
 import io.github.bebhuvan.yawp.data.TransformPreset
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
@@ -67,20 +70,13 @@ fun PolishScreen(
     var newPresetName by remember { mutableStateOf("") }
     var newPresetInstruction by remember { mutableStateOf("") }
 
-    fun updateTransform(
-        baseUrl: String = settings.transform.baseUrl,
-        model: String = settings.transform.model,
-        apiKey: String = settings.transform.apiKey,
-    ) {
-        onUpdateSettings { current ->
-            current.copy(
-                transform = current.transform.copy(
-                    baseUrl = baseUrl,
-                    model = model,
-                    apiKey = apiKey,
-                ),
-            )
-        }
+    fun updateTransform(change: (TransformConfig) -> TransformConfig) {
+        onUpdateSettings { current -> current.copy(transform = change(current.transform)) }
+    }
+
+    // Another provider never gets the key of the last one: it has to be pasted again.
+    fun chooseProvider(baseUrl: String, model: String) {
+        updateTransform { it.withBaseUrl(baseUrl).copy(model = model) }
     }
 
     Column(
@@ -137,7 +133,7 @@ fun PolishScreen(
                 YawpSectionTitle("Polish", modifier = Modifier.padding(top = 34.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Uses your own account with one of these, or Ollama on your network. Runs on tap for Pages, and after dictation only if you turn on Auto-clean in Settings; sentences are then sent as you speak, so cancelling may not stop them.",
+                    text = "Uses your own account with one of these, or Ollama running on this phone. Your text, never your voice, goes there: on a tap in Pages, and after dictation only if you turn on Auto-clean in Settings. Sentences are then sent as you speak, so cancelling may not stop them. Changing the provider clears the key.",
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     color = colors.dim,
@@ -151,34 +147,33 @@ fun PolishScreen(
                         .horizontalScroll(rememberScrollState()),
                 ) {
                     ProviderChip("Gemini") {
-                        updateTransform(
+                        chooseProvider(
                             baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
                             model = "gemini-flash-lite-latest",
                         )
                     }
                     ProviderChip("DeepSeek") {
-                        updateTransform(
+                        chooseProvider(
                             baseUrl = "https://api.deepseek.com/v1",
                             model = "deepseek-chat",
                         )
                     }
                     ProviderChip("OpenRouter") {
-                        updateTransform(
+                        chooseProvider(
                             baseUrl = "https://openrouter.ai/api/v1",
                             model = "deepseek/deepseek-v4.1-flash",
                         )
                     }
                     ProviderChip("OpenAI") {
-                        updateTransform(
+                        chooseProvider(
                             baseUrl = "https://api.openai.com/v1",
                             model = "gpt-4o-mini",
                         )
                     }
                     ProviderChip("Local Ollama") {
-                        updateTransform(
+                        chooseProvider(
                             baseUrl = "http://127.0.0.1:11434/v1",
                             model = "llama3.2",
-                            apiKey = "",
                         )
                     }
                 }
@@ -189,7 +184,7 @@ fun PolishScreen(
                     value = settings.transform.baseUrl,
                     placeholder = "https://generativelanguage.googleapis.com/v1beta/openai",
                     onValueChange = { value ->
-                        updateTransform(baseUrl = value.replace("\r", "").replace("\n", ""))
+                        updateTransform { it.withBaseUrl(value.replace("\r", "").replace("\n", "")) }
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -198,7 +193,7 @@ fun PolishScreen(
                     value = settings.transform.model,
                     placeholder = "gemini-flash-lite-latest",
                     onValueChange = { value ->
-                        updateTransform(model = value.replace("\r", "").replace("\n", ""))
+                        updateTransform { it.copy(model = value.replace("\r", "").replace("\n", "")) }
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -217,7 +212,7 @@ fun PolishScreen(
                             placeholder = "Paste key…",
                             masked = !showApiKey,
                             onValueChange = { value ->
-                                updateTransform(apiKey = value.replace("\r", "").replace("\n", ""))
+                                updateTransform { it.copy(apiKey = value.replace("\r", "").replace("\n", "")) }
                             },
                         )
                     }
@@ -361,6 +356,13 @@ private fun PolishField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = singleLine,
+                // Tells every keyboard it is a password: none may learn it, and yawp's own
+                // keyboard does not start listening here.
+                keyboardOptions = if (masked) {
+                    KeyboardOptions(keyboardType = KeyboardType.Password)
+                } else {
+                    KeyboardOptions.Default
+                },
                 visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
                 cursorBrush = SolidColor(colors.coral),
                 textStyle = TextStyle(fontSize = 14.5.sp, color = colors.ink, lineHeight = 20.sp),

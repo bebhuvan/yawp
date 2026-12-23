@@ -42,9 +42,14 @@ enum class SpeakAction { START, STOP, NONE }
 fun speakActionOnPress(status: EngineStatus): SpeakAction =
     if (status is EngineStatus.Ready) SpeakAction.START else SpeakAction.NONE
 
-/** Releasing after a long hold stops; releasing a tap leaves it listening hands-free. */
-fun speakActionOnRelease(status: EngineStatus, heldMs: Long): SpeakAction =
-    if (heldMs >= HOLD_TO_TALK_MS && status is EngineStatus.Recording) SpeakAction.STOP else SpeakAction.NONE
+/**
+ * Releasing after a long hold stops, even if a slow microphone has not opened yet; releasing a
+ * tap leaves it listening hands-free.
+ */
+fun speakActionOnRelease(status: EngineStatus, heldMs: Long): SpeakAction {
+    val underWay = status is EngineStatus.Recording || status is EngineStatus.Starting
+    return if (heldMs >= HOLD_TO_TALK_MS && underWay) SpeakAction.STOP else SpeakAction.NONE
+}
 
 /**
  * The speak button (DECISIONS.md D38): the icon's mark on a plain ink circle, where the

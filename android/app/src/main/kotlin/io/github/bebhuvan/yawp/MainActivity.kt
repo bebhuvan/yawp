@@ -32,7 +32,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -108,7 +111,10 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            val keepAwake = state.status is EngineStatus.Recording || state.status is EngineStatus.Transcribing
+            // A phone that sleeps drops the network, and with it a half-finished model download.
+            val keepAwake = state.status is EngineStatus.Recording ||
+                state.status is EngineStatus.Transcribing ||
+                state.downloads.isNotEmpty()
             LaunchedEffect(keepAwake) {
                 if (keepAwake) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -196,7 +202,12 @@ private fun YawpRoot(
     val state by coordinator.state.collectAsState()
     val colors = LocalYawpColors.current
 
-    val backStack = remember { mutableStateListOf(YawpRoute.DESK) }
+    val backStack = rememberSaveable(
+        saver = listSaver(
+            save = { stack -> stack.map { it.name } },
+            restore = { names -> names.map(YawpRoute::valueOf).toMutableStateList() },
+        ),
+    ) { mutableStateListOf(YawpRoute.DESK) }
     val currentRoute = backStack.lastOrNull() ?: YawpRoute.DESK
 
     fun navigate(route: YawpRoute) {
@@ -256,7 +267,11 @@ private fun YawpRoot(
     ) { uri: Uri? ->
         val payload = pendingExport
         pendingExport = null
-        if (uri == null || payload == null) return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (payload == null) {
+            coordinator.emitToast("yawp was closed while you chose a place; export again")
+            return@rememberLauncherForActivityResult
+        }
         runCatching {
             val content = HistoryExporter.export(
                 items = payload.first,
@@ -315,7 +330,7 @@ private fun YawpRoot(
             return
         }
         val currentStatus = coordinator.state.value.status
-        if (currentStatus is EngineStatus.Recording) {
+        if (currentStatus is EngineStatus.Recording || currentStatus is EngineStatus.Starting) {
             coordinator.stopDictation(overrideAsNote = true)
         } else if (currentStatus is EngineStatus.Ready) {
             coordinator.startDictation(
@@ -463,8 +478,9 @@ private fun YawpRoot(
             (state.status is EngineStatus.Recording || state.status is EngineStatus.Transcribing)
         // Back while a note records finishes it and keeps the words; closing the app instead
         // would leave the microphone running unseen (DECISIONS.md D42).
-        BackHandler(enabled = currentRoute == YawpRoute.DESK && noteInProgress) {
-            if (state.status is EngineStatus.Recording) toggleNoteRecording()
+        val noteOpening = state.recordingIsNote && state.status is EngineStatus.Starting
+        BackHandler(enabled = currentRoute == YawpRoute.DESK && (noteInProgress || noteOpening)) {
+            if (state.status !is EngineStatus.Transcribing) toggleNoteRecording()
         }
         if (currentRoute == YawpRoute.DESK && noteInProgress) {
             ListeningScreen(
@@ -472,7 +488,7 @@ private fun YawpRoot(
                 livePreview = state.livePreview,
                 level = state.level,
                 onDone = ::toggleNoteRecording,
-                onDiscard = coordinator::cancelDictation,
+                onDiscard = { coordinator.cancelDictation() },
             )
         }
 

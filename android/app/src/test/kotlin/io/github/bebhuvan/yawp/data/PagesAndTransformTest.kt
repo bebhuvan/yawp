@@ -5,6 +5,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -22,11 +23,9 @@ class PagesAndTransformTest {
         val repo = FilePagesRepository(root)
 
         val journal = repo.todayJournal("2026-12-13")
-        assertEquals("First thought.\n", repo.appendParagraph(journal, "First thought."))
-        assertEquals(
-            "First thought.\n\nSecond thought.\n",
-            repo.appendParagraph(journal, "Second thought."),
-        )
+        repo.write(journal, appendParagraph(repo.read(journal), "First thought."))
+        assertEquals("First thought.\n", repo.read(journal))
+        assertEquals("First thought.\n\nSecond thought.\n", appendParagraph(repo.read(journal), " Second thought. "))
 
         val chapter = repo.createOrOpen("Book", "Chapter 1", "# Chapter 1\n")
         assertEquals("# Chapter 1\n", repo.read(chapter))
@@ -42,6 +41,51 @@ class PagesAndTransformTest {
 
         repo.delete(chapter)
         assertEquals(1, repo.list().size)
+        // An unreadable page is an error, never an empty page that could be saved over it.
+        assertThrows(IOException::class.java) { repo.read(chapter) }
+    }
+
+    @Test
+    fun aPagesFolderThatCannotBeReadIsAnErrorNotAnEmptyLibrary() {
+        val notAFolder = temp.newFile("pages-file")
+        assertThrows(IOException::class.java) { FilePagesRepository(notAFolder).list() }
+        assertTrue(FilePagesRepository(File(temp.root, "not-made-yet")).list().isEmpty())
+    }
+
+    @Test
+    fun theApiKeyNeverFollowsToAnotherProvider() {
+        val config = TransformConfig(baseUrl = "https://openrouter.ai/api/v1", model = "m", apiKey = "sk-test")
+        assertEquals("", config.withBaseUrl("https://api.openai.com/v1").apiKey)
+        assertEquals("", config.withBaseUrl("https://openrouter.ai.evil.com/api/v1").apiKey)
+        assertEquals("", config.withBaseUrl("http://127.0.0.1:11434/v1").apiKey)
+        assertEquals("sk-test", config.withBaseUrl("https://OpenRouter.ai/api/v2/").apiKey)
+        assertEquals("https://api.openai.com/v1", config.withBaseUrl("https://api.openai.com/v1").baseUrl)
+    }
+
+    @Test
+    fun autoCleanRefusesSummariesAndStripsWhatNobodySpoke() {
+        val raw = "so I went to the market and bought tomatoes and onions and then I came back home and cooked"
+        assertEquals(raw, TextTransformer.acceptAutoCleanOutput(raw, "Went shopping, cooked."))
+        assertEquals("ls rm x", TextTransformer.acceptAutoCleanOutput("ls r m x", "ls\nrm x\u0007"))
+        assertEquals("[31mhi", TextTransformer.acceptAutoCleanOutput("hi there", "\u001B[31mhi"))
+        assertEquals("One.\n\nTwo.", TextTransformer.acceptAutoCleanOutput("one\n\ntwo", "One.\n\nTwo."))
+        assertEquals("raw", TextTransformer.acceptAutoCleanOutput("raw", " \n "))
+    }
+
+    @Test
+    fun aReplyCutOffByTheProviderIsAnError() {
+        val error = assertThrows(IOException::class.java) {
+            TextTransformer.parseChatResponse(
+                """{"choices":[{"finish_reason":"length","message":{"content":"Hel"}}]}""",
+            )
+        }
+        assertTrue(error.message!!.contains("cut off"))
+        assertEquals(
+            "Hello.",
+            TextTransformer.parseChatResponse(
+                """{"choices":[{"finish_reason":"stop","message":{"content":"Hello."}}]}""",
+            ),
+        )
     }
 
     @Test
@@ -56,7 +100,7 @@ class PagesAndTransformTest {
         )) {
             var threw = false
             try {
-                repo.pagePath(folder, title)
+                repo.createOrOpen(folder, title)
             } catch (_: IOException) {
                 threw = true
             }

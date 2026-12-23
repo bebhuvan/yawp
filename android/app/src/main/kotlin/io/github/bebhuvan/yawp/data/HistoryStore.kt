@@ -3,6 +3,7 @@ package io.github.bebhuvan.yawp.data
 import io.github.bebhuvan.yawp.core.Dictation
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 
 data class HistoryOpenResult(
     val itemsNewestFirst: List<Dictation>,
@@ -21,20 +22,19 @@ class HistoryStore(private val file: File) {
     private val items = ArrayList<Dictation>()
     private var nextId = 1L
 
+    /** False until the whole file has been read; writing before that would lose what is in it. */
+    private var opened = false
+
     @Synchronized
     fun open(): HistoryOpenResult {
         items.clear()
         nextId = 1L
+        opened = false
         if (!file.exists()) {
+            opened = true
             return HistoryOpenResult(emptyList(), null)
         }
         var damaged = 0
-        val missingNewline = file.length() > 0L && runCatching {
-            java.io.RandomAccessFile(file, "r").use { raf ->
-                raf.seek(raf.length() - 1L)
-                raf.read() != '\n'.code
-            }
-        }.getOrDefault(false)
         file.forEachLine(Charsets.UTF_8) { rawLine ->
             val trimmed = rawLine.trim()
             if (trimmed.isEmpty()) return@forEachLine
@@ -47,25 +47,27 @@ class HistoryStore(private val file: File) {
         }
         items.sortBy { it.id }
         nextId = (items.lastOrNull()?.id ?: 0L) + 1L
+        opened = true
 
         val warning = if (damaged > 0) {
-            val backup = AtomicFileOps.setAsideDamaged(file)
-            rewrite()
-            "$damaged damaged entries in history were skipped; original kept at ${backup.name}"
-        } else {
-            if (missingNewline) {
+            try {
+                val backup = AtomicFileOps.setAsideDamaged(file)
                 rewrite()
+                "$damaged damaged entries in history were skipped; original kept at ${backup.name}"
+            } catch (e: IOException) {
+                // A full disk must not cost the entries that were read; the file is left alone.
+                "$damaged damaged entries in history were skipped, and the file couldn't be repaired: ${e.message}"
             }
+        } else {
             null
         }
-        return HistoryOpenResult(items.asReversed().toList(), warning)
+        return HistoryOpenResult(itemsNewestFirst(), warning)
     }
 
+    /** By when the words were said: a recording recovered later belongs with its own day. */
     @Synchronized
-    fun itemsNewestFirst(): List<Dictation> = items.asReversed().toList()
-
-    @Synchronized
-    fun itemsOldestFirst(): List<Dictation> = items.toList()
+    fun itemsNewestFirst(): List<Dictation> =
+        items.sortedWith(compareByDescending<Dictation> { it.at }.thenByDescending { it.id })
 
     @Synchronized
     fun add(
@@ -75,6 +77,7 @@ class HistoryStore(private val file: File) {
         text: String,
         starred: Boolean = false,
     ): Dictation {
+        checkOpened()
         val item = Dictation(
             id = nextId,
             at = at,
@@ -171,7 +174,12 @@ class HistoryStore(private val file: File) {
         return removed
     }
 
+    private fun checkOpened() {
+        if (!opened) throw IOException("the history file could not be read, so it is left alone")
+    }
+
     private fun rewrite() {
+        checkOpened()
         val body = buildString {
             for (item in items) {
                 append(json.encodeToString(Dictation.serializer(), item))

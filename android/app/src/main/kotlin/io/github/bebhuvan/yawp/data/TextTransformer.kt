@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import io.github.bebhuvan.yawp.BuildConfig
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,7 +22,14 @@ data class TransformConfig(
     val model: String = TextTransformer.DEFAULT_MODEL,
     @SerialName("api_key")
     val apiKey: String = "",
-)
+) {
+    /** Points at another address. A key belongs to one provider, so a new host never gets it. */
+    fun withBaseUrl(newUrl: String): TransformConfig =
+        copy(baseUrl = newUrl, apiKey = if (host(newUrl) == host(baseUrl)) apiKey else "")
+
+    private fun host(url: String): String =
+        url.trim().substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#').lowercase()
+}
 
 @Serializable
 data class TransformPreset(
@@ -116,14 +124,21 @@ object TextTransformer {
     }
 
     /**
-     * Guardrail against empty or runaway model replies (e.g. answering a dictated question
-     * instead of cleaning it): rejects blank output or replies > 3x + 80 chars of the input.
+     * Guardrail against replies that are blank, runaway (answering a dictated question, say) or
+     * a summary: the words stay as heard. Matches `linux/src/transform.rs`.
      */
     internal fun acceptAutoCleanOutput(raw: String, cleaned: String): String {
-        if (cleaned.isEmpty()) return raw
-        val maxLen = raw.length * 3 + 80
-        if (cleaned.length > maxLen) return raw
-        return cleaned
+        // It is typed into whatever has focus, where an escape code or a line break nobody
+        // spoke could run something in a terminal.
+        val spokenLines = '\n' in raw
+        val safe = cleaned
+            .map { if (it == '\n' && !spokenLines) ' ' else it }
+            .filter { it == '\n' || !it.isISOControl() }
+            .joinToString("")
+        val longest = raw.length * 3 + 80
+        // Fillers and false starts go, but most of a longer text must remain.
+        val shortest = if (raw.length > 80) raw.length * 2 / 5 else 1
+        return if (safe.trim().length in shortest..longest) safe else raw
     }
 
     fun defaultPresets(): List<TransformPreset> = listOf(
@@ -192,7 +207,7 @@ object TextTransformer {
         conn.readTimeout = readTimeoutMs
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/json")
-        conn.setRequestProperty("User-Agent", "yawp-android/0.1.0")
+        conn.setRequestProperty("User-Agent", "yawp-android/${BuildConfig.VERSION_NAME}")
         if (key != null) {
             conn.setRequestProperty("Authorization", "Bearer $key")
         }
@@ -330,8 +345,11 @@ object TextTransformer {
         }
         val choices = root["choices"]?.jsonArray
             ?: throw IOException("Model reply had no choices")
-        val content = choices.firstOrNull()
-            ?.jsonObject
+        val choice = choices.firstOrNull()?.jsonObject
+        if ((choice?.get("finish_reason") as? JsonPrimitive)?.content == "length") {
+            throw IOException("The model's reply was cut off")
+        }
+        val content = choice
             ?.get("message")
             ?.jsonObject
             ?.get("content")

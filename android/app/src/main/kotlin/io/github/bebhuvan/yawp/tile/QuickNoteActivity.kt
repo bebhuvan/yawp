@@ -66,17 +66,24 @@ class QuickNoteActivity : ComponentActivity() {
     private lateinit var coordinator: YawpEngineCoordinator
     private val notice = mutableStateOf<String?>(null)
     private val doneText = mutableStateOf<String?>(null)
-    private var startedRecording = false
+    private val note = mutableStateOf<Long?>(null)
+
+    // One recording per tap on the tile. Listening again by itself after "Didn't catch that"
+    // would leave the microphone on with nobody expecting it.
+    private val wantsRecording = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         coordinator = (application as YawpApplication).coordinator
         coordinator.ensureLoaded()
+        wantsRecording.value = savedInstanceState == null
 
         setContent {
             val state by coordinator.state.collectAsState()
             val currentNotice by notice
             val savedText by doneText
+            val ownNote by note
+            val wanted by wantsRecording
 
             val keepAwake = state.status is EngineStatus.Recording || state.status is EngineStatus.Transcribing
             LaunchedEffect(keepAwake) {
@@ -87,8 +94,9 @@ class QuickNoteActivity : ComponentActivity() {
                 }
             }
 
-            LaunchedEffect(state.status) {
-                if (!startedRecording && state.status is EngineStatus.Ready) {
+            LaunchedEffect(state.status, wanted) {
+                if (wanted && state.status is EngineStatus.Ready) {
+                    wantsRecording.value = false
                     beginNoteRecording()
                 }
             }
@@ -102,7 +110,7 @@ class QuickNoteActivity : ComponentActivity() {
 
             YawpTheme(appearance = state.settings.appearance) {
                 val colors = LocalYawpColors.current
-                val isListening = state.status is EngineStatus.Recording
+                val isListening = state.status is EngineStatus.Recording && ownNote != null
                 val isWriting = state.status is EngineStatus.Transcribing
                 val mode = when {
                     isListening -> VoiceMode.LISTENING
@@ -145,7 +153,9 @@ class QuickNoteActivity : ComponentActivity() {
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                            ) {}
+                            ) {
+                                if (ownNote == null && savedText == null) wantsRecording.value = true
+                            }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                     ) {
                         Row(
@@ -169,7 +179,7 @@ class QuickNoteActivity : ComponentActivity() {
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(colors.capsuleFg.copy(alpha = 0.1f))
                                     .clickable {
-                                        if (isListening) coordinator.cancelDictation()
+                                        ownNote?.let { coordinator.cancelDictation(it) }
                                         finish()
                                     },
                             ) {
@@ -187,7 +197,7 @@ class QuickNoteActivity : ComponentActivity() {
                                         .height(32.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(colors.capsuleVoice)
-                                        .clickable { coordinator.stopDictation(overrideAsNote = true) }
+                                        .clickable { coordinator.stopDictation(ownNote, overrideAsNote = true) }
                                         .padding(horizontal = 12.dp),
                                 ) {
                                     Row(
@@ -255,16 +265,16 @@ class QuickNoteActivity : ComponentActivity() {
             finish()
             return
         }
-        startedRecording = true
-        coordinator.startDictation(
+        notice.value = null
+        note.value = coordinator.startDictation(
             isNote = true,
             callbacks = object : RecordingCallbacks {
                 override fun onLivePreview(previewText: String) = Unit
 
                 override fun onFinished(outcome: DictationOutcome) {
+                    note.value = null
                     if (outcome.text.isEmpty()) {
-                        notice.value = "Didn't catch that"
-                        startedRecording = false
+                        notice.value = "Didn't catch that · tap to try again"
                         return
                     }
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -273,21 +283,29 @@ class QuickNoteActivity : ComponentActivity() {
                 }
 
                 override fun onCancelled() {
+                    note.value = null
                     finish()
                 }
 
                 override fun onFailed(reason: String) {
+                    note.value = null
                     notice.value = reason
-                    startedRecording = false
                 }
             },
         )
+        if (note.value == null) notice.value = "yawp is already listening"
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // The tile was tapped again while this was still open.
+        if (note.value == null && doneText.value == null) wantsRecording.value = true
     }
 
     override fun onStop() {
         super.onStop()
-        if (coordinator.state.value.status is EngineStatus.Recording) {
-            coordinator.stopDictation(overrideAsNote = true)
-        }
+        wantsRecording.value = false
+        // Also while the microphone is still opening, or it would stay on unseen.
+        note.value?.let { coordinator.stopDictation(it, overrideAsNote = true) }
     }
 }

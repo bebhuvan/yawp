@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,7 +17,7 @@ val verifyEngineChecksum = tasks.register("verifyEngineChecksum") {
     doLast {
         if (!aar.isFile) {
             throw GradleException(
-                "Missing ${aar.path}. Run android/scripts/fetch-engine first (DECISIONS.md D5, D35)."
+                "Missing ${aar.path}. Run android/scripts/fetch-engine first (DECISIONS.md D5, D37)."
             )
         }
         val digest = MessageDigest.getInstance("SHA-256")
@@ -43,6 +44,15 @@ tasks.configureEach {
     }
 }
 
+// The release key stays out of git. Without this file a release still builds, unsigned.
+val keystoreFile = rootProject.file("keystore.properties")
+val keystore = Properties().apply {
+    if (keystoreFile.isFile) keystoreFile.inputStream().use { load(it) }
+}
+
+fun keystoreValue(name: String): String =
+    keystore.getProperty(name) ?: throw GradleException("keystore.properties has no $name")
+
 android {
     namespace = "io.github.bebhuvan.yawp"
     compileSdk = 36
@@ -51,9 +61,19 @@ android {
         applicationId = "io.github.bebhuvan.yawp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 3
+        versionName = "1.0.0"
+    }
+
+    signingConfigs {
+        if (keystoreFile.isFile) {
+            create("release") {
+                storeFile = rootProject.file(keystoreValue("storeFile"))
+                storePassword = keystoreValue("storePassword")
+                keyAlias = keystoreValue("keyAlias")
+                keyPassword = keystoreValue("keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -65,6 +85,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             ndk {
                 abiFilters += listOf("arm64-v8a")
             }
@@ -120,10 +141,7 @@ dependencies {
     implementation(libs.commons.compress)
 
     implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
-    testImplementation(libs.kotlinx.coroutines.test)
 }

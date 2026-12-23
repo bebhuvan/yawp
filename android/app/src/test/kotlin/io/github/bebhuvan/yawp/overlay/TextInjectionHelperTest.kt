@@ -1,6 +1,5 @@
 package io.github.bebhuvan.yawp.overlay
 
-import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.data.SettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -106,5 +105,14 @@ class TextInjectionHelperTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun textIsNeverTypedIntoAnotherFieldThanTheOneItWasSaidFor() {
+        val chat = FieldIdentity("chat.app", windowId = 4, viewId = 11)
+        assertTrue(sameField(chat, chat.copy()))
+        assertFalse(sameField(chat, chat.copy(viewId = 12)))
+        assertFalse(sameField(chat, FieldIdentity("mail.app", windowId = 5, viewId = 11)))
+        assertFalse(sameField(null, chat))
     }
 }

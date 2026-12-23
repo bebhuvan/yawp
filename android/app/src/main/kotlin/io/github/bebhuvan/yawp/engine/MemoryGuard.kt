@@ -14,7 +14,7 @@ sealed interface MemoryCheckResult {
 
 /**
  * Checks device available memory before loading native ONNX Runtime weights so an IME
- * process does not OOM-crash when a user selects a heavy model (DECISIONS.md D17, D35).
+ * process does not OOM-crash when a user selects a heavy model (DECISIONS.md D17, D37).
  */
 object MemoryGuard {
     private const val MIN_HEADROOM_BYTES = 280L * 1024L * 1024L

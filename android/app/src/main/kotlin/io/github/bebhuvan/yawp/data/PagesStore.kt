@@ -24,21 +24,12 @@ interface PagesRepository {
     fun write(page: PageEntry, content: String)
     fun createOrOpen(folder: String?, title: String, initialContent: String? = null): PageEntry
     fun todayJournal(dateIso: String): PageEntry = createOrOpen("Journal", dateIso)
-    fun appendParagraph(page: PageEntry, paragraph: String): String {
-        val addition = paragraph.trim()
-        val existing = read(page)
-        if (addition.isEmpty()) return existing
-        val updated = if (existing.trim().isEmpty()) {
-            "$addition\n"
-        } else {
-            "${existing.trimEnd()}\n\n$addition\n"
-        }
-        write(page, updated)
-        return updated
-    }
-
     fun delete(page: PageEntry)
 }
+
+/** [text] with [paragraph] as a new Markdown paragraph at its end. */
+fun appendParagraph(text: String, paragraph: String): String =
+    if (text.isBlank()) "${paragraph.trim()}\n" else "${text.trimEnd()}\n\n${paragraph.trim()}\n"
 
 object PageNameValidator {
     fun cleanSegment(raw: String): String {
@@ -65,8 +56,8 @@ class FilePagesRepository(private val root: File) : PagesRepository {
     override fun displayLocation(): String = "On this device (yawp/pages)"
 
     override fun list(): List<PageEntry> {
-        if (!root.isDirectory) return emptyList()
-        val entries = root.listFiles() ?: return emptyList()
+        if (!root.exists()) return emptyList()
+        val entries = root.listFiles() ?: throw IOException("Cannot read the folder ${root.name}")
         val pages = ArrayList<PageEntry>()
         for (entry in entries) {
             val name = entry.name
@@ -74,7 +65,7 @@ class FilePagesRepository(private val root: File) : PagesRepository {
             when {
                 entry.isFile -> pageFromFile(entry, null)?.let(pages::add)
                 entry.isDirectory -> {
-                    val children = entry.listFiles() ?: continue
+                    val children = entry.listFiles() ?: throw IOException("Cannot read the folder $name")
                     for (child in children) {
                         if (child.name.startsWith(".") || !child.isFile) continue
                         pageFromFile(child, name)?.let(pages::add)
@@ -88,10 +79,7 @@ class FilePagesRepository(private val root: File) : PagesRepository {
         )
     }
 
-    override fun read(page: PageEntry): String {
-        val file = File(page.id)
-        return if (file.isFile) file.readText(Charsets.UTF_8) else ""
-    }
+    override fun read(page: PageEntry): String = File(page.id).readText(Charsets.UTF_8)
 
     override fun write(page: PageEntry, content: String) {
         val file = File(page.id)
@@ -122,12 +110,6 @@ class FilePagesRepository(private val root: File) : PagesRepository {
         }
     }
 
-    fun pagePath(folder: String?, title: String): File {
-        val cleanTitle = PageNameValidator.cleanSegment(title)
-        val cleanFolder = folder?.trim()?.takeIf { it.isNotEmpty() }?.let(PageNameValidator::cleanSegment)
-        val dir = if (cleanFolder != null) File(root, cleanFolder) else root
-        return File(dir, "$cleanTitle.md")
-    }
 
     private fun pageFromFile(file: File, folder: String?): PageEntry? {
         if (!file.extension.equals("md", ignoreCase = true)) return null
@@ -193,7 +175,9 @@ class SafPagesRepository(
 
     override fun read(page: PageEntry): String {
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, page.id)
-        return resolver.openInputStream(docUri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+        // An empty page here would later be saved over the real one.
+        return resolver.openInputStream(docUri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?: throw IOException("Cannot read ${page.title}")
     }
 
     override fun write(page: PageEntry, content: String) {
@@ -280,7 +264,8 @@ class SafPagesRepository(
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_LAST_MODIFIED,
         )
-        val cursor = resolver.query(childrenUri, projection, null, null, null) ?: return emptyList()
+        val cursor = resolver.query(childrenUri, projection, null, null, null)
+            ?: throw IOException("Android would not list the folder")
         val result = ArrayList<DocNode>()
         try {
             val idIdx = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)

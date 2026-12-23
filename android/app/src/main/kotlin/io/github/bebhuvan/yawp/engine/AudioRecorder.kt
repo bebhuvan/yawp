@@ -70,10 +70,13 @@ class AudioRecorder {
         val thread = Thread({
             val pcm = ShortArray(FRAME_SAMPLES)
             try {
-                while (active.get()) {
-                    val read = record.read(pcm, 0, pcm.size)
+                while (true) {
+                    // After a stop, what the microphone already heard is still in Android's buffer:
+                    // the last word. It is read without waiting until nothing is left.
+                    val stopping = !active.get()
+                    val mode = if (stopping) AudioRecord.READ_NON_BLOCKING else AudioRecord.READ_BLOCKING
+                    val read = record.read(pcm, 0, pcm.size, mode)
                     if (read > 0) {
-                        if (!active.get()) break
                         val floats = FloatArray(read)
                         var sumSq = 0.0
                         for (i in 0 until read) {
@@ -83,10 +86,10 @@ class AudioRecorder {
                         }
                         val loudness = loudnessFromRms(sqrt(sumSq / read.toDouble()))
                         onSamples(floats, loudness)
-                    } else if (read < 0) {
-                        if (active.get()) {
-                            onFault("AudioRecord read error ($read)")
-                        }
+                    } else if (stopping) {
+                        break
+                    } else if (read < 0 && active.get()) {
+                        onFault("AudioRecord read error ($read)")
                         break
                     }
                 }

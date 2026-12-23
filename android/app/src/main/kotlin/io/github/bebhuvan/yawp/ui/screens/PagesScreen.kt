@@ -53,6 +53,7 @@ import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.PagesRepository
 import io.github.bebhuvan.yawp.data.TransformPreset
+import io.github.bebhuvan.yawp.data.appendParagraph
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
@@ -69,7 +70,6 @@ import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import io.github.bebhuvan.yawp.ui.theme.NewsreaderFontFamily
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,10 +146,9 @@ fun PagesScreen(
 
     fun refreshLibrary() {
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching { repo.list() }.getOrDefault(emptyList())
-            }
-            pages = loaded
+            withContext(Dispatchers.IO) { runCatching { repo.list() } }
+                .onSuccess { pages = it }
+                .onFailure { latestShowToast("Couldn't read your pages: ${it.message}") }
         }
     }
 
@@ -259,7 +258,7 @@ fun PagesScreen(
                     return@PageEditorView
                 }
                 val currentStatus = coordinator.state.value.status
-                if (currentStatus is EngineStatus.Recording) {
+                if (currentStatus is EngineStatus.Recording || currentStatus is EngineStatus.Starting) {
                     coordinator.stopDictation(overrideAsNote = true)
                 } else if (currentStatus is EngineStatus.Ready) {
                     val targetPage = activePage
@@ -276,12 +275,7 @@ fun PagesScreen(
                                     coordinator.runPageIo(
                                         action = {
                                             runCatching {
-                                                val disk = repo.read(targetPage)
-                                                val updated = if (disk.trim().isEmpty()) {
-                                                    "${outcome.text.trim()}\n"
-                                                } else {
-                                                    "${disk.trimEnd()}\n\n${outcome.text.trim()}\n"
-                                                }
+                                                val updated = appendParagraph(repo.read(targetPage), outcome.text)
                                                 repo.write(targetPage, updated)
                                             }
                                         },
@@ -296,12 +290,7 @@ fun PagesScreen(
                                     return
                                 }
                                 // Append directly to current in-memory text so no typed edits are lost.
-                                val current = latestEditorValue.text
-                                val updated = if (current.trim().isEmpty()) {
-                                    "${outcome.text.trim()}\n"
-                                } else {
-                                    "${current.trimEnd()}\n\n${outcome.text.trim()}\n"
-                                }
+                                val updated = appendParagraph(latestEditorValue.text, outcome.text)
                                 editorRevision += 1L
                                 editorValue = TextFieldValue(updated, TextRange(updated.length))
                                 persistNow(targetPage, updated)
@@ -662,7 +651,8 @@ private fun PageEditorView(
                 iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_mic,
                 description = if (isRecording) "Stop and append paragraph" else "Dictate paragraph",
                 tint = if (isRecording) colors.coral else colors.ink,
-                enabled = canRecord && hasMicPermission && !polishing,
+                // Without the permission a tap still works: it asks for it.
+                enabled = (canRecord || !hasMicPermission) && !polishing,
                 onClick = onToggleVoiceAppend,
             )
             if (canRevert) {

@@ -91,17 +91,11 @@ class HistoryQuery(typed: String) {
 enum class ExportFormat(
     val label: String,
     val extension: String,
-    val mimeType: String,
 ) {
-    MARKDOWN("Markdown", "md", "text/markdown"),
-    TEXT("Plain text", "txt", "text/plain"),
-    JSON("JSON", "json", "application/json"),
-    CSV("CSV (spreadsheets)", "csv", "text/csv");
-
-    companion object {
-        fun fromExtension(extension: String): ExportFormat? =
-            entries.firstOrNull { it.extension.equals(extension, ignoreCase = true) }
-    }
+    MARKDOWN("Markdown", "md"),
+    TEXT("Plain text", "txt"),
+    JSON("JSON", "json"),
+    CSV("CSV (spreadsheets)", "csv"),
 }
 
 /**

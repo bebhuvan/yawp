@@ -5,7 +5,8 @@
     <!-- Used only while actively recording from the opt-in floating mic capsule on Android 14+. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- Network is used solely for user-initiated SHA-256-verified model downloads. -->
+    <!-- Used to download the models a user picks (checked by SHA-256) and, only if the user sets up
+         an AI provider, to send it dictated text for Auto-clean or Polish. Audio is never sent. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
@@ -23,6 +24,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -71,6 +73,7 @@
 
         <activity
             android:name=".tile.QuickNoteActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
