@@ -37,6 +37,7 @@ import io.github.bebhuvan.yawp.data.Appearance
 import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.data.Keep
 import io.github.bebhuvan.yawp.data.Settings
+import io.github.bebhuvan.yawp.data.SpeedLog
 import io.github.bebhuvan.yawp.data.TextTransformer
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.YawpUiState
@@ -77,6 +78,7 @@ fun PreferencesScreen(
     onOpenPolish: () -> Unit,
     onOpenAbout: () -> Unit,
     onExport: (List<Dictation>, ExportFormat) -> Unit,
+    onCopyText: (String) -> Unit,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     onClearHistory: () -> Unit,
     onRetryUnfinished: (UnfinishedRecording) -> Unit,
@@ -311,6 +313,13 @@ fun PreferencesScreen(
             )
 
             Group("Advanced")
+            YawpLinkRow(
+                title = "Speed",
+                value = SpeedLog.summary(state.speeds, settings.model)
+                    ?: "Shown after your first dictation with this model",
+                chevron = false,
+                onClick = { if (state.speeds.isNotEmpty()) onCopyText(SpeedLog.table(state.speeds)) },
+            )
             YawpStepperRow(
                 title = "Processor threads",
                 detail = "4 is fastest on most phones",

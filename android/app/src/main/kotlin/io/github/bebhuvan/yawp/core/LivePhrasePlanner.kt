@@ -13,17 +13,8 @@ object LivePhrasePlanner {
     const val SAMPLE_RATE = 16_000
     const val MARGIN_SAMPLES = SAMPLE_RATE / 4 // 0.25 s
     const val FALLBACK_MAX_CHUNK_SAMPLES = SAMPLE_RATE * 20 // 20 s
-    const val WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES = SAMPLE_RATE * 30 // 30 s (~1.9 MB float32)
     private const val ENERGY_WINDOW_SAMPLES = SAMPLE_RATE / 10 // 100 ms
     private const val AUDIBLE_RMS_FLOOR = 0.005f // ~ -46 dBFS
-
-    enum class FinalDecodeAction {
-        /** Re-decode the retained recording in one pass so VAD pauses don't split sentences. */
-        DECODE_WHOLE_UTTERANCE,
-
-        /** Decode only the remaining VAD segments (single phrase or long >30 s recording). */
-        DECODE_REMAINING_SEGMENTS,
-    }
 
     data class PhraseRules(
         val minPauseSeconds: Float = 0.8f,
@@ -35,35 +26,9 @@ object LivePhrasePlanner {
         val bufferSeconds: Float get() = maxPhraseSeconds + 10.0f
     }
 
+    /** Short recordings are kept whole in memory; longer ones drop audio that has settled. */
     fun shouldDiscardDecodedAudio(totalSamples: Int): Boolean =
-        totalSamples > WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES
-
-    fun planFinalDecode(
-        baseSample: Int,
-        totalSamples: Int,
-        alreadyDecodedPhrases: Int,
-        pendingSegments: Int,
-    ): FinalDecodeAction {
-        val totalPhrases = alreadyDecodedPhrases + pendingSegments
-        return if (baseSample == 0 &&
-            totalSamples in 1..WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES &&
-            totalPhrases >= 2
-        ) {
-            FinalDecodeAction.DECODE_WHOLE_UTTERANCE
-        } else {
-            FinalDecodeAction.DECODE_REMAINING_SEGMENTS
-        }
-    }
-
-    fun nextContiguousRange(
-        segmentEndSample: Int,
-        totalSamples: Int,
-        decodedUntil: Int,
-    ): IntRange? {
-        val to = minOf(segmentEndSample + MARGIN_SAMPLES, totalSamples)
-        if (to <= decodedUntil) return null
-        return decodedUntil until to
-    }
+        totalSamples > JoinedPhrases.MAX_JOINED_SAMPLES
 
     /**
      * Returns `true` when at least one 100 ms window has RMS loudness >= -46 dBFS,

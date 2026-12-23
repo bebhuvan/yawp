@@ -12,6 +12,7 @@ import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.VadModelConfig
+import io.github.bebhuvan.yawp.core.Hotwords
 import io.github.bebhuvan.yawp.core.LivePhrasePlanner
 import io.github.bebhuvan.yawp.core.ResolvedModelSpec
 import io.github.bebhuvan.yawp.core.WavCodec
@@ -20,7 +21,10 @@ import io.github.bebhuvan.yawp.core.WavCodec
  * Maps pure [ResolvedModelSpec] and [LivePhrasePlanner.PhraseRules] into `sherpa-onnx` configs.
  */
 object SherpaConfigBuilder {
-    fun buildRecognizerConfig(spec: ResolvedModelSpec): OfflineRecognizerConfig {
+    const val PIECES_FILENAME = "bpe.vocab"
+
+    /** [piecesPath] is set when there is a vocabulary to listen for (see [Hotwords]). */
+    fun buildRecognizerConfig(spec: ResolvedModelSpec, piecesPath: String? = null): OfflineRecognizerConfig {
         val modelConfig = OfflineModelConfig(
             numThreads = spec.threads,
             provider = "cpu",
@@ -98,7 +102,15 @@ object SherpaConfigBuilder {
                 )
             }
         }
-        return OfflineRecognizerConfig(modelConfig = modelConfig)
+        if (piecesPath == null) return OfflineRecognizerConfig(modelConfig = modelConfig)
+        modelConfig.modelingUnit = "bpe"
+        modelConfig.bpeVocab = piecesPath
+        return OfflineRecognizerConfig(
+            modelConfig = modelConfig,
+            decodingMethod = "modified_beam_search",
+            maxActivePaths = Hotwords.BEAM,
+            hotwordsScore = Hotwords.SCORE,
+        )
     }
 
     fun buildVadConfig(

@@ -18,7 +18,7 @@ import javax.net.ssl.HttpsURLConnection
 data class TransformConfig(
     @SerialName("base_url")
     val baseUrl: String = "https://openrouter.ai/api/v1",
-    val model: String = "google/gemini-2.5-flash",
+    val model: String = TextTransformer.DEFAULT_MODEL,
     @SerialName("api_key")
     val apiKey: String = "",
 )
@@ -31,13 +31,18 @@ data class TransformPreset(
 
 /**
  * On-demand BYOK OpenAI-compatible AI Polish client matching `linux/src/transform.rs` (D36).
- * Never runs on the hot path of live voice typing; zero extra HTTP dependencies.
+ * Polish runs on tap; Auto-clean, when switched on, after each dictation. No HTTP dependencies.
  */
 object TextTransformer {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 60_000
     private const val AUTO_CLEAN_CONNECT_TIMEOUT_MS = 2_500
-    private const val AUTO_CLEAN_READ_TIMEOUT_MS = 4_500
+
+    /** The model a fresh install asks for; also what a retired default becomes. */
+    const val DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
+
+    /** The first default, withdrawn by its provider in 2026: every request to it now fails. */
+    const val RETIRED_MODEL = "google/gemini-2.5-flash"
     private const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
     private const val MAX_ERROR_BYTES = 256 * 1024
 
@@ -76,8 +81,6 @@ object TextTransformer {
         config: TransformConfig,
         text: String,
         vocabulary: List<String>,
-        connectTimeoutMs: Int = AUTO_CLEAN_CONNECT_TIMEOUT_MS,
-        readTimeoutMs: Int = AUTO_CLEAN_READ_TIMEOUT_MS,
     ): String {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return trimmed
@@ -86,12 +89,30 @@ object TextTransformer {
             config = config,
             instruction = instruction,
             text = trimmed,
-            connectTimeoutMs = connectTimeoutMs,
-            readTimeoutMs = readTimeoutMs,
+            connectTimeoutMs = AUTO_CLEAN_CONNECT_TIMEOUT_MS,
+            readTimeoutMs = EarlyClean.timeoutMs(trimmed).toInt(),
             temperature = 0.0,
             disableReasoning = true,
         ).trim()
         return acceptAutoCleanOutput(raw = trimmed, cleaned = cleaned)
+    }
+
+    /**
+     * Opens the secure connection Auto-clean is about to use; Android keeps it for the real
+     * request. Sends no key and no text. Failing here is harmless: the real request reports it.
+     */
+    fun connectAhead(config: TransformConfig) {
+        runCatching {
+            val endpoint = completionsUrl(config.baseUrl)
+            val conn = URL(endpoint).openConnection() as HttpURLConnection
+            conn.requestMethod = "HEAD"
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = AUTO_CLEAN_CONNECT_TIMEOUT_MS
+            conn.readTimeout = AUTO_CLEAN_CONNECT_TIMEOUT_MS
+            conn.responseCode
+            // Closing the reply, not the connection, is what lets it be used again.
+            (conn.errorStream ?: conn.inputStream)?.close()
+        }
     }
 
     /**
@@ -190,8 +211,10 @@ object TextTransformer {
                 throw IOException("Polish failed ($code): $detail")
             }
             return parseChatResponse(body)
-        } finally {
+        } catch (e: IOException) {
+            // Only a failed connection is closed; a good one is reused by the next request.
             conn.disconnect()
+            throw e
         }
     }
 

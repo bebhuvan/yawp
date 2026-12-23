@@ -96,6 +96,12 @@ data class Settings(
         return null
     }
 
+    internal fun withoutRetiredModel(): Settings {
+        val retired = transform.baseUrl.contains("openrouter.ai") &&
+            transform.model == TextTransformer.RETIRED_MODEL
+        return if (retired) copy(transform = transform.copy(model = TextTransformer.DEFAULT_MODEL)) else this
+    }
+
     companion object {
         const val PAUSE_MIN = 0.2f
         const val PAUSE_MAX = 2.0f
@@ -123,7 +129,7 @@ class SettingsStore(private val file: File) {
         }
         return try {
             val raw = file.readText(Charsets.UTF_8)
-            val parsed = json.decodeFromString(Settings.serializer(), raw)
+            val parsed = json.decodeFromString(Settings.serializer(), raw).withoutRetiredModel()
             val problem = parsed.validate()
             if (problem != null) {
                 val backup = AtomicFileOps.setAsideDamaged(file)

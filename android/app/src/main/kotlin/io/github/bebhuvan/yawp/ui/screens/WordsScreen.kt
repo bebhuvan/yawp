@@ -102,14 +102,14 @@ fun WordsScreen(
                 YawpPageHeader(
                     title = "Words",
                     onBack = onBack,
-                    intro = "Teach yawp names and terms you use. Vocabulary hints guide Auto-clean; exact replacements always swap one phrase for another.",
+                    intro = "Teach yawp names and terms you use. Parakeet listens for your vocabulary; exact replacements always swap one phrase for another.",
                 )
                 Spacer(Modifier.height(22.dp))
                 Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                     YawpSectionTitle("Personal vocabulary")
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Names, places and terms used by Auto-clean. Add one or separate with commas.",
+                        text = "Names, places and terms Parakeet listens for and Auto-clean spells right. Add one or separate with commas.",
                         fontSize = 13.5.sp,
                         lineHeight = 19.sp,
                         color = colors.dim,

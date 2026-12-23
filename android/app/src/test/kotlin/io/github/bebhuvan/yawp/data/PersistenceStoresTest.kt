@@ -157,7 +157,7 @@ class PersistenceStoresTest {
     }
 
     @Test
-    fun chunkedAudioBufferSlicesAcrossChunkBoundariesAndPlansContiguousRanges() {
+    fun chunkedAudioBufferSlicesAcrossChunkBoundaries() {
         val buffer = ChunkedAudioBuffer(chunkSize = 100)
         buffer.append(FloatArray(60) { it.toFloat() })
         buffer.append(FloatArray(90) { (60 + it).toFloat() })
@@ -168,27 +168,6 @@ class PersistenceStoresTest {
         for (i in slice.indices) {
             assertEquals((50 + i).toFloat(), slice[i], 0.0001f)
         }
-
-        val r1 = LivePhrasePlanner.nextContiguousRange(
-            segmentEndSample = 12_000,
-            totalSamples = 20_000,
-            decodedUntil = 0,
-        )
-        assertEquals(0 until 16_000, r1)
-
-        val r2 = LivePhrasePlanner.nextContiguousRange(
-            segmentEndSample = 17_000,
-            totalSamples = 20_000,
-            decodedUntil = 16_000,
-        )
-        assertEquals(16_000 until 20_000, r2)
-        assertNull(
-            LivePhrasePlanner.nextContiguousRange(
-                segmentEndSample = 17_000,
-                totalSamples = 20_000,
-                decodedUntil = 20_000,
-            ),
-        )
     }
 
     @Test
@@ -198,72 +177,6 @@ class PersistenceStoresTest {
         val quiet = FloatArray(16_000)
         for (i in 4_000 until 6_000) quiet[i] = 0.01f
         assertTrue(LivePhrasePlanner.hasAudibleEnergy(quiet))
-    }
-
-    @Test
-    fun finalDecodePlannerRedecodesSplitUtterancesUpToThirtySecondsOnly() {
-        val thirtySec = LivePhrasePlanner.WHOLE_UTTERANCE_REDECODE_MAX_SAMPLES
-
-        assertTrue(!LivePhrasePlanner.shouldDiscardDecodedAudio(thirtySec))
-        assertTrue(LivePhrasePlanner.shouldDiscardDecodedAudio(thirtySec + 1))
-
-        // Single phrase (either live or pending) avoids redundant re-decode.
-        assertEquals(
-            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
-            LivePhrasePlanner.planFinalDecode(
-                baseSample = 0,
-                totalSamples = 64_000,
-                alreadyDecodedPhrases = 0,
-                pendingSegments = 1,
-            ),
-        )
-        assertEquals(
-            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
-            LivePhrasePlanner.planFinalDecode(
-                baseSample = 0,
-                totalSamples = 64_000,
-                alreadyDecodedPhrases = 1,
-                pendingSegments = 0,
-            ),
-        )
-        // Multi-phrase split within 30 s triggers one clean whole-utterance decode.
-        assertEquals(
-            LivePhrasePlanner.FinalDecodeAction.DECODE_WHOLE_UTTERANCE,
-            LivePhrasePlanner.planFinalDecode(
-                baseSample = 0,
-                totalSamples = 160_000,
-                alreadyDecodedPhrases = 1,
-                pendingSegments = 1,
-            ),
-        )
-        assertEquals(
-            LivePhrasePlanner.FinalDecodeAction.DECODE_WHOLE_UTTERANCE,
-            LivePhrasePlanner.planFinalDecode(
-                baseSample = 0,
-                totalSamples = thirtySec,
-                alreadyDecodedPhrases = 3,
-                pendingSegments = 0,
-            ),
-        )
-        // Recordings past 30 s or with evicted prefix stay on incremental VAD chunks.
-        assertEquals(
-            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
-            LivePhrasePlanner.planFinalDecode(
-                baseSample = 0,
-                totalSamples = thirtySec + 1,
-                alreadyDecodedPhrases = 3,
-                pendingSegments = 1,
-            ),
-        )
-        assertEquals(
-            LivePhrasePlanner.FinalDecodeAction.DECODE_REMAINING_SEGMENTS,
-            LivePhrasePlanner.planFinalDecode(
-                baseSample = 16_000,
-                totalSamples = 160_000,
-                alreadyDecodedPhrases = 2,
-                pendingSegments = 1,
-            ),
-        )
     }
 
     @Test
