@@ -189,17 +189,18 @@ impl History {
         self.rewrite()
     }
 
-    /// Deletes every dictation, starred ones included.
+    /// Deletes every dictation, starred ones included, and the copies set aside
+    /// when a damaged file was repaired.
     ///
     /// # Errors
-    /// When the file cannot be rewritten.
+    /// When a file cannot be rewritten or deleted.
     pub fn clear(&mut self) -> io::Result<()> {
         let items = std::mem::take(&mut self.items);
-        let result = self.rewrite();
-        if result.is_err() {
+        if let Err(e) = self.rewrite() {
             self.items = items;
+            return Err(e);
         }
-        result
+        save::remove_set_aside(&self.path)
     }
 
     /// Forgets unstarred dictations older than `keep` allows; returns how many.

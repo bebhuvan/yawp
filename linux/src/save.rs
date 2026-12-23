@@ -81,6 +81,24 @@ pub fn set_aside(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::other("no free name for a damaged copy"))
 }
 
+/// Deletes every copy [`set_aside`] made of `path`.
+///
+/// # Errors
+/// When the folder cannot be read or a copy cannot be deleted.
+pub fn remove_set_aside(path: &Path) -> io::Result<()> {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(());
+    };
+    let prefix = format!("{}.damaged", name.to_string_lossy());
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,6 +115,9 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(fs::read_to_string(&first)?, "one");
         assert_eq!(fs::read_to_string(&second)?, "two");
+        // "Delete all" must take the copies too, and nothing else.
+        remove_set_aside(&path)?;
+        assert!(!first.exists() && !second.exists() && path.exists());
         fs::remove_dir_all(dir)
     }
 
