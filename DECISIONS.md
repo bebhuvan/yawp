@@ -740,3 +740,60 @@ rows are, if anything, too slow.
 Three threads were no faster at the median (897 ms), so 4 stays. A shorter
 first run on 9 recordings, with the phone cooler, gave 1150 ms before and 596 ms joined: faster in
 both, the same halving. The slowest tenth is still far from the goal of 0.7 s.
+
+## D48. A long phrase is not joined to an already long passage (amends D43)
+
+The slowest waits came from joining: 7 s already decoded plus a new 9 s phrase meant decoding 16 s at
+the end. Now, when the joined passage would pass 12 s (one and a half times the 8 s), the earlier part
+settles first. Measured by how many seconds of audio are left to decode, which other work on the machine
+cannot distort (`parakeet-v2`, 0.4 s pause, 875 words of hesitant speech):
+
+| Longest join | Errors | Left to decode, median | 95th percentile | Sentence endings |
+| --- | --- | --- | --- | --- |
+| No limit but 30 s (before) | 10 | 6.5 s | 17.3 s | 29 |
+| **12 s (chosen)** | 10 | 6.5 s | 12.4 s | 32 |
+| 10 s | 9 | 6.0 s | 12.4 s | 37 |
+
+Rejected: cutting long unbroken speech earlier than 25 s. It changed nothing in the recordings traced, because even
+practised readers pause every 5 to 9 s. The waits themselves are to be timed again on a quiet machine;
+the published ones are from D43 and D47, before this change.
+
+## D49. Text is typed by a thread of its own, so the next dictation can start at once
+
+Pressing the shortcut while the last dictation was still being decoded, cleaned or pasted used to wait, and
+what was said meanwhile was lost. The control thread now only opens and closes the microphone; finished texts are
+typed in order by a delivery thread. The pill then shows the new recording, not news of the old one.
+
+## D50. Words are never lost quietly
+
+An audit before release found ways to lose text. Now, on both apps where they apply:
+
+- A paste that fails leaves the text on the clipboard and says so. A note that cannot be saved goes there too.
+- An Auto-clean reply that was cut off, or is under 40 % of a text longer than 80 characters, is refused and
+  the words are typed as heard. Control characters, and line breaks nobody spoke, are removed from replies.
+- Three seconds or more of speech that decode to nothing are kept as an unfinished recording.
+- Closing a microphone chosen by name is no longer mistaken for losing it. That had made every dictation
+  with a chosen microphone fail.
+- With the window closed, problems are shown as desktop notifications. They are not logged, because a
+  provider's error can quote the text.
+- Android: audio is deleted only after its text is saved, and dictation into password and private-browsing
+  fields is typed and kept nowhere.
+
+Rejected: storing the heard text beside the cleaned text. It would be the full answer to a bad clean-up, but it
+changes the history format in both apps; it can follow.
+
+## D51. One binary for shortcuts, one copy of the socket code
+
+`yawp-ctl` is the program to bind to keys: it starts at once, while `yawp` first loads GTK and the engine. Both,
+and the app itself, use the socket code in `ctl/`, which was written twice before.
+
+## D52. The rewrite replaces the old yawp, as 1.0.0
+
+The public repository `bebhuvan/yawp` holds an unrelated earlier app, up to 0.3.0. The rewrite is
+published in the same place, so existing links keep working, and starts at 1.0.0 so nobody mistakes it for an
+update of the old one. Linux releases are built by CI from a tag, as a draft; the Android app is signed on the
+owner's computer, because the key must never be on a server. Rejected: a new repository, which would leave
+two apps with one name.
+
+Android's recording limit is 60 minutes, not the 10 written in D37, D38 and D42; Linux stays at 10, because
+there a lost key release is the likely cause of a long recording.

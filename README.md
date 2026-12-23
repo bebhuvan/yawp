@@ -11,6 +11,8 @@ typed into whatever window has focus. For Linux and Android, free and open sourc
 - **Yours to clean up.** Spoken commands ("new paragraph", "scratch that"), filler-word removal and
   replacements work offline. Tidying by an AI model of your choice is there if you want it.
 
+![yawp on Linux while it listens: a small pill at the top of the screen, and the history below](.github/images/linux.png)
+
 ## Privacy, exactly
 
 Speech recognition is always local, and **audio never leaves your device**. yawp has no account, no
