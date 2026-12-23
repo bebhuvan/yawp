@@ -7,6 +7,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -105,6 +106,33 @@ class ModelInstallerTest {
         }
         assertTrue(failed)
         assertFalse(ModelCatalog.isInstalled(modelsDir, "custom-bad"))
+    }
+
+    @Test
+    fun theVoiceDetectorIsFetchedByItselfAndStillChecked() {
+        val modelsDir = temp.newFolder("own-model")
+        val asked = ArrayList<String>()
+        val installer = ModelInstaller(
+            modelsDir = modelsDir,
+            transport = object : DownloadTransport {
+                override fun download(
+                    url: String,
+                    destination: File,
+                    onBytes: (Long) -> Unit,
+                    cancel: AtomicBoolean,
+                ) {
+                    asked.add(url)
+                    destination.writeText("not the detector")
+                }
+            },
+        )
+        val refused = assertThrows(IOException::class.java) {
+            installer.install(ModelCatalog.DETECTOR_NAME, AtomicBoolean(false))
+        }
+        assertTrue(refused.message!!.contains("SHA-256"))
+        assertEquals(listOf(ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)!!.url), asked)
+        assertTrue(ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)!!.bytes < 1_000_000L)
+        assertFalse(ModelCatalog.isInstalled(modelsDir, ModelCatalog.DETECTOR_NAME))
     }
 
     @Test

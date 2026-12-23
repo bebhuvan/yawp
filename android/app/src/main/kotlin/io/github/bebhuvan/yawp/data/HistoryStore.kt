@@ -139,8 +139,12 @@ class HistoryStore(private val file: File) {
         }
     }
 
+    /** Deletes every dictation, and the copies set aside when a damaged file was repaired. */
     @Synchronized
     fun clear() {
+        checkOpened()
+        // First, so that a copy that will not go is reported before anything says "deleted".
+        AtomicFileOps.deleteDamagedCopies(file)
         val snapshot = items.toList()
         items.clear()
         try {

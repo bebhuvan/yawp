@@ -18,6 +18,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -87,6 +88,7 @@ private data class ToastState(
 )
 
 class MainActivity : ComponentActivity() {
+    private val appDictation: AppDictation by viewModels()
     private val requestedRoute = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,6 +128,7 @@ class MainActivity : ComponentActivity() {
             YawpTheme(appearance = state.settings.appearance) {
                 YawpRoot(
                     coordinator = coordinator,
+                    appDictation = appDictation,
                     pendingRoute = pendingRoute,
                     onConsumedPendingRoute = { requestedRoute.value = null },
                     onCopyText = ::copyToClipboard,
@@ -142,6 +145,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         requestedRoute.value = intent.getStringExtra(EXTRA_ROUTE)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Out of sight the microphone would stay on unseen, and Android soon feeds it silence.
+        // A changed language or display recreates the screen; nobody has left then.
+        if (!isChangingConfigurations) appDictation.finish((application as YawpApplication).coordinator)
     }
 
     companion object {
@@ -190,6 +200,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun YawpRoot(
     coordinator: YawpEngineCoordinator,
+    appDictation: AppDictation,
     pendingRoute: String?,
     onConsumedPendingRoute: () -> Unit,
     onCopyText: (String) -> Unit,
@@ -212,6 +223,8 @@ private fun YawpRoot(
 
     fun navigate(route: YawpRoute) {
         if (backStack.lastOrNull() != route) {
+            // Only the home screen and a page show that they are recording.
+            appDictation.finish(coordinator)
             backStack.add(route)
         }
     }
@@ -333,11 +346,11 @@ private fun YawpRoot(
         if (currentStatus is EngineStatus.Recording || currentStatus is EngineStatus.Starting) {
             coordinator.stopDictation(overrideAsNote = true)
         } else if (currentStatus is EngineStatus.Ready) {
-            coordinator.startDictation(
-                isNote = true,
+            appDictation.start(
+                coordinator,
                 callbacks = object : RecordingCallbacks {
-                    override fun onLivePreview(previewText: String) = Unit
-                    override fun onFinished(outcome: DictationOutcome) {
+                    override fun onLivePreview(token: Long, previewText: String) = Unit
+                    override fun onFinished(token: Long, outcome: DictationOutcome) {
                         if (outcome.text.isEmpty()) {
                             showToast("Didn't catch that")
                         } else {
@@ -345,8 +358,8 @@ private fun YawpRoot(
                         }
                     }
 
-                    override fun onCancelled() = Unit
-                    override fun onFailed(reason: String) {
+                    override fun onCancelled(token: Long) = Unit
+                    override fun onFailed(token: Long, reason: String) {
                         showToast(reason)
                     }
                 },
@@ -402,6 +415,7 @@ private fun YawpRoot(
                 YawpRoute.PAGES -> PagesScreen(
                     state = state,
                     coordinator = coordinator,
+                    appDictation = appDictation,
                     hasMicPermission = hasMicPermission,
                     onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onOpenPolishSettings = { navigate(YawpRoute.POLISH) },

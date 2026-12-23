@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.data
 
 import io.github.bebhuvan.yawp.core.ChunkedAudioBuffer
+import io.github.bebhuvan.yawp.core.JoinedPhrases
 import io.github.bebhuvan.yawp.core.LivePhrasePlanner
 import io.github.bebhuvan.yawp.core.WavCodec
 import io.github.bebhuvan.yawp.core.WordReplacement
@@ -19,6 +20,15 @@ import kotlin.math.abs
 class PersistenceStoresTest {
     @get:Rule
     val temp = TemporaryFolder()
+
+    private fun readAll(wav: File): FloatArray {
+        val samples = ArrayList<Float>()
+        WavCodec.readWav16kMono(wav, blockSamples = 1_600) { block ->
+            assertTrue(block.size <= 1_600)
+            block.forEach(samples::add)
+        }
+        return samples.toFloatArray()
+    }
 
     @Test
     fun missingSettingsAndPartialJsonUseDefaults() {
@@ -144,6 +154,46 @@ class PersistenceStoresTest {
     }
 
     @Test
+    fun deletingEverythingAlsoDeletesTheCopiesOfARepairedHistory() {
+        val file = File(temp.root, "wiped.jsonl")
+        val good = """{"id":1,"at":10,"seconds":1.0,"model":"m","text":"secret"}""" + "\n"
+        val other = File(temp.root, "settings.json.damaged").apply { writeText("not history") }
+        repeat(2) {
+            file.writeText(good + "not json\n")
+            HistoryStore(file).open()
+        }
+        assertTrue(File(temp.root, "wiped.jsonl.damaged-2").exists())
+
+        val store = HistoryStore(file).also { it.open() }
+        store.clear()
+        assertEquals("", file.readText())
+        assertTrue(temp.root.listFiles()!!.none { it.name.startsWith("wiped.jsonl.damaged") })
+        assertTrue(other.exists())
+    }
+
+    @Test
+    fun anHourOfAudioIsNeverHeldInMemoryAtOnce() {
+        val second = LivePhrasePlanner.SAMPLE_RATE
+        // Ten minutes with a phrase every 10 s, then silence to the end of the hour.
+        val audio = ChunkedAudioBuffer()
+        val phrases = JoinedPhrases()
+        val block = FloatArray(second)
+        var most = 0
+        for (now in 1..3_600) {
+            audio.append(block)
+            if (now <= 600 && now % 10 == 0) {
+                phrases.decode(listOf(audio.totalSamples), audio.totalSamples, { _, _ -> false }) { _, _ -> "words" }
+            }
+            LivePhrasePlanner.freeSettledAudio(audio, phrases) { until ->
+                phrases.decodeQuiet(until, { _, _ -> false }) { _, _ -> "" }
+            }
+            most = maxOf(most, audio.retainedSamples())
+        }
+        assertEquals(3_600 * second, audio.totalSamples)
+        assertTrue("held ${most / second} s", most <= 62 * second)
+    }
+
+    @Test
     fun audioIsLetGoOnlyOnceItsWordsAreSaved() {
         val store = UnfinishedStore(temp.newFolder("settle"))
         val saved = store.startSpool(100).also { it.append(FloatArray(32_000)) }
@@ -194,7 +244,7 @@ class PersistenceStoresTest {
         assertEquals(3, listed.size)
         assertEquals(older, listed[2].file)
 
-        val back = WavCodec.readWav16kMono(older)
+        val back = readAll(older)
         assertEquals(samples.size, back.size)
         for (i in samples.indices) {
             assertTrue(abs(back[i] - samples[i]) < 1e-3f)
@@ -203,13 +253,11 @@ class PersistenceStoresTest {
         // Refuse non-16 kHz WAV
         val wrongRate = File(temp.root, "44k.wav")
         wrongRate.writeBytes(WavCodec.encodePcm16Mono(FloatArray(1600), sampleRate = 44_100))
-        var threw = false
-        try {
-            WavCodec.readWav16kMono(wrongRate)
-        } catch (_: IOException) {
-            threw = true
-        }
-        assertTrue(threw)
+        assertThrows(IOException::class.java) { readAll(wrongRate) }
+
+        val cutShort = File(temp.root, "cut.wav")
+        cutShort.writeBytes(WavCodec.encodePcm16Mono(FloatArray(1600)).copyOf(1000))
+        assertThrows(IOException::class.java) { readAll(cutShort) }
     }
 
     @Test
@@ -256,7 +304,7 @@ class PersistenceStoresTest {
         val listed = store.list()
         assertEquals(1, listed.size)
         assertEquals(1_800_000_000L, listed[0].at)
-        val back = WavCodec.readWav16kMono(listed[0].file)
+        val back = readAll(listed[0].file)
         assertEquals(40_000, back.size)
         assertTrue(abs(back[0] - 0.25f) < 1e-3f)
     }
@@ -363,7 +411,7 @@ class PersistenceStoresTest {
         val saved = store.keepFromSpool(spool, 1_800_000_002L)
         assertNotNull(saved)
         assertTrue(!spool.pcmFile.exists())
-        val back = WavCodec.readWav16kMono(saved!!)
+        val back = readAll(saved!!)
         assertEquals(samples.size, back.size)
         for (i in samples.indices) {
             assertTrue(abs(back[i] - samples[i]) < 1e-3f)

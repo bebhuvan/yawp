@@ -19,6 +19,10 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
     var decodedUntil = 0
         private set
 
+    /** Whether anything sounded enough like speech to be decoded, whatever was made of it. */
+    var foundSpeech = false
+        private set
+
     /** Text that later speech can no longer change. */
     val settled: String get() = settledText.toString()
 
@@ -54,6 +58,7 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
             if (next != null && next + LivePhrasePlanner.MARGIN_SAMPLES - openFrom <= joinSamples) {
                 return@forEachIndexed
             }
+            foundSpeech = true
             val heard = transcribe(openFrom, to).trim()
             // A joined decode that hears nothing must not erase words already heard.
             if (heard.isNotEmpty()) open = heard
@@ -76,7 +81,10 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
         settle()
         while (decodedUntil < until) {
             val end = minOf(decodedUntil + LivePhrasePlanner.FALLBACK_MAX_CHUNK_SAMPLES, until)
-            if (audible(decodedUntil, end)) open = transcribe(decodedUntil, end).trim()
+            if (audible(decodedUntil, end)) {
+                foundSpeech = true
+                open = transcribe(decodedUntil, end).trim()
+            }
             decodedUntil = end
             settle()
         }

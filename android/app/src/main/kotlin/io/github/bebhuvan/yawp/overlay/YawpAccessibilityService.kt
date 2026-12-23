@@ -88,6 +88,7 @@ import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import io.github.bebhuvan.yawp.engine.concernsSurface
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -104,7 +105,8 @@ import kotlin.math.roundToInt
  * Opt-in AccessibilityService that renders yawp's compact floating ink capsule directly above
  * Gboard (or any keyboard) using [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY]
  * (no SYSTEM_ALERT_WINDOW nag notification, never steals keyboard focus) and inserts local
- * dictations directly into the focused non-password editable field.
+ * dictations directly into the focused non-password editable field. Android does not tell it which
+ * fields ask not to be remembered, so unlike the keyboard it cannot recognise private browsing.
  */
 class YawpAccessibilityService :
     AccessibilityService(),
@@ -130,9 +132,6 @@ class YawpAccessibilityService :
     private val capsuleDoneMode = mutableStateOf(false)
     /** The dictation the capsule started; one from elsewhere in yawp is not its to stop. */
     private val ownDictation = mutableStateOf<Long?>(null)
-
-    /** The field that had the cursor when the capsule's dictation began. */
-    private var targetField: FieldIdentity? = null
 
     private var hasEditableFocus = false
     private var isPasswordFocused = false
@@ -168,7 +167,7 @@ class YawpAccessibilityService :
             coordinator.state.collectLatest { state ->
                 if (!state.settings.floatingCapsule) stopOwnDictation()
                 syncOverlayVisibility()
-                updateOverlayPosition(expanded = isCapsuleExpanded(state.status))
+                updateOverlayPosition(face(state.status))
             }
         }
     }
@@ -245,21 +244,17 @@ class YawpAccessibilityService :
         }
     }
 
-    // Only dictation the capsule itself started opens the pill; a note recorded in yawp or a
-    // dictation from the yawp keyboard shares the engine but is not the capsule's to show.
-    private fun isCapsuleExpanded(status: EngineStatus): Boolean =
-        capsuleExpandedFor(
-            capsuleStarted = ownDictation.value != null,
-            engineBusy = status is EngineStatus.Starting ||
-                status is EngineStatus.Recording ||
-                status is EngineStatus.Transcribing,
-            showingResult = capsuleDoneMode.value || capsuleNotice.value != null,
+    private fun face(status: EngineStatus): CapsuleFace =
+        capsuleFace(
+            ownsDictation = ownDictation.value != null,
+            status = status,
+            showingNotice = capsuleDoneMode.value || capsuleNotice.value != null,
         )
 
     private fun shouldShowOverlay(): Boolean {
         val state = coordinator.state.value
         if (!state.settings.floatingCapsule) return false
-        if (isCapsuleExpanded(state.status)) return true
+        if (face(state.status) != CapsuleFace.BUBBLE) return true
         if (isOwnAppForeground) return false
         if (isPasswordFocused) return false
         return imeVisible || hasEditableFocus
@@ -268,7 +263,7 @@ class YawpAccessibilityService :
     private fun syncOverlayVisibility() {
         if (shouldShowOverlay()) {
             ensureOverlayAttached()
-            updateOverlayPosition(expanded = isCapsuleExpanded(coordinator.state.value.status))
+            updateOverlayPosition(face(coordinator.state.value.status))
         } else {
             removeOverlay()
         }
@@ -303,15 +298,13 @@ class YawpAccessibilityService :
                 val state by coordinator.state.collectAsState()
                 val notice by capsuleNotice
                 val doneMode by capsuleDoneMode
-                val expanded = isCapsuleExpanded(state.status)
 
                 YawpTheme(appearance = state.settings.appearance) {
                     FloatingCapsuleContent(
-                        status = state.status,
+                        face = face(state.status),
                         level = state.level,
                         notice = notice,
                         showDoneTick = doneMode,
-                        expanded = expanded,
                         onPressDown = { handleCapsulePressDown() },
                         onPressUp = { isHold -> handleCapsulePressUp(isHold) },
                         onFinish = { finishCapsuleDictation() },
@@ -352,17 +345,16 @@ class YawpAccessibilityService :
         return rawY.coerceIn(minY, maxY)
     }
 
-    private fun updateOverlayPosition(expanded: Boolean) {
+    private fun updateOverlayPosition(face: CapsuleFace) {
         val view = overlayView ?: return
         val params = overlayParams ?: return
         val metrics = resources.displayMetrics
         val density = metrics.density
-        val bubbleX = userCustomX ?: (metrics.widthPixels - (58f * density)).roundToInt().coerceAtLeast(0)
         val placement = capsulePlacement(
-            bubbleX = bubbleX,
+            bubbleX = bubbleX(),
             bubbleWidth = (BUBBLE_DP * density).roundToInt(),
             screenWidth = metrics.widthPixels,
-            expanded = expanded,
+            expanded = face != CapsuleFace.BUBBLE,
         )
         // The pill is as tall as the bubble, so it stays on the bubble's row.
         val targetY = userCustomY ?: computeDefaultY()
@@ -376,19 +368,22 @@ class YawpAccessibilityService :
         }
     }
 
+    private fun bubbleX(): Int {
+        val metrics = resources.displayMetrics
+        return userCustomX ?: (metrics.widthPixels - (58f * metrics.density)).roundToInt().coerceAtLeast(0)
+    }
+
     private fun dragCapsuleBy(dx: Float, dy: Float) {
-        val view = overlayView ?: return
         val params = overlayParams ?: return
         val metrics = resources.displayMetrics
         val density = metrics.density
         val maxX = (metrics.widthPixels - (BUBBLE_DP * density).roundToInt()).coerceAtLeast(0)
         val minY = (48f * density).roundToInt()
         val maxY = (metrics.heightPixels - (72f * density).roundToInt()).coerceAtLeast(minY)
-        params.x = (params.x + dx.roundToInt()).coerceIn(0, maxX)
-        params.y = (params.y + dy.roundToInt()).coerceIn(minY, maxY)
-        userCustomX = params.x
-        userCustomY = params.y
-        runCatching { windowManager.updateViewLayout(view, params) }
+        // From the bubble's place, not the window's: an open pill may be measured from the right.
+        userCustomX = (bubbleX() + dx.roundToInt()).coerceIn(0, maxX)
+        userCustomY = (params.y + dy.roundToInt()).coerceIn(minY, maxY)
+        updateOverlayPosition(face(coordinator.state.value.status))
     }
 
     private fun performHaptic(confirm: Boolean = false) {
@@ -470,15 +465,17 @@ class YawpAccessibilityService :
         clearNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
         capsuleNotice.value = null
         capsuleDoneMode.value = false
-        targetField = focusedNode()?.let(::identityOf)
+        // The field that has the cursor now is the only one these words may be typed into.
+        val targetField = focusedNode()?.let(::identityOf)
         startMicForeground()
 
         val token = coordinator.startDictation(
             isNote = false,
             callbacks = object : RecordingCallbacks {
-                override fun onLivePreview(previewText: String) = Unit
+                override fun onLivePreview(token: Long, previewText: String) = Unit
 
-                override fun onFinished(outcome: DictationOutcome) {
+                override fun onFinished(token: Long, outcome: DictationOutcome) {
+                    if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
@@ -493,7 +490,7 @@ class YawpAccessibilityService :
                         showTransientNotice("Didn't catch that", delayMs = 1600L)
                         return
                     }
-                    when (insertTextIntoFocusedField(outcome.typingText)) {
+                    when (insertTextIntoFocusedField(outcome.typingText, targetField)) {
                         InjectionResult.INSERTED -> {
                             capsuleDoneMode.value = true
                             performHaptic(confirm = true)
@@ -512,7 +509,8 @@ class YawpAccessibilityService :
                     }
                 }
 
-                override fun onCancelled() {
+                override fun onCancelled(token: Long) {
+                    if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
@@ -521,7 +519,8 @@ class YawpAccessibilityService :
                     syncOverlayVisibility()
                 }
 
-                override fun onFailed(reason: String) {
+                override fun onFailed(token: Long, reason: String) {
+                    if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
@@ -537,7 +536,7 @@ class YawpAccessibilityService :
         ownDictation.value = token
         tapStartedThisGesture = true
         performHaptic(confirm = false)
-        updateOverlayPosition(expanded = true)
+        updateOverlayPosition(CapsuleFace.OPENING)
     }
 
     private fun showTransientNotice(message: String, delayMs: Long) {
@@ -571,7 +570,7 @@ class YawpAccessibilityService :
         viewId = node.hashCode(),
     )
 
-    private fun insertTextIntoFocusedField(text: String): InjectionResult {
+    private fun insertTextIntoFocusedField(text: String, targetField: FieldIdentity?): InjectionResult {
         val node = focusedNode()
         if (node != null && node.isPassword) {
             return InjectionResult.PASSWORD_BLOCKED
@@ -731,11 +730,10 @@ private const val BUBBLE_DP = 44f
 
 @Composable
 private fun FloatingCapsuleContent(
-    status: EngineStatus,
+    face: CapsuleFace,
     level: Float,
     notice: String?,
     showDoneTick: Boolean,
-    expanded: Boolean,
     onPressDown: () -> Unit,
     onPressUp: (wasLongHold: Boolean) -> Unit,
     onFinish: () -> Unit,
@@ -746,17 +744,16 @@ private fun FloatingCapsuleContent(
     val latestOnPressDown by rememberUpdatedState(onPressDown)
     val latestOnPressUp by rememberUpdatedState(onPressUp)
     val latestOnDragBy by rememberUpdatedState(onDragBy)
-    val latestExpanded by rememberUpdatedState(expanded)
+    val latestFace by rememberUpdatedState(face)
     val latestOnFinish by rememberUpdatedState(onFinish)
 
-    val isListening = status is EngineStatus.Recording
-    val isWriting = status is EngineStatus.Transcribing
-    val canDiscard = isListening || status is EngineStatus.Starting
-    val voiceMode = when {
-        isListening -> VoiceMode.LISTENING
-        isWriting -> VoiceMode.WRITING
-        showDoneTick -> VoiceMode.DONE
-        else -> VoiceMode.RESTING
+    val isListening = face == CapsuleFace.LISTENING
+    val canDiscard = isListening || face == CapsuleFace.OPENING
+    val voiceMode = when (face) {
+        CapsuleFace.LISTENING -> VoiceMode.LISTENING
+        CapsuleFace.WRITING -> VoiceMode.WRITING
+        CapsuleFace.NOTICE -> VoiceMode.DONE
+        CapsuleFace.OPENING, CapsuleFace.BUBBLE -> VoiceMode.RESTING
     }
     // One node carries the touches for both shapes. If the bubble and the pill each had their own,
     // opening the pill mid-press would drop the release, and a hold would go on listening.
@@ -770,7 +767,7 @@ private fun FloatingCapsuleContent(
                 awaitEachGesture {
                     // A press the × has taken is not for the pill.
                     val down = awaitFirstDown()
-                    if (latestExpanded) {
+                    if (latestFace.isOwnDictation) {
                         if (waitForUpOrCancellation() != null) latestOnFinish()
                         return@awaitEachGesture
                     }
@@ -831,9 +828,9 @@ private fun FloatingCapsuleContent(
             }
             .semantics {
                 role = Role.Button
-                if (!expanded) contentDescription = "Dictate with yawp"
-                onClick(label = if (expanded) "Finish" else "Dictate") {
-                    if (latestExpanded) {
+                if (face == CapsuleFace.BUBBLE) contentDescription = "Dictate with yawp"
+                onClick(label = if (face.isOwnDictation) "Finish" else "Dictate") {
+                    if (latestFace.isOwnDictation) {
                         latestOnFinish()
                     } else {
                         latestOnPressDown()
@@ -846,7 +843,7 @@ private fun FloatingCapsuleContent(
             .background(colors.capsuleBg)
             .border(1.dp, colors.capsuleDim.copy(alpha = 0.2f), CircleShape),
     ) {
-        if (!expanded) {
+        if (face == CapsuleFace.BUBBLE) {
             // Waiting: the yawp mark on a small ink circle at the edge (DECISIONS.md D40).
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(BUBBLE_DP.dp)) {
                 Image(
@@ -882,7 +879,7 @@ private fun FloatingCapsuleContent(
                     }
                     Spacer(Modifier.width(4.dp))
                 }
-                if (canDiscard || isWriting || showDoneTick || notice == null) {
+                if (face.isOwnDictation || showDoneTick || notice == null) {
                     VoiceLine(
                         mode = voiceMode,
                         level = level,

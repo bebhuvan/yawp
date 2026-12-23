@@ -1,6 +1,10 @@
 package io.github.bebhuvan.yawp.core
 
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -39,80 +43,74 @@ object WavCodec {
         return out.array()
     }
 
-    fun readWav16kMono(file: File): FloatArray {
-        val bytes = file.readBytes()
-        return decodeWav16k(bytes, file.path)
+    /**
+     * Hands the samples of a WAV that yawp wrote to [onBlock], [blockSamples] at a time: an hour
+     * of audio is larger than the memory Android gives an app.
+     */
+    fun readWav16kMono(file: File, blockSamples: Int, onBlock: (FloatArray) -> Unit) {
+        DataInputStream(BufferedInputStream(FileInputStream(file))).use { input ->
+            try {
+                val dataBytes = findData(input, file.path)
+                if (dataBytes > file.length()) throw IOException("${file.path} is cut short")
+                val bytes = ByteArray(blockSamples * 2)
+                var remaining = dataBytes / 2
+                while (remaining > 0) {
+                    val count = minOf(blockSamples, remaining)
+                    input.readFully(bytes, 0, count * 2)
+                    val pcm = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    onBlock(FloatArray(count) { pcm.getShort().toFloat() / 32768.0f })
+                    remaining -= count
+                }
+            } catch (e: EOFException) {
+                throw IOException("${file.path} is cut short", e)
+            }
+        }
     }
 
-    fun decodeWav16k(bytes: ByteArray, label: String = "audio.wav"): FloatArray {
-        if (bytes.size < HEADER_BYTES) {
-            throw IOException("Cannot read $label as a WAV file")
-        }
-        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val riff = ByteArray(4).also { buf.get(it) }.toString(Charsets.US_ASCII)
-        buf.getInt() // riff size
-        val wave = ByteArray(4).also { buf.get(it) }.toString(Charsets.US_ASCII)
-        if (riff != "RIFF" || wave != "WAVE") {
-            throw IOException("Cannot read $label as a WAV file")
-        }
+    /** Reads up to the samples, checks they are what yawp records, and returns their byte count. */
+    private fun findData(input: DataInputStream, label: String): Int {
+        fun tag() = ByteArray(4).also { input.readFully(it) }.toString(Charsets.US_ASCII)
+        fun int() = Integer.reverseBytes(input.readInt())
+        fun short() = java.lang.Short.reverseBytes(input.readShort()).toInt()
 
-        var audioFormat = -1
-        var channels = -1
-        var sampleRate = -1
-        var bitsPerSample = -1
-        var dataOffset = -1
-        var dataLength = 0
-
-        while (buf.remaining() >= 8) {
-            val chunkId = ByteArray(4).also { buf.get(it) }.toString(Charsets.US_ASCII)
-            val chunkSize = buf.getInt()
-            if (chunkSize < 0 || chunkSize > buf.remaining()) {
-                throw IOException("Corrupt WAV chunk in $label")
-            }
-            when (chunkId) {
-                "fmt " -> {
-                    if (chunkSize < 16) throw IOException("Invalid fmt chunk in $label")
-                    val start = buf.position()
-                    audioFormat = buf.getShort().toInt() and 0xFFFF
-                    channels = buf.getShort().toInt() and 0xFFFF
-                    sampleRate = buf.getInt()
-                    buf.getInt() // byteRate
-                    buf.getShort() // blockAlign
-                    bitsPerSample = buf.getShort().toInt() and 0xFFFF
-                    buf.position(start + chunkSize)
-                }
-
+        val riff = tag()
+        int() // riff size
+        if (riff != "RIFF" || tag() != "WAVE") throw IOException("Cannot read $label as a WAV file")
+        var formatSeen = false
+        while (true) {
+            val chunk = tag()
+            val size = int()
+            if (size < 0) throw IOException("Corrupt WAV chunk in $label")
+            var unread = size + size % 2
+            when (chunk) {
                 "data" -> {
-                    dataOffset = buf.position()
-                    dataLength = chunkSize
-                    buf.position(dataOffset + chunkSize)
+                    if (!formatSeen) throw IOException("$label does not say what kind of audio it holds")
+                    return size
                 }
 
-                else -> buf.position(buf.position() + chunkSize)
+                "fmt " -> {
+                    if (size < 16) throw IOException("Invalid fmt chunk in $label")
+                    val format = short()
+                    val channels = short()
+                    val sampleRate = int()
+                    int() // byte rate
+                    short() // block align
+                    val bitsPerSample = short()
+                    if (format != 1 || channels != 1 || bitsPerSample != 16) {
+                        throw IOException("Unsupported WAV encoding in $label (requires 16-bit mono PCM)")
+                    }
+                    if (sampleRate != SAMPLE_RATE) {
+                        throw IOException("$label is $sampleRate Hz; yawp needs $SAMPLE_RATE Hz")
+                    }
+                    formatSeen = true
+                    unread -= 16
+                }
             }
-            if (chunkSize % 2 != 0 && buf.hasRemaining()) {
-                buf.get()
+            while (unread > 0) {
+                val skipped = input.skipBytes(unread)
+                if (skipped == 0) throw EOFException()
+                unread -= skipped
             }
         }
-
-        if (audioFormat != 1 || channels < 1 || bitsPerSample != 16 || dataOffset < 0) {
-            throw IOException("Unsupported WAV encoding in $label (requires 16-bit PCM)")
-        }
-        if (sampleRate != SAMPLE_RATE) {
-            throw IOException("$label is $sampleRate Hz; yawp needs $SAMPLE_RATE Hz")
-        }
-
-        val frameBytes = channels * 2
-        val sampleCount = dataLength / frameBytes
-        val result = FloatArray(sampleCount)
-        val dataBuf = ByteBuffer.wrap(bytes, dataOffset, dataLength).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until sampleCount) {
-            val ch0 = dataBuf.getShort()
-            result[i] = ch0.toFloat() / 32768.0f
-            for (c in 1 until channels) {
-                dataBuf.getShort()
-            }
-        }
-        return result
     }
 }

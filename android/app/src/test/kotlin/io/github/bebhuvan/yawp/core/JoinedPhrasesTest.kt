@@ -1,7 +1,9 @@
 package io.github.bebhuvan.yawp.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -80,6 +82,21 @@ class JoinedPhrasesTest {
         phrases.decodeQuiet(7 * second, audible = { _, _ -> true }) { _, _ -> "quiet tail" }
         assertEquals("4s quiet tail", phrases.text)
         assertEquals(7 * second, phrases.decodedUntil)
+    }
+
+    @Test
+    fun speechThatBecomesNoWordsIsStillKnownToBeSpeech() {
+        val silence = JoinedPhrases()
+        silence.decodeQuiet(5 * second, audible = { _, _ -> false }) { _, _ -> "" }
+        assertFalse(silence.foundSpeech)
+
+        val phrase = JoinedPhrases()
+        phrase.decode(listOf(4 * second), 5 * second, silent) { _, _ -> "" }
+        assertTrue(phrase.foundSpeech)
+
+        val quiet = JoinedPhrases()
+        quiet.decodeQuiet(5 * second, audible = { _, _ -> true }) { _, _ -> "" }
+        assertTrue(quiet.foundSpeech)
     }
 
     @Test

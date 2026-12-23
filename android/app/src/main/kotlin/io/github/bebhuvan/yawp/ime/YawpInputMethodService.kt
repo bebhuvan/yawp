@@ -79,6 +79,7 @@ import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import io.github.bebhuvan.yawp.engine.concernsSurface
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -356,8 +357,9 @@ class YawpInputMethodService :
             isNote = false,
             private = field != null && isPrivateField(field.inputType, field.imeOptions),
             callbacks = object : RecordingCallbacks {
-                override fun onLivePreview(previewText: String) {
-                    if (sessionId != inputSessionId) return
+                override fun onLivePreview(token: Long, previewText: String) {
+                    // After Cancel a preview may still be on its way; it must not come back.
+                    if (sessionId != inputSessionId || ownDictation.value != token) return
                     val ic = currentInputConnection ?: return
                     val info = currentInputEditorInfo
                     if (canUseComposingText(info)) {
@@ -369,7 +371,8 @@ class YawpInputMethodService :
                     }
                 }
 
-                override fun onFinished(outcome: DictationOutcome) {
+                override fun onFinished(token: Long, outcome: DictationOutcome) {
+                    if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
                     tapStartedThisGesture = false
                     val shouldReturn = returnAfterCommit ||
@@ -417,7 +420,8 @@ class YawpInputMethodService :
                     }
                 }
 
-                override fun onCancelled() {
+                override fun onCancelled(token: Long) {
+                    if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
                     if (sessionId == inputSessionId) {
                         val shouldReturn = returnAfterCommit
@@ -429,7 +433,8 @@ class YawpInputMethodService :
                     }
                 }
 
-                override fun onFailed(reason: String) {
+                override fun onFailed(token: Long, reason: String) {
+                    if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
                     if (sessionId == inputSessionId) {
                         tapStartedThisGesture = false

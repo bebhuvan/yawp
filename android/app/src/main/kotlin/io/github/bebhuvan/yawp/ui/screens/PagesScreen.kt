@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.bebhuvan.yawp.AppDictation
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.PagesRepository
@@ -84,6 +85,7 @@ import java.time.LocalDate
 fun PagesScreen(
     state: YawpUiState,
     coordinator: YawpEngineCoordinator,
+    appDictation: AppDictation,
     hasMicPermission: Boolean,
     onRequestMicPermission: () -> Unit,
     onOpenPolishSettings: () -> Unit,
@@ -173,6 +175,7 @@ fun PagesScreen(
     }
 
     fun closeEditor() {
+        appDictation.finish(coordinator)
         openPage?.let { persistNow(it, editorValue.text) }
         openPage = null
         beforePolish = null
@@ -262,11 +265,11 @@ fun PagesScreen(
                     coordinator.stopDictation(overrideAsNote = true)
                 } else if (currentStatus is EngineStatus.Ready) {
                     val targetPage = activePage
-                    coordinator.startDictation(
-                        isNote = true,
+                    appDictation.start(
+                        coordinator,
                         callbacks = object : RecordingCallbacks {
-                            override fun onLivePreview(previewText: String) = Unit
-                            override fun onFinished(outcome: DictationOutcome) {
+                            override fun onLivePreview(token: Long, previewText: String) = Unit
+                            override fun onFinished(token: Long, outcome: DictationOutcome) {
                                 if (outcome.text.isEmpty()) {
                                     latestShowToast("Didn't catch that")
                                     return
@@ -296,8 +299,8 @@ fun PagesScreen(
                                 persistNow(targetPage, updated)
                             }
 
-                            override fun onCancelled() = Unit
-                            override fun onFailed(reason: String) {
+                            override fun onCancelled(token: Long) = Unit
+                            override fun onFailed(token: Long, reason: String) {
                                 onShowToast(reason)
                             }
                         },

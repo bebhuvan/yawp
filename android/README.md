@@ -31,7 +31,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `SherpaConfigBuilder.kt` (maps all 8 `yawp-core` families: `parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`)
   - `MemoryGuard.kt` (`ActivityManager.MemoryInfo` + `/proc/meminfo` safety check before loading)
   - `AudioRecorder.kt` (16 kHz mono `AudioRecord`, RMS loudness, reads out the last buffered words after a stop)
-  - `SessionGate.kt` (one dictation at a time; who may stop it, and what may be kept of it)
+  - `SessionGate.kt` (one dictation at a time; who may stop or cancel it, and what may be kept of it)
   - `CuePlayer.kt` (70 ms rising/falling E5/A5 sine cues via `AudioTrack`)
   - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, retry of unfinished WAVs, pending config queue, 60-minute recording limit)
 - `ime/` — Android `InputMethodService`:
@@ -82,10 +82,14 @@ build first, which **deletes its history, pages and settings**, so export the hi
 ## Privacy
 
 - Speech is recognised on the phone. Audio is never sent anywhere.
-- The network is used to download the models you pick and, only if you set up an AI provider, to send
-  it *text*: a page or selection when you tap Polish, or each dictation when Auto-clean is on.
-- Dictations into password fields, and into fields that ask keyboards not to learn (private browsing),
-  are typed and kept nowhere: not in history, not as audio, not sent to Auto-clean.
+- The network is used to download the models you pick (and the voice detector they all need) and, only if you
+  set up an AI provider, to send it *text*: a page or selection when you tap Polish, or each dictation when
+  Auto-clean is on.
+- The yawp keyboard types dictations into password fields, and into fields that ask keyboards not to learn
+  (private browsing), and keeps them nowhere: not in history, not as audio, not sent to Auto-clean.
+- The floating mic refuses password fields, but Android does not tell it which fields are private
+  browsing. What you say there is treated like any other dictation: kept in history, and sent to
+  Auto-clean if that is on. Use the yawp keyboard there instead.
 - The provider's API key is stored as plain text in `settings.json` in the app's private storage,
   which other apps cannot read. If that file is ever damaged, a `settings.json.damaged` copy beside
   it holds the key too. Changing to another provider's address clears the key.
@@ -98,4 +102,5 @@ Place any `sherpa-onnx` offline model directory containing a `kind` file (`parak
   kept out of `Android/data` on Android 11 and newer.
 
 yawp's own models and the voice detector are never loaded from there, because only the ones it
-downloaded itself have been checked.
+downloaded itself have been checked. If a model of your own is there but the detector is not, yawp
+downloads just the detector (under 1 MB).

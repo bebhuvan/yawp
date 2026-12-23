@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.overlay
 
+import io.github.bebhuvan.yawp.engine.EngineStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,14 +32,26 @@ class CapsulePlacementTest {
     }
 
     @Test
-    fun aNoteRecordedInYawpDoesNotOpenThePill() {
-        assertFalse(capsuleExpandedFor(capsuleStarted = false, engineBusy = true, showingResult = false))
+    fun aDictationFromElsewhereIsNeverDrawnAsTheCapsules() {
+        for (busy in listOf(EngineStatus.Starting, EngineStatus.Recording, EngineStatus.Transcribing)) {
+            assertEquals(CapsuleFace.BUBBLE, capsuleFace(ownsDictation = false, busy, showingNotice = false))
+            // "Already listening in yawp" has to be readable, not hidden behind a ribbon.
+            assertEquals(CapsuleFace.NOTICE, capsuleFace(ownsDictation = false, busy, showingNotice = true))
+        }
     }
 
     @Test
-    fun theCapsulesOwnDictationAndItsResultOpenThePill() {
-        assertTrue(capsuleExpandedFor(capsuleStarted = true, engineBusy = true, showingResult = false))
-        assertTrue(capsuleExpandedFor(capsuleStarted = false, engineBusy = false, showingResult = true))
-        assertFalse(capsuleExpandedFor(capsuleStarted = true, engineBusy = false, showingResult = false))
+    fun theCapsulesOwnDictationIsDrawnAndATapFinishesIt() {
+        val faces = listOf(EngineStatus.Starting, EngineStatus.Recording, EngineStatus.Transcribing)
+            .map { capsuleFace(ownsDictation = true, it, showingNotice = false) }
+        assertEquals(listOf(CapsuleFace.OPENING, CapsuleFace.LISTENING, CapsuleFace.WRITING), faces)
+        assertTrue(faces.all { it.isOwnDictation })
+    }
+
+    @Test
+    fun aPressWhileANoticeShowsStartsANewDictation() {
+        val face = capsuleFace(ownsDictation = false, EngineStatus.Ready("m"), showingNotice = true)
+        assertEquals(CapsuleFace.NOTICE, face)
+        assertFalse(face.isOwnDictation)
     }
 }

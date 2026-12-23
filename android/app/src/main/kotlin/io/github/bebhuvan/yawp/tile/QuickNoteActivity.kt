@@ -51,6 +51,7 @@ import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import io.github.bebhuvan.yawp.engine.concernsSurface
 import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
@@ -269,9 +270,10 @@ class QuickNoteActivity : ComponentActivity() {
         note.value = coordinator.startDictation(
             isNote = true,
             callbacks = object : RecordingCallbacks {
-                override fun onLivePreview(previewText: String) = Unit
+                override fun onLivePreview(token: Long, previewText: String) = Unit
 
-                override fun onFinished(outcome: DictationOutcome) {
+                override fun onFinished(token: Long, outcome: DictationOutcome) {
+                    if (!concernsSurface(note.value, token)) return
                     note.value = null
                     if (outcome.text.isEmpty()) {
                         notice.value = "Didn't catch that · tap to try again"
@@ -282,12 +284,14 @@ class QuickNoteActivity : ComponentActivity() {
                     doneText.value = outcome.text
                 }
 
-                override fun onCancelled() {
+                override fun onCancelled(token: Long) {
+                    if (!concernsSurface(note.value, token)) return
                     note.value = null
                     finish()
                 }
 
-                override fun onFailed(reason: String) {
+                override fun onFailed(token: Long, reason: String) {
+                    if (!concernsSurface(note.value, token)) return
                     note.value = null
                     notice.value = reason
                 }

@@ -197,7 +197,8 @@ fun PreferencesScreen(
                 title = "Floating mic",
                 detail = when {
                     settings.floatingCapsule && !isAccessibilityEnabled -> "Needs Accessibility access, below"
-                    settings.floatingCapsule -> "A small button over any keyboard while you type"
+                    settings.floatingCapsule -> "A small button over any keyboard while you type. " +
+                        "It can't recognise private browsing: use the yawp keyboard there"
                     else -> "Off. A small button over any keyboard, to talk without switching"
                 },
                 detailColor = if (settings.floatingCapsule && !isAccessibilityEnabled) colors.coralText else null,

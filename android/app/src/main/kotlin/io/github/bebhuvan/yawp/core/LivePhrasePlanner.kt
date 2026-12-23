@@ -24,9 +24,15 @@ object LivePhrasePlanner {
         val windowSize: Int = 512,
     )
 
-    /** Short recordings are kept whole in memory; longer ones drop audio that has settled. */
-    fun shouldDiscardDecodedAudio(totalSamples: Int): Boolean =
-        totalSamples > JoinedPhrases.MAX_JOINED_SAMPLES
+    /**
+     * Frees the audio of [phrases] that has settled, so an hour of it never sits in memory. Short
+     * recordings are kept whole. A long stretch without a phrase first goes to [decodeQuiet].
+     */
+    fun freeSettledAudio(audio: ChunkedAudioBuffer, phrases: JoinedPhrases, decodeQuiet: (until: Int) -> Unit) {
+        if (audio.totalSamples <= JoinedPhrases.MAX_JOINED_SAMPLES) return
+        quietAudioToDecode(retained = audio.retainedSamples(), total = audio.totalSamples)?.let(decodeQuiet)
+        audio.discardBefore(phrases.openFrom)
+    }
 
     /**
      * When the detector has reported no phrase for a minute, the point up to which the audio is

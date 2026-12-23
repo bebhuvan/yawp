@@ -68,6 +68,16 @@ internal object AtomicFileOps {
         throw IOException("Too many damaged backups beside ${source.name}")
     }
 
+    /** Deletes the copies [setAsideDamaged] made of [source], which hold whatever it held. */
+    fun deleteDamagedCopies(source: File) {
+        val copies = source.parentFile
+            ?.listFiles { file -> file.name.startsWith("${source.name}.damaged") }
+            .orEmpty()
+        for (copy in copies) {
+            if (!copy.delete()) throw IOException("Cannot delete ${copy.name}")
+        }
+    }
+
     fun moveReplacing(source: File, target: File) {
         try {
             Files.move(
