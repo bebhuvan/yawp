@@ -901,3 +901,16 @@ right with search, stars and the menu, as on the phone.
   that the lists lacked `bzip2`, `alsa-lib` and the packages that draw icons; the last showed only in the picture it
   leaves, so look at it. It fetches a speech model, so it runs only for a release or when asked, not on every push. Not
   covered: a real microphone, typing into another window, and desktops other than Sway.
+
+## D58. The published accuracy is the larger sample's, for both models (amends D43)
+
+The site said 1 word in 80 wrong: true of 1,212 words with Parakeet Accurate, but the kindest figure we had, and not the
+default model's. It now gives the 262 recordings of `LIVE=1 EVERY=10 scripts/bench librispeech-test-clean`, measured
+again on 2026-12-24 with the release code, load average 0.4 at the start:
+
+| Model | Errors | Median wait | 95th percentile | Longest | Speed |
+| --- | --- | --- | --- | --- | --- |
+| `parakeet-110m` | 148 of 5,481 (2.70 %) | 137 ms | 336 ms | 459 ms | 36x |
+| `parakeet-v2` | 124 of 5,481 (2.26 %) | 463 ms | 1015 ms | 2096 ms | 12x |
+
+These replace the figures D16 wanted measured again on a quiet machine. Its choice of default stands.

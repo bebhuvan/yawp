@@ -43,7 +43,7 @@
 <h2>Private</h2>
 <p>Speech is recognised on your own processor. yawp has no server and no tracking. It goes online to download a speech model, and to tidy text with an AI service only if you set one up.</p>
 <h2>Quick</h2>
-<p>Most of the work is done while you are still talking. On a laptop the text typically follows in 0.7 seconds, with about 1 word in 80 wrong.<a class="note" href="#measured" aria-label="How this was measured">*</a></p>
+<p>Most of the work is done while you are still talking. On a laptop the text typically follows in a seventh of a second, with about 1 word in 37 wrong. A larger model gets 1 in 44 wrong and takes half a second.<a class="note" href="#measured" aria-label="How this was measured">*</a></p>
 <h2>Yours</h2>
 <p>Teach it the names and terms you use. Everything you say is kept in a history you can search, export or switch off, and a recording that fails is kept to try again.</p>
 </div>
@@ -76,7 +76,7 @@ yawp-*-linux-x86_64/install</code></pre></li>
 </section>
 </main>
 <footer>
-<p id="measured">* Parakeet Accurate on a laptop with an Intel Core Ultra 7 155H: a median wait of 0.7 seconds, and 15 of 1,212 words wrong, on public recordings of people reading aloud. Your voice and microphone will differ. <a href="https://github.com/bebhuvan/yawp#how-fast-how-accurate">All the measurements</a></p>
+<p id="measured">* On a laptop with an Intel Core Ultra 7 155H and 262 public recordings of people reading aloud, 5,481 words. Parakeet Fast, the default: 148 words wrong, a median wait of 0.14 seconds. Parakeet Accurate: 124 wrong, 0.46 seconds. Your voice and microphone will differ. <a href="https://github.com/bebhuvan/yawp#how-fast-how-accurate">All the measurements</a></p>
 <p>MIT licensed. Speech models by NVIDIA. <a href="https://github.com/bebhuvan/yawp/blob/main/THIRD-PARTY.md">Thanks and licences</a> · <a href="https://github.com/bebhuvan/yawp/blob/main/SECURITY.md">Privacy and security</a></p>
 </footer>
 </body>

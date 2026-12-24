@@ -29,22 +29,21 @@ History stays on your device for as long as you choose (a month by default; star
 
 ## How fast, how accurate
 
-Measured with Parakeet Accurate on recordings from LibriSpeech, a public set of people reading
-audiobooks. "Wait" runs from the end of speech to finished text, before any AI clean-up.
+Measured on recordings from LibriSpeech, a public set of people reading audiobooks. "Wait" runs from the
+end of speech to finished text, before any AI clean-up.
 
-| Device | Words wrong | Usual wait (median) | 95 in 100 within |
-| --- | --- | --- | --- |
-| Laptop, Intel Core Ultra 7 155H | 15 of 1,212 (1.2 %) | 0.7 s | 1.6 s |
-| Laptop, speech with long pauses | 8 of 875 (0.9 %) | 0.6 s | 1.3 s |
-| Pixel 9 Pro XL | 13 of 1,217 (1.1 %) | 0.9 s | 2.7 s (90 in 100) |
+| Laptop, Intel Core Ultra 7 155H | Words wrong | Usual wait (median) | 95 in 100 within | Memory |
+| --- | --- | --- | --- | --- |
+| Parakeet Fast (the default) | 148 of 5,481 (2.7 %) | 0.14 s | 0.34 s | 0.5 GB |
+| Parakeet Accurate | 124 of 5,481 (2.3 %) | 0.46 s | 1.0 s | 1.6 GB |
 
-The second row is the same kind of recording with long pauses added. The laptop decodes after pauses of
-0.8 s, the phone after 0.4 s. The waits were timed before the latest change, which shortens the longest ones
-(D48).
+That is every tenth recording of the set, 262 in all, about 8 seconds each; the command is
+[below](#measure-it-yourself). Longer dictation waits a little longer: Parakeet Accurate took 0.7 s (95 in 100
+within 1.6 s) on longer passages, with 15 of 1,212 words wrong. On a Pixel 9 Pro XL it took 0.9 s (90 in 100 within
+2.7 s), with 13 of 1,217 wrong. Those two were timed before D48, which shortens the longest waits.
 
 Audiobook readers are easier than real life. Your accent, microphone and names will change these
-numbers, so [measure your own voice](#measure-it-yourself). The Fast model waits less and makes a few
-more mistakes. How each choice was made is in [DECISIONS.md](DECISIONS.md) (D14 to D16, D43 to D48).
+numbers, so [measure your own voice](#measure-it-yourself). How each choice was made is in [DECISIONS.md](DECISIONS.md) (D14 to D16, D43 to D48).
 
 ## Install on Linux
 
