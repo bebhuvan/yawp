@@ -914,3 +914,9 @@ again on 2026-12-24 with the release code, load average 0.4 at the start:
 | `parakeet-v2` | 124 of 5,481 (2.26 %) | 463 ms | 1015 ms | 2096 ms | 12x |
 
 These replace the figures D16 wanted measured again on a quiet machine. Its choice of default stands.
+
+## D59. The website ends on the line the name comes from (amends D57)
+
+"I sound my barbaric yawp over the roofs of the world" (Whitman, *Song of Myself*, section 52; public domain) opened
+the old site. It now closes this one, in the same yellow as the top, with "yawp" written as in the logo. At the top it
+would have competed with "Go on, say something."

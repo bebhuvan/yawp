@@ -37,7 +37,7 @@ header, .opening, main > section, footer { padding-inline: var(--gutter); }
 .listening { background: var(--zone); overflow: hidden; }
 header { display: flex; justify-content: space-between; align-items: center; padding-block: 1.25rem; }
 .wordmark { font-size: 1.75rem; font-weight: 700; letter-spacing: -.05em; line-height: 1; }
-.wordmark span { display: inline-block; transform: translateY(-.1em) rotate(-12deg); margin-inline: -.02em .02em; }
+.wordmark span, .yawp span { display: inline-block; transform: translateY(-.1em) rotate(-12deg); margin-inline: -.02em .02em; }
 nav { display: flex; gap: 1.75rem; }
 nav a { color: inherit; font-weight: 500; text-decoration: none; padding-block: .6rem; }
 nav a:hover { text-decoration: underline; }
@@ -115,7 +115,13 @@ li > :last-child { margin-bottom: 0; }
 .phone p { max-width: 32em; }
 .phone img { display: block; width: min(100%, 19rem); height: auto; margin-inline: auto; border-radius: 2rem; box-shadow: 0 0 0 .5rem #1f1c15, 0 0 0 calc(.5rem + 1px) var(--line); }
 
-footer { margin-top: clamp(5rem, 14vh, 9rem); padding-block: 2rem 3rem; border-top: 1px solid var(--line); color: var(--dim); font-size: .9375rem; }
+/* Where the name comes from. "yawp" is written as in the logo. */
+.whitman { margin-top: clamp(5rem, 14vh, 9rem); padding: clamp(4rem, 13vh, 8rem) var(--gutter); background: var(--zone); }
+.whitman blockquote { font-size: clamp(2.25rem, 6.4vw, 4.75rem); font-weight: 500; line-height: 1.06; letter-spacing: -.045em; max-width: 13em; text-wrap: balance; }
+.yawp { font-weight: 700; color: var(--pen); white-space: nowrap; }
+.whitman figcaption { margin-top: 1.75rem; color: var(--zone-dim); }
+
+footer { padding-block: 2rem 3rem; color: var(--dim); font-size: .9375rem; }
 footer p { max-width: 46rem; }
 footer p + p { margin-top: 1rem; }
 
