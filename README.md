@@ -136,7 +136,7 @@ installed, yawp walks you through the microphone, a model, and switching on the 
 | `yawp` | Open the window, starting yawp if it is not running |
 | `yawp daemon` | Run in the background, waiting for the shortcut (what the login service runs) |
 | `yawp-ctl start` / `stop` / `toggle` / `cancel` | Control the running yawp |
-| `yawp-ctl note` | Start a note, or stop and save it: kept (starred) in history (and appended to any open Page), never typed |
+| `yawp-ctl note` | Start a note, or stop and save it: kept (starred) in history (and added to any open Page at its cursor), never typed |
 | `yawp-ctl paste-last` | Paste the last completed dictation again into the focused window |
 | `yawp fetch [NAME...]` | List models (including custom ones), or download and verify them |
 | `yawp transcribe FILE.wav...` | Print the text of 16 kHz WAV files |
@@ -164,7 +164,9 @@ Preferences:
   again with whichever model is chosen now; audio is never kept for a dictation that worked.
 - **Pages & Polish**: long-form writing (journal, blog posts, book chapters) stored as plain `.md`
   files in `~/Documents/yawp` (or pointed directly at an Obsidian vault or Syncthing folder).
-  Recording a note while a Page is open appends directly as a new paragraph. Optional on-demand
+  Recording a note while a Page is open puts the words where the cursor was when you began, or
+  over the selection; at the end of the page they are a new paragraph. **Undo** takes back the last
+  passage, until you edit the page again. Optional on-demand
   **AI Polish** runs only when clicked (on selected text or the whole page, with 1-click Revert)
   via either an OpenAI-compatible HTTP endpoint (BYOK: OpenRouter, Gemini, OpenAI, Ollama) or a
   local CLI pipe (`stdin` → `stdout`).

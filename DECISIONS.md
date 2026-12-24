@@ -920,3 +920,26 @@ These replace the figures D16 wanted measured again on a quiet machine. Its choi
 "I sound my barbaric yawp over the roofs of the world" (Whitman, *Song of Myself*, section 52; public domain) opened
 the old site. It now closes this one, in the same yellow as the top, with "yawp" written as in the logo. At the top it
 would have competed with "Go on, say something."
+
+## D60. Speech edits a page, it does not only add to it (amends D36)
+
+Pages is for writing long pieces by voice. Drafting worked, but every recording went to the end of the page, so
+changing the third paragraph meant going back to the keyboard. Now, in both apps:
+
+- **Words go where the cursor is**, and spoken over a selection they replace it. At the end of the page, or on an
+  empty line, they are a paragraph of their own; elsewhere they join the sentence. A selection's outer spaces and line
+  breaks stay, and the model's full stop is dropped when the sentence goes on. Capitals are left as heard, because
+  lowering them would spoil names.
+- **The place is fixed when recording begins** and moves with the text, so scrolling, tapping or typing meanwhile does
+  not misplace the words. Only the very words that were selected are replaced; if they were edited meanwhile, the
+  speech goes after them. Rejected: the cursor when recording ends, which on a phone is wherever a finger last landed.
+- **Undo** takes back the last passage whole and selects what it had replaced, to be spoken over again. It shares the
+  button with Polish's Revert and, like it, goes away when the page is edited, so it never throws away typing. The
+  phone's Revert did not go away, and could; fixed.
+
+On the phone, a page left while recording still gets the words at its end. The rules are written twice, in
+`linux/src/pages.rs` and `PageEdits.kt`, with the same test cases.
+
+Rejected: formatting toolbars, more spoken commands (hard to remember, and they fire when the words are meant),
+writing or continuing text with AI, and goals, templates or tags. The test for a new idea is whether it helps someone
+keep talking or fix what they just said.

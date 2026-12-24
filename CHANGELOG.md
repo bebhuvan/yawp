@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Pages: words you speak go where the cursor is, or replace the text you selected. At the end of a page they are
+  still a new paragraph.
+- Pages: Undo takes back the last thing you said, and brings back what it replaced.
+- Android: Revert after a Polish no longer throws away what you typed since. It goes away once you edit the page, as
+  on Linux.
+
 ## 1.0.0 (2026-12-24)
 
 A new app under the old name. yawp has been written again from nothing, as a native Linux app and an
