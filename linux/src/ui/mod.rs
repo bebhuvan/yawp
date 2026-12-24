@@ -2,6 +2,7 @@
 //! `style.css` and `dark.css`, compiled into the binary.
 
 pub mod about;
+pub mod folders;
 pub mod indicator;
 pub mod pages;
 pub mod preferences;

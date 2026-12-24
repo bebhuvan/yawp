@@ -14,6 +14,11 @@
 - Linux: your dictation shortcut, used in a page's text, follows the page's rules and can be undone.
 - Linux: the cursor stays in sight while you type at the bottom of a page, pages can be deleted (to the bin), and the
   page says when yawp is listening.
+- Linux: folders. Make, rename and delete them above the list of pages, start a page in one, and move pages between
+  them from the list or the open page. A dictation on Home can be moved to a folder too, where it becomes a page.
+  Folders are optional, one level deep, and real folders on your disk; deleting one keeps its pages.
+- Linux: opening a page puts the cursor in its text. It selected the title, so typing at once replaced the page's name.
+- Linux: the Tab key reaches your dictations on Home.
 - Android: a new page opens at once, with "Untitled" for a title you can fill in or change at any time. The questions
   about a folder and a name are gone, and a new page never opens an old one that has the same name.
 - Android: what you say into a page stays in the page, and Home shows each page once. Search finds pages too.

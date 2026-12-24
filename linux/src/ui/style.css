@@ -168,14 +168,14 @@ row:active .dictation { background-color: @yawp_field; }
 }
 
 .actions { margin: -5px -6px -5px 0; }
-.actions button {
+.actions button, .actions menubutton > button {
   min-width: 30px;
   min-height: 30px;
   padding: 0;
   border-radius: 99px;
   color: @yawp_dim;
 }
-.actions button:hover { background: @yawp_field; color: @yawp_ink; }
+.actions button:hover, .actions menubutton > button:checked { background: @yawp_field; color: @yawp_ink; }
 .actions button.starred { color: @yawp_star_edge; }
 
 button.more {
@@ -203,7 +203,7 @@ button.line { background: @yawp_field; box-shadow: none; color: @yawp_ink; }
 button.line:hover { background: mix(@yawp_field, @yawp_ink, 0.06); }
 button.line:disabled { color: @yawp_dim; background: @yawp_field; }
 /* Deleting is offered quietly; it darkens only under the pointer. */
-button.trash { color: @yawp_dim; }
+button.trash { color: @yawp_dim; font-weight: 500; }
 button.trash:hover { color: @yawp_ink; background: @yawp_field; }
 
 statuspage.compact > scrolledwindow > viewport > box { margin: 64px 12px; }
@@ -373,3 +373,21 @@ textview.page-editor > text { background: transparent; }
 headerbar button.speak { -gtk-icon-size: 22px; }
 .page-name { font-size: 17.5px; font-weight: 600; letter-spacing: -0.012em; }
 .page-start { font-size: 15px; color: @yawp_dim; }
+
+/* ── Folders ───────────────────────────────────────────────── */
+
+button.folder {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 99px;
+  font-weight: 500;
+  background: @yawp_field;
+  box-shadow: none;
+}
+button.folder:hover { background: mix(@yawp_field, @yawp_ink, 0.06); }
+button.folder.shown { background: @yawp_sun; color: @yawp_on_sun; }
+button.folder.new { background: none; color: @yawp_dim; }
+button.folder.new:hover { color: @yawp_ink; background: @yawp_field; }
+menubutton.in-folder > button { color: @yawp_dim; font-weight: 500; border-radius: 99px; padding: 0 12px; }
+popover.folders button { min-height: 32px; padding: 0 12px; border-radius: 6px; font-weight: 400; }
+popover.folders button:hover, popover.folders button:focus { background: @yawp_field; }

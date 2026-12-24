@@ -14,7 +14,7 @@ use gtk::{gio, glib, pango};
 use yawp_core::{Dictation, Format, Query, export};
 
 use super::{
-    MIC_ICON, STOP_ICON,
+    MIC_ICON, STOP_ICON, folders,
     pages::Pages,
     voice::{Mode, VoiceLine},
 };
@@ -353,8 +353,9 @@ impl Inner {
             .filter(|page| {
                 query.is_empty()
                     || query.matches(&format!(
-                        "{} {}",
+                        "{} {} {}",
                         page.title,
+                        page.folder.as_deref().unwrap_or_default(),
                         pages::read(&page.path).unwrap_or_default()
                     ))
             })
@@ -563,18 +564,32 @@ impl Inner {
         if item.starred {
             star.add_css_class("starred");
         }
+        let to_folder = icon_menu("folder-symbolic", "Move to a folder, as a page");
+        let weak = Rc::downgrade(self);
+        let said = item.clone();
+        folders::offer(
+            &to_folder,
+            &self.app,
+            || None,
+            move |folder| {
+                if let (Some(inner), Some(folder)) = (weak.upgrade(), folder) {
+                    inner.file_away(&said, folder);
+                }
+            },
+        );
         let delete = icon_button("user-trash-symbolic", "Delete");
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         actions.add_css_class("actions");
         actions.append(&copy);
         actions.append(&star);
+        actions.append(&to_folder);
         actions.append(&delete);
         let row = gtk::ListBoxRow::new();
         let block = gtk::Box::new(gtk::Orientation::Horizontal, 20);
         block.add_css_class("dictation");
         block.append(&small(&clock(item.at), "time"));
         block.append(&text);
-        block.append(&swap_on_hover(&row, &byline(item), &actions));
+        block.append(&swap_on_hover(&row, &byline(item), &actions, &to_folder));
         row.set_child(Some(&block));
         row.update_property(&[gtk::accessible::Property::Label(&item.text)]);
 
@@ -618,7 +633,7 @@ impl Inner {
 
     /// A page as one row, however often it was spoken into.
     fn page_row(self: &Rc<Self>, page: &Page) -> gtk::ListBoxRow {
-        let row = page_row(page, &clock(page.modified));
+        let row = page_row(page, &clock(page.modified), None);
         let path = page.path.clone();
         let weak = Rc::downgrade(self);
         row.connect_activate(move |_| {
@@ -633,6 +648,59 @@ impl Inner {
         self.window.clipboard().set_text(text);
         let toast = adw::Toast::new("Copied");
         toast.set_timeout(1);
+        self.toasts.add_toast(toast);
+    }
+
+    /// Makes a dictation a page in `folder`: it is then there, and not in
+    /// history a second time.
+    fn file_away(self: &Rc<Self>, item: &Dictation, folder: &str) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let made = app
+            .pages_root()
+            .and_then(|root| pages::from_dictation(&root, folder, &item.text, item.at));
+        let path = match made {
+            Ok(path) => path,
+            Err(e) => {
+                app.toast(&format!("Could not move it to “{folder}”: {e}"));
+                return;
+            }
+        };
+        let written = pages::modified(&path);
+        // Takes the page away again, unless it was written in since.
+        let unmake = move || {
+            pages::modified(&path) == written
+                && std::fs::remove_file(&path)
+                    .inspect_err(|e| eprintln!("yawp: {} stays: {e}", path.display()))
+                    .is_ok()
+        };
+        let id = item.id;
+        let Some(Some(removed)) = app.change_history(|history| history.remove(id)) else {
+            unmake();
+            return;
+        };
+        self.read_pages();
+        self.refresh();
+        let toast = crate::app::plain_toast(&format!("Now a page in “{folder}”"));
+        toast.set_button_label(Some("Undo"));
+        let weak = Rc::downgrade(self);
+        let removed = std::cell::RefCell::new(Some(removed));
+        toast.connect_button_clicked(move |_| {
+            let Some(inner) = weak.upgrade() else { return };
+            let Some(app) = inner.app.upgrade() else {
+                return;
+            };
+            if !unmake() {
+                app.toast("The page has changed since, so it stays");
+                return;
+            }
+            if let Some(item) = removed.take() {
+                app.change_history(|history| history.restore(item));
+            }
+            inner.read_pages();
+            inner.refresh();
+        });
         self.toasts.add_toast(toast);
     }
 
@@ -812,8 +880,8 @@ impl Desk {
 }
 
 /// A page in a list: `when` it was last written, its name, how it begins and
-/// its folder.
-pub fn page_row(page: &Page, when: &str) -> gtk::ListBoxRow {
+/// its folder, which gives way to `menu` under the pointer.
+pub fn page_row(page: &Page, when: &str, menu: Option<&gtk::MenuButton>) -> gtk::ListBoxRow {
     let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
     words.set_hexpand(true);
     let line = |text: &str, class: &str| {
@@ -837,8 +905,19 @@ pub fn page_row(page: &Page, when: &str) -> gtk::ListBoxRow {
     block.append(&words);
     let place = small(page.folder.as_deref().unwrap_or("Page"), "length");
     place.set_valign(gtk::Align::Start);
-    block.append(&place);
     let row = gtk::ListBoxRow::builder().child(&block).build();
+    if let Some(menu) = menu {
+        let rest = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        rest.set_halign(gtk::Align::End);
+        rest.append(&place);
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        actions.set_halign(gtk::Align::End);
+        actions.add_css_class("actions");
+        actions.append(menu);
+        block.append(&swap_on_hover(&row, &rest, &actions, menu));
+    } else {
+        block.append(&place);
+    }
     row.update_property(&[gtk::accessible::Property::Label(&format!(
         "Page: {}",
         page.title
@@ -977,7 +1056,9 @@ fn day_row(at: i64) -> gtk::ListBoxRow {
         .child(&line)
         .activatable(false)
         .selectable(false)
-        .focusable(false)
+        // Tab enters a list only at its first row, so without this the keyboard
+        // could not reach the dictations at all.
+        .focusable(true)
         .build()
 }
 
@@ -1013,7 +1094,14 @@ fn byline(item: &Dictation) -> gtk::Box {
 
 /// Shows `rest` normally and `active` in its place while the pointer or
 /// keyboard focus is on `row`: the time gives way to the row's buttons.
-fn swap_on_hover(row: &gtk::ListBoxRow, rest: &gtk::Box, active: &gtk::Box) -> gtk::Stack {
+/// Shows `rest` at the end of `row`, and `active` under the pointer or while
+/// `menu`, which is in it, is open.
+fn swap_on_hover(
+    row: &gtk::ListBoxRow,
+    rest: &gtk::Box,
+    active: &gtk::Box,
+    menu: &gtk::MenuButton,
+) -> gtk::Stack {
     let slot = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
         .transition_duration(120)
@@ -1027,7 +1115,19 @@ fn swap_on_hover(row: &gtk::ListBoxRow, rest: &gtk::Box, active: &gtk::Box) -> g
     let shown = slot.clone();
     hover.connect_enter(move |_, _, _| shown.set_visible_child_name("active"));
     let shown = slot.clone();
-    hover.connect_leave(move |_| shown.set_visible_child_name("rest"));
+    let open = menu.clone();
+    hover.connect_leave(move |_| {
+        if !open.is_active() {
+            shown.set_visible_child_name("rest");
+        }
+    });
+    let shown = slot.clone();
+    let over = hover.clone();
+    menu.connect_active_notify(move |menu| {
+        if !menu.is_active() && !over.contains_pointer() {
+            shown.set_visible_child_name("rest");
+        }
+    });
     row.add_controller(hover);
     let focus = gtk::EventControllerFocus::new();
     let shown = slot.clone();
@@ -1040,6 +1140,17 @@ fn swap_on_hover(row: &gtk::ListBoxRow, rest: &gtk::Box, active: &gtk::Box) -> g
     });
     row.add_controller(focus);
     slot
+}
+
+pub fn icon_menu(icon: &str, label: &str) -> gtk::MenuButton {
+    let button = gtk::MenuButton::builder()
+        .icon_name(icon)
+        .tooltip_text(label)
+        .valign(gtk::Align::Center)
+        .build();
+    button.add_css_class("flat");
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
 }
 
 fn icon_button(icon: &str, label: &str) -> gtk::Button {

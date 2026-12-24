@@ -7,7 +7,7 @@ use std::{
     env, fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use crate::save;
@@ -207,6 +207,144 @@ pub fn rename(path: &Path, title: &str) -> io::Result<PathBuf> {
         fs::rename(path, &renamed)?;
     }
     Ok(renamed)
+}
+
+/// The folders in `root`, empty ones too, by name.
+///
+/// # Errors
+/// When `root` exists but cannot be read.
+pub fn folders(root: &Path) -> io::Result<Vec<String>> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if let Ok(name) = entry.file_name().into_string()
+            && !name.starts_with('.')
+            && entry.file_type()?.is_dir()
+        {
+            names.push(name);
+        }
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+    Ok(names)
+}
+
+/// A folder's place in `root` for a name as typed, refusing one that is taken.
+fn new_folder(root: &Path, typed: &str) -> io::Result<(PathBuf, String)> {
+    let name = file_title(typed)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it needs a name"))?;
+    let path = root.join(&name);
+    if path.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("“{name}” is already there"),
+        ));
+    }
+    Ok((path, name))
+}
+
+/// Makes an empty folder and returns its name.
+///
+/// # Errors
+/// When the name is empty or taken, or the folder cannot be made.
+pub fn create_folder(root: &Path, typed: &str) -> io::Result<String> {
+    let (path, name) = new_folder(root, typed)?;
+    fs::create_dir_all(path)?;
+    Ok(name)
+}
+
+/// Renames a folder with all that is in it and returns its new name.
+///
+/// # Errors
+/// When the name is empty or taken, or the folder cannot be renamed.
+pub fn rename_folder(root: &Path, folder: &str, typed: &str) -> io::Result<String> {
+    let (path, name) = new_folder(root, typed)?;
+    fs::rename(root.join(clean_segment(folder)?), path)?;
+    Ok(name)
+}
+
+/// Deletes a folder and keeps its pages, without a folder.
+///
+/// # Errors
+/// When anything but pages is in it, which is then left alone, or when a page
+/// or the folder cannot be moved or removed.
+pub fn delete_folder(root: &Path, folder: &str) -> io::Result<()> {
+    let dir = root.join(clean_segment(folder)?);
+    let mut found = Vec::new();
+    for entry in fs::read_dir(&dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() || page_from_file(&entry.path(), None).is_none() {
+            return Err(io::Error::other(format!(
+                "it also holds “{}”, which is not a page",
+                entry.file_name().to_string_lossy()
+            )));
+        }
+        found.push(entry.path());
+    }
+    for page in found {
+        move_page(root, &page, None)?;
+    }
+    // Only ever an empty one: anything that came meanwhile stays.
+    fs::remove_dir(dir)
+}
+
+/// Moves the page at `path` into `folder`, or out of any, and returns where it is
+/// now. If its name is taken there it gets a number.
+///
+/// # Errors
+/// When the file cannot be moved.
+pub fn move_page(root: &Path, path: &Path, folder: Option<&str>) -> io::Result<PathBuf> {
+    let dir = match folder {
+        Some(folder) => root.join(clean_segment(folder)?),
+        None => root.to_owned(),
+    };
+    if path.parent() == Some(&dir) {
+        return Ok(path.to_owned());
+    }
+    let title = path.file_stem().unwrap_or_default().to_string_lossy();
+    let moved = free_path(&dir, &title);
+    // One not written yet only changes where it will be.
+    if path.exists() {
+        fs::create_dir_all(&dir)?;
+        fs::rename(path, &moved)?;
+    }
+    Ok(moved)
+}
+
+/// How many words name a page made from something said.
+const TITLE_WORDS: usize = 6;
+
+/// A name for a page made from `text`: its first words.
+pub fn title_from(text: &str) -> String {
+    let first = text.lines().find(|line| !line.trim().is_empty());
+    let words: Vec<&str> = first
+        .unwrap_or_default()
+        .split_whitespace()
+        .take(TITLE_WORDS)
+        .collect();
+    let title = words.join(" ");
+    file_title(title.trim_end_matches(['.', ',', ';', ':', '!', '?']))
+        .unwrap_or_else(|| UNTITLED.to_owned())
+}
+
+/// Makes a page in `folder` of something said at `at` (seconds since 1970) and
+/// returns its path. It keeps that time, so it stays where it was on Home.
+///
+/// # Errors
+/// When the file cannot be written.
+pub fn from_dictation(root: &Path, folder: &str, text: &str, at: i64) -> io::Result<PathBuf> {
+    let path = free_path(&root.join(clean_segment(folder)?), &title_from(text));
+    write(&path, &as_paragraph("", text))?;
+    let said = UNIX_EPOCH + Duration::from_secs(u64::try_from(at).unwrap_or(0));
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(said)?;
+    Ok(path)
 }
 
 /// Builds a safe path for a page under `root`, refusing path traversal.
@@ -459,6 +597,68 @@ mod tests {
         assert_eq!(read(&root.join("Plan.md"))?, "two");
         assert_eq!(read(&root.join("Plan 2.md"))?, "one");
         assert!(!first.exists());
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn folders_are_made_renamed_and_deleted_without_losing_a_page() -> io::Result<()> {
+        let root = temp("folders");
+        assert_eq!(folders(&root)?, Vec::<String>::new());
+        assert_eq!(create_folder(&root, " Trip/2026 ")?, "Trip-2026");
+        assert!(create_folder(&root, "Trip-2026").is_err());
+        assert!(create_folder(&root, " .. ").is_err());
+        fs::create_dir(root.join(".obsidian"))?;
+        create_folder(&root, "book")?;
+        assert_eq!(folders(&root)?, ["book", "Trip-2026"]);
+
+        write(&root.join("Plan.md"), "outside")?;
+        write(&root.join("book/Plan.md"), "inside")?;
+        // A name that is taken is refused, with everything where it was.
+        assert!(rename_folder(&root, "book", "Trip-2026").is_err());
+        assert_eq!(rename_folder(&root, "book", "Novel")?, "Novel");
+        assert!(rename_folder(&root, "../elsewhere", "x").is_err());
+
+        write(&root.join("Novel/cover.png"), "")?;
+        assert!(delete_folder(&root, "Novel").is_err());
+        assert_eq!(read(&root.join("Novel/Plan.md"))?, "inside");
+        fs::remove_file(root.join("Novel/cover.png"))?;
+        delete_folder(&root, "Novel")?;
+        assert_eq!(folders(&root)?, ["Trip-2026"]);
+        assert_eq!(read(&root.join("Plan.md"))?, "outside");
+        assert_eq!(read(&root.join("Plan 2.md"))?, "inside");
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn pages_move_between_folders_and_never_onto_another() -> io::Result<()> {
+        let root = temp("move");
+        write(&root.join("Plan.md"), "one")?;
+        write(&root.join("Book/Plan.md"), "two")?;
+        let moved = move_page(&root, &root.join("Plan.md"), Some("Book"))?;
+        assert_eq!(moved, root.join("Book/Plan 2.md"));
+        assert_eq!(read(&moved)?, "one");
+        assert_eq!(read(&root.join("Book/Plan.md"))?, "two");
+        // Already there: nothing changes, not even its name.
+        assert_eq!(move_page(&root, &moved, Some("Book"))?, moved);
+        assert_eq!(move_page(&root, &moved, None)?, root.join("Plan 2.md"));
+        fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn something_said_becomes_a_page_of_the_same_time() -> io::Result<()> {
+        assert_eq!(title_from("Call mum."), "Call mum");
+        assert_eq!(
+            title_from("\nBuy eggs, milk and/or bread today, please.\nMore"),
+            "Buy eggs, milk and-or bread today"
+        );
+        assert_eq!(title_from("..."), UNTITLED);
+        let root = temp("said");
+        from_dictation(&root, "Shopping", "Buy eggs.", 1_700_000_000)?;
+        let found = list(&root)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].folder.as_deref(), Some("Shopping"));
+        assert_eq!(found[0].modified, 1_700_000_000);
+        assert_eq!(read(&found[0].path)?, "Buy eggs.\n");
         fs::remove_dir_all(root)
     }
 

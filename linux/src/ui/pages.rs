@@ -16,9 +16,9 @@ use adw::prelude::*;
 use gtk::{gio, glib, pango};
 
 use super::{
-    MIC_ICON, STOP_ICON,
+    MIC_ICON, STOP_ICON, folders,
     voice::{Mode, VoiceLine},
-    window::page_row,
+    window::{icon_menu, page_row},
 };
 use crate::{
     app::{App, Status},
@@ -40,8 +40,9 @@ type Place = Rc<RefCell<Option<PathBuf>>>;
 pub struct Pages {
     app: Weak<App>,
     nav: adw::NavigationView,
-    list: gtk::ListBox,
-    folder_label: gtk::Label,
+    library: Library,
+    /// The folder the list is showing; all pages when `None`.
+    folder: RefCell<Option<String>>,
     editor: Editor,
     current: RefCell<Option<Place>>,
     /// When the open file last changed as far as this window knows.
@@ -58,9 +59,21 @@ pub struct Pages {
     polish_guard: PolishGuard,
 }
 
+/// The list of pages.
+struct Library {
+    list: gtk::ListBox,
+    /// One button for each folder, and one for all pages.
+    folders: gtk::Box,
+    place: gtk::Label,
+    rename: gtk::Button,
+    delete: gtk::Button,
+    journal: gtk::Button,
+    new: gtk::Button,
+}
+
 struct Editor {
     title: gtk::Entry,
-    folder: gtk::Label,
+    folder: gtk::MenuButton,
     buffer: gtk::TextBuffer,
     view: gtk::TextView,
     hint: gtk::Label,
@@ -174,15 +187,15 @@ impl PolishGuard {
 impl Pages {
     /// Adds the list and the editor to `nav`.
     pub fn new(app: &Weak<App>, nav: &adw::NavigationView) -> Rc<Self> {
-        let (library, journal, new, folder_label, list) = build_library();
+        let (list, library) = Library::new();
         let (page, editor) = Editor::new();
-        nav.add(&library);
+        nav.add(&list);
         nav.add(&page);
         let this = Rc::new(Self {
             app: app.clone(),
             nav: nav.clone(),
-            list,
-            folder_label,
+            library,
+            folder: RefCell::new(None),
             editor,
             current: RefCell::new(None),
             on_disk: Cell::new(None),
@@ -192,7 +205,8 @@ impl Pages {
             own_edit: Cell::new(false),
             polish_guard: PolishGuard::default(),
         });
-        Self::connect(&this, &journal, &new);
+        Self::connect(&this);
+        this.connect_folders();
         this
     }
 
@@ -208,7 +222,15 @@ impl Pages {
         if self.showing(LIBRARY) {
             return;
         }
-        if !self.nav.pop_to_tag(LIBRARY) {
+        let opened = self
+            .nav
+            .navigation_stack()
+            .iter::<adw::NavigationPage>()
+            .flatten()
+            .any(|page| page.tag().is_some_and(|tag| tag == LIBRARY));
+        if opened {
+            self.nav.pop_to_tag(LIBRARY);
+        } else {
             self.nav.pop_to_tag(super::window::HOME);
             self.nav.push_by_tag(LIBRARY);
         }
@@ -216,21 +238,24 @@ impl Pages {
 
     /// Fills the list again; its folder may have changed.
     pub fn refresh_library(self: &Rc<Self>) {
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
+        let list = &self.library.list;
+        while let Some(child) = list.first_child() {
+            list.remove(&child);
         }
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let found = app.pages_root().and_then(|root| {
-            self.folder_label.set_text(&format!(
-                "Kept as plain Markdown files in {}",
-                shortened(&root)
-            ));
-            pages::list(&root)
-        });
+        let found = app
+            .pages_root()
+            .and_then(|root| Ok((pages::folders(&root)?, pages::list(&root)?, root)));
         let found = match found {
-            Ok(found) => found,
+            Ok((folders, mut found, root)) => {
+                self.show_folders(&root, &folders);
+                if let Some(folder) = self.folder.borrow().as_ref() {
+                    found.retain(|page| page.folder.as_ref() == Some(folder));
+                }
+                found
+            }
             Err(e) => {
                 app.toast(&format!("Your pages could not be read: {e}"));
                 return;
@@ -238,12 +263,16 @@ impl Pages {
         };
         if found.is_empty() {
             let empty = gtk::Label::builder()
-                .label("A page is for something longer: a post, an essay, a chapter. Start one and talk.")
+                .label(if self.folder.borrow().is_some() {
+                    "Nothing in this folder yet. Start a page here, or move one in."
+                } else {
+                    "A page is for something longer: a post, an essay, a chapter. Start one and talk."
+                })
                 .wrap(true)
                 .xalign(0.0)
                 .build();
             empty.add_css_class("empty");
-            self.list.append(
+            list.append(
                 &gtk::ListBoxRow::builder()
                     .child(&empty)
                     .activatable(false)
@@ -252,15 +281,171 @@ impl Pages {
         }
         for page in found {
             let when = super::window::day_and_time(page.modified);
-            let row = page_row(&page, &when);
+            let to_folder = icon_menu("folder-symbolic", "Move to a folder");
+            let weak = Rc::downgrade(self);
+            let (folder, path) = (page.folder.clone(), page.path.clone());
+            folders::offer(
+                &to_folder,
+                &self.app,
+                move || folder.clone(),
+                move |folder| {
+                    if let Some(this) = weak.upgrade() {
+                        this.move_page(&path, folder);
+                        this.refresh_library();
+                    }
+                },
+            );
+            let row = page_row(&page, &when, Some(&to_folder));
             let weak = Rc::downgrade(self);
             row.connect_activate(move |_| {
                 if let Some(this) = weak.upgrade() {
                     this.open(&page.path);
                 }
             });
-            self.list.append(&row);
+            list.append(&row);
         }
+    }
+
+    /// The row of folders over the list, and where the pages in it are.
+    fn show_folders(self: &Rc<Self>, root: &Path, folders: &[String]) {
+        // It may have been renamed or deleted in another program.
+        self.folder
+            .borrow_mut()
+            .take_if(|shown| !folders.contains(shown));
+        let shown = self.folder.borrow().clone();
+        let library = &self.library;
+        let place = shown
+            .as_ref()
+            .map_or_else(|| root.to_owned(), |folder| root.join(folder));
+        library.place.set_text(&format!(
+            "Kept as plain Markdown files in {}",
+            shortened(&place)
+        ));
+        library.rename.set_visible(shown.is_some());
+        library.delete.set_visible(shown.is_some());
+
+        while let Some(child) = library.folders.first_child() {
+            library.folders.remove(&child);
+        }
+        let add = |label: &str, folder: Option<String>| {
+            let button = gtk::Button::with_label(label);
+            button.add_css_class("folder");
+            if shown == folder {
+                button.add_css_class("shown");
+                button.update_state(&[gtk::accessible::State::Selected(Some(true))]);
+            }
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.show_folder(folder.clone());
+                }
+            });
+            library.folders.append(&button);
+        };
+        if !folders.is_empty() {
+            add("All pages", None);
+        }
+        for folder in folders {
+            add(folder, Some(folder.clone()));
+        }
+        let new = gtk::Button::with_label("New folder…");
+        new.add_css_class("folder");
+        new.add_css_class("new");
+        let weak = Rc::downgrade(self);
+        new.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else { return };
+            let weak = weak.clone();
+            folders::create(&this.nav, &this.app, move |made| {
+                if let Some(this) = weak.upgrade() {
+                    this.show_folder(Some(made.to_owned()));
+                }
+            });
+        });
+        library.folders.append(&new);
+    }
+
+    fn show_folder(self: &Rc<Self>, folder: Option<String>) {
+        self.folder.replace(folder);
+        // After the click that asked for it, whose button this replaces.
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(this) = weak.upgrade() {
+                this.refresh_library();
+            }
+        });
+    }
+
+    fn connect_folders(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.library.rename.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else { return };
+            let Some(folder) = this.folder.borrow().clone() else {
+                return;
+            };
+            let weak = weak.clone();
+            folders::rename(&this.nav, &this.app, &folder, move |now| {
+                if let Some(this) = weak.upgrade() {
+                    this.show_folder(Some(now.to_owned()));
+                }
+            });
+        });
+        let weak = Rc::downgrade(self);
+        self.library.delete.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else { return };
+            let Some(folder) = this.folder.borrow().clone() else {
+                return;
+            };
+            let weak = weak.clone();
+            // If it could not be deleted it is still there, and still shown.
+            folders::delete(&this.nav, &this.app, &folder, move || {
+                if let Some(this) = weak.upgrade() {
+                    this.refresh_library();
+                }
+            });
+        });
+
+        let (now, then) = (Rc::downgrade(self), Rc::downgrade(self));
+        folders::offer(
+            &self.editor.folder,
+            &self.app,
+            move || now.upgrade().and_then(|this| this.folder_of(&this.path()?)),
+            move |folder| {
+                let Some(this) = then.upgrade() else { return };
+                // Its name and words first, so nothing is written to the old place.
+                this.commit_title();
+                if !this.flush() {
+                    return;
+                }
+                if let Some(moved) = this.path().and_then(|path| this.move_page(&path, folder)) {
+                    this.set_path(moved.clone());
+                    this.on_disk.set(pages::modified(&moved));
+                    this.show_name(&moved);
+                    this.write_in(true);
+                }
+            },
+        );
+    }
+
+    /// Moves a page into `folder`, or out of any. Returns where it is now.
+    fn move_page(&self, path: &Path, folder: Option<&str>) -> Option<PathBuf> {
+        let app = self.app.upgrade()?;
+        match app
+            .pages_root()
+            .and_then(|root| pages::move_page(&root, path, folder))
+        {
+            Ok(moved) => Some(moved),
+            Err(e) => {
+                app.toast(&format!("Could not move the page: {e}"));
+                None
+            }
+        }
+    }
+
+    /// The folder a page is in, if any.
+    fn folder_of(&self, path: &Path) -> Option<String> {
+        let root = self.app.upgrade()?.pages_root().ok()?;
+        let dir = path.parent().filter(|dir| *dir != root)?;
+        Some(dir.file_name()?.to_string_lossy().into_owned())
     }
 
     /// Opens a page nobody has named yet, ready to type or speak. Its file is
@@ -269,8 +454,17 @@ impl Pages {
         let Some(app) = self.app.upgrade() else {
             return;
         };
+        // From the list, a page starts in the folder being looked at.
+        let folder = self
+            .folder
+            .borrow()
+            .clone()
+            .filter(|_| self.showing(LIBRARY));
         match app.pages_root() {
-            Ok(root) => self.open(&pages::free_path(&root, pages::UNTITLED)),
+            Ok(root) => {
+                let dir = folder.map_or_else(|| root.clone(), |folder| root.join(folder));
+                self.open(&pages::free_path(&dir, pages::UNTITLED));
+            }
             Err(e) => app.toast(&format!("Could not start a page: {e}")),
         }
     }
@@ -301,11 +495,23 @@ impl Pages {
             self.nav.push_by_tag(EDITOR);
         }
         // A new page starts at its name; Enter goes on to the text.
-        if path.exists() {
-            self.editor.view.grab_focus();
-        } else {
-            self.editor.title.grab_focus();
-        }
+        self.write_in(path.exists());
+    }
+
+    /// Puts the cursor in the page's text, or in its title. Arriving here, the
+    /// window first gives the title the focus with all of it selected, and the
+    /// next key would replace the page's name; so this comes after that.
+    fn write_in(self: &Rc<Self>, text: bool) {
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(this) = weak.upgrade() else { return };
+            if text {
+                this.editor.title.select_region(0, 0);
+                this.editor.view.grab_focus();
+            } else {
+                this.editor.title.grab_focus();
+            }
+        });
     }
 
     /// Writes what is unsaved and lets go of the open page.
@@ -353,16 +559,10 @@ impl Pages {
         if self.editor.title.text() != shown {
             self.editor.title.set_text(shown);
         }
-        let root = self.app.upgrade().and_then(|app| app.pages_root().ok());
-        let folder = path
-            .parent()
-            .filter(|dir| root.as_deref() != Some(dir))
-            .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned());
+        let folder = self.folder_of(path);
         self.editor
             .folder
-            .set_text(folder.as_deref().unwrap_or_default());
-        self.editor.folder.set_visible(folder.is_some());
+            .set_label(folder.as_deref().unwrap_or("Add to a folder"));
     }
 
     /// Fills the editor with what is on disk.
@@ -526,7 +726,7 @@ impl Pages {
         self.editor.view.grab_focus();
     }
 
-    fn connect(this: &Rc<Self>, journal: &gtk::Button, new: &gtk::Button) {
+    fn connect(this: &Rc<Self>) {
         let on_click = |button: &gtk::Button, run: fn(&Rc<Self>)| {
             let weak = Rc::downgrade(this);
             button.connect_clicked(move |_| {
@@ -535,8 +735,8 @@ impl Pages {
                 }
             });
         };
-        on_click(journal, Self::open_journal);
-        on_click(new, Self::create);
+        on_click(&this.library.journal, Self::open_journal);
+        on_click(&this.library.new, Self::create);
         on_click(&this.editor.revert, |this| this.take_back());
         on_click(&this.editor.delete, Self::confirm_delete);
 
@@ -593,7 +793,7 @@ impl Pages {
             Ok(path) => {
                 self.open(&path);
                 // It has its name already.
-                self.editor.view.grab_focus();
+                self.write_in(true);
             }
             Err(e) => app.toast(&format!("Could not open journal: {e}")),
         }
@@ -918,72 +1118,101 @@ fn shortened(path: &Path) -> String {
     )
 }
 
-fn build_library() -> (
-    adw::NavigationPage,
-    gtk::Button,
-    gtk::Button,
-    gtk::Label,
-    gtk::ListBox,
-) {
-    let bar = adw::HeaderBar::new();
-    let journal = gtk::Button::builder()
-        .label("Today's journal")
-        .tooltip_text("Open the page for today, or start it")
-        .valign(gtk::Align::Center)
-        .build();
-    journal.add_css_class("line");
-    let new = gtk::Button::builder()
-        .label("New page")
-        .tooltip_text("New page (Ctrl+N)")
-        .valign(gtk::Align::Center)
-        .build();
-    new.add_css_class("ink");
-    bar.pack_end(&new);
-    bar.pack_end(&journal);
+impl Library {
+    fn new() -> (adw::NavigationPage, Self) {
+        let bar = adw::HeaderBar::new();
+        let journal = gtk::Button::builder()
+            .label("Today's journal")
+            .tooltip_text("Open the page for today, or start it")
+            .valign(gtk::Align::Center)
+            .build();
+        journal.add_css_class("line");
+        let new = gtk::Button::builder()
+            .label("New page")
+            .tooltip_text("New page (Ctrl+N)")
+            .valign(gtk::Align::Center)
+            .build();
+        new.add_css_class("ink");
+        bar.pack_end(&new);
+        bar.pack_end(&journal);
 
-    let folder_label = gtk::Label::builder()
-        .xalign(0.0)
-        .wrap(true)
-        .wrap_mode(pango::WrapMode::WordChar)
-        .margin_top(8)
-        .margin_bottom(12)
-        .build();
-    folder_label.add_css_class("dim-label");
-    let list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .build();
-    list.add_css_class("dictations");
-    list.update_property(&[gtk::accessible::Property::Label("Pages")]);
-    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    column.append(&folder_label);
-    column.append(&list);
-    let scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .child(&super::window::clamp(&column))
-        .build();
-    let view = adw::ToolbarView::new();
-    view.add_top_bar(&bar);
-    view.set_content(Some(&scroll));
-    let page = adw::NavigationPage::builder()
-        .title("Pages")
-        .tag(LIBRARY)
-        .child(&view)
-        .build();
-    (page, journal, new, folder_label, list)
+        let folders = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        // More folders than fit are scrolled to.
+        let shelf = gtk::ScrolledWindow::builder()
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .margin_top(8)
+            .child(&folders)
+            .build();
+        let place = gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(pango::WrapMode::WordChar)
+            .hexpand(true)
+            .build();
+        place.add_css_class("dim-label");
+        let rename = gtk::Button::with_label("Rename folder");
+        let delete = gtk::Button::with_label("Delete folder");
+        let about = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        about.set_margin_top(6);
+        about.set_margin_bottom(8);
+        about.append(&place);
+        for button in [&rename, &delete] {
+            button.add_css_class("flat");
+            button.add_css_class("trash");
+            button.set_valign(gtk::Align::Center);
+            about.append(button);
+        }
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .build();
+        list.add_css_class("dictations");
+        list.update_property(&[gtk::accessible::Property::Label("Pages")]);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        column.append(&shelf);
+        column.append(&about);
+        column.append(&list);
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&super::window::clamp(&column))
+            .build();
+        let view = adw::ToolbarView::new();
+        view.add_top_bar(&bar);
+        view.set_content(Some(&scroll));
+        let page = adw::NavigationPage::builder()
+            .title("Pages")
+            .tag(LIBRARY)
+            .child(&view)
+            .build();
+        let library = Self {
+            list,
+            folders,
+            place,
+            rename,
+            delete,
+            journal,
+            new,
+        };
+        (page, library)
+    }
 }
 
 fn build_editor_bar() -> (
     adw::HeaderBar,
-    gtk::Label,
+    gtk::MenuButton,
     gtk::Button,
     gtk::Button,
     gtk::MenuButton,
     gtk::Button,
 ) {
     let bar = adw::HeaderBar::new();
-    let folder = gtk::Label::new(None);
-    folder.add_css_class("dim-label");
+    let folder = gtk::MenuButton::builder()
+        .tooltip_text("Move this page to a folder")
+        .always_show_arrow(true)
+        .valign(gtk::Align::Center)
+        .build();
+    folder.add_css_class("flat");
+    folder.add_css_class("in-folder");
     bar.set_title_widget(Some(&folder));
     let record = gtk::Button::builder()
         .icon_name(MIC_ICON)

@@ -989,3 +989,19 @@ before anything could be written, and that everything said in a page turned up a
 
 Rejected: a second, larger window (still two places to look), and naming a page from its first words, which would keep
 renaming the file while a sync tool watches it.
+
+## D63. Folders are optional, and a dictation moved into one becomes a page (amends D36, D62)
+
+The owner asked for real folders, with Home still showing everything. Pages in subfolders were already listed, but yawp
+could not make, rename or empty one.
+
+- **A folder is a directory, one level deep.** Nothing else records it, so an Obsidian vault or a sync sees the same.
+  Hidden directories are never shown. No nesting, tags or colours: they would ask for decisions before writing.
+- **Writing comes first.** A new page has no folder unless it is started while looking at one. It can be moved from the
+  list or while open; a taken name gets a number, as in D62.
+- **A dictation moved to a folder becomes a page** named after its first six words, and leaves history, because words live
+  in one place. The file keeps the time it was said, so it stays where it was on Home. Undo brings it back, unless
+  the page was written in since. Giving history entries a folder of their own was rejected: "folder" would then mean
+  two things, one of them invisible outside yawp.
+- **Deleting a folder never deletes writing.** Its pages move out. If it holds anything that is not a page, nothing is
+  moved and yawp says what is there. A name that is taken is refused, not merged.

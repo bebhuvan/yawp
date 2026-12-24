@@ -166,6 +166,8 @@ Preferences:
 - **Pages & Polish**: long-form writing (journal, blog posts, book chapters) stored as plain `.md`
   files in `~/Documents/yawp` (or pointed directly at an Obsidian vault or Syncthing folder).
   A new page opens at once as "Untitled"; its title is its file's name and can change at any time.
+  Folders are optional and one level deep: real folders beside your pages, which any page, or a dictation
+  from Home, can be moved into. Deleting a folder keeps its pages.
   Home shows each page once, among your dictations, and what you say into a page is kept only there.
   Recording a note while a Page is open puts the words where the cursor was when you began, or
   over the selection; at the end of the page they are a new paragraph. **Undo** takes back the last
