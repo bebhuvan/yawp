@@ -51,8 +51,10 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.AppDictation
 import io.github.bebhuvan.yawp.R
+import io.github.bebhuvan.yawp.data.PageChange
 import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.PagesRepository
+import io.github.bebhuvan.yawp.data.SpokenTarget
 import io.github.bebhuvan.yawp.data.TransformPreset
 import io.github.bebhuvan.yawp.data.appendParagraph
 import io.github.bebhuvan.yawp.engine.DictationOutcome
@@ -80,8 +82,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Long-form plain-Markdown Pages (Library <-> Editor) with append-by-voice and
- * non-destructive selection/page AI Polish + Revert (DECISIONS.md D36).
+ * Long-form plain-Markdown Pages (Library <-> Editor), written by voice at the cursor or over a
+ * selection, with AI Polish; the last of either can be taken back (DECISIONS.md D36, D60).
  */
 @Composable
 fun PagesScreen(
@@ -105,11 +107,11 @@ fun PagesScreen(
     var editorValue by remember { mutableStateOf(TextFieldValue("")) }
     var editorRevision by remember(openPage?.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
     var lastSavedText by remember { mutableStateOf("") }
-    var beforePolish by remember { mutableStateOf<String?>(null) }
+    var lastChange by remember { mutableStateOf<PageChange?>(null) }
+    var spokenTarget by remember { mutableStateOf<SpokenTarget?>(null) }
     var polishing by remember { mutableStateOf(false) }
 
     val latestOpenPage by androidx.compose.runtime.rememberUpdatedState(openPage)
-    val latestEditorValue by androidx.compose.runtime.rememberUpdatedState(editorValue)
     val latestEditorRevision by androidx.compose.runtime.rememberUpdatedState(editorRevision)
     val latestShowToast by androidx.compose.runtime.rememberUpdatedState(onShowToast)
 
@@ -127,6 +129,17 @@ fun PagesScreen(
                 }
             },
         )
+    }
+
+    /** Every change to an open page comes through here; [change] is what can be taken back after it. */
+    fun edit(next: TextFieldValue, change: PageChange? = null) {
+        if (next.text != editorValue.text) {
+            editorRevision += 1L
+            spokenTarget = spokenTarget?.after(editorValue.text, next.text)
+            // Taking an older change back now would also throw away what was typed since.
+            lastChange = change
+        }
+        editorValue = next
     }
 
     // Debounced sequential auto-save: avoids concurrent writes & SAF thrashing on every keystroke.
@@ -169,7 +182,8 @@ fun PagesScreen(
                 openPage = entry
                 editorValue = TextFieldValue(text, TextRange(text.length))
                 lastSavedText = text
-                beforePolish = null
+                lastChange = null
+                spokenTarget = null
             }.onFailure { err ->
                 onShowToast("Could not open page: ${err.message}")
             }
@@ -180,7 +194,8 @@ fun PagesScreen(
         appDictation.finish(coordinator)
         openPage?.let { persistNow(it, editorValue.text) }
         openPage = null
-        beforePolish = null
+        lastChange = null
+        spokenTarget = null
         refreshLibrary()
     }
 
@@ -246,18 +261,13 @@ fun PagesScreen(
             page = activePage,
             state = state,
             editorValue = editorValue,
-            canRevert = beforePolish != null,
+            lastChange = lastChange,
             polishing = polishing,
             presets = state.settings.presets,
             hasMicPermission = hasMicPermission,
             onBack = ::closeEditor,
-            onValueChange = { next ->
-                if (next.text != editorValue.text) {
-                    editorRevision += 1L
-                }
-                editorValue = next
-            },
-            onToggleVoiceAppend = {
+            onValueChange = { next -> edit(next) },
+            onToggleVoice = {
                 if (!hasMicPermission) {
                     onRequestMicPermission()
                     return@PageEditorView
@@ -267,6 +277,12 @@ fun PagesScreen(
                     coordinator.stopDictation(overrideAsNote = true)
                 } else if (currentStatus is EngineStatus.Ready) {
                     val targetPage = activePage
+                    val selection = editorValue.selection
+                    spokenTarget = SpokenTarget(
+                        selection.min,
+                        selection.max,
+                        editorValue.text.substring(selection.min, selection.max),
+                    )
                     appDictation.start(
                         coordinator,
                         callbacks = object : RecordingCallbacks {
@@ -294,10 +310,17 @@ fun PagesScreen(
                                     )
                                     return
                                 }
-                                // Append directly to current in-memory text so no typed edits are lost.
-                                val updated = appendParagraph(latestEditorValue.text, outcome.text)
-                                editorRevision += 1L
-                                editorValue = TextFieldValue(updated, TextRange(updated.length))
+                                // Into the text in memory, so no typed edits are lost. A page
+                                // closed and opened again meanwhile has no target but its end.
+                                val current = editorValue.text
+                                val target = spokenTarget ?: SpokenTarget(current.length, current.length, "")
+                                spokenTarget = null
+                                val placed = target.place(current, outcome.text)
+                                val updated = placed.applyTo(current)
+                                edit(
+                                    TextFieldValue(updated, TextRange(placed.caret)),
+                                    PageChange.Spoken(placed, current.substring(placed.start, placed.end)),
+                                )
                                 persistNow(targetPage, updated)
                             }
 
@@ -335,15 +358,13 @@ fun PagesScreen(
                                 latestShowToast("Page changed while polishing — skipped overwrite")
                                 return@onSuccess
                             }
-                            beforePolish = fullText
                             val nextText = if (hasSelection) {
                                 fullText.substring(0, sel.min) + edited + fullText.substring(sel.max)
                             } else {
                                 edited
                             }
                             val nextCursor = if (hasSelection) sel.min + edited.length else nextText.length
-                            editorRevision += 1L
-                            editorValue = TextFieldValue(nextText, TextRange(nextCursor))
+                            edit(TextFieldValue(nextText, TextRange(nextCursor)), PageChange.Polished(fullText))
                             persistNow(targetPage, nextText)
                         }.onFailure { err ->
                             latestShowToast(err.message ?: "Polish failed")
@@ -351,14 +372,22 @@ fun PagesScreen(
                     }
                 }
             },
-            onRevert = {
+            onTakeBack = {
                 if (polishing) return@PageEditorView
-                val previous = beforePolish ?: return@PageEditorView
-                beforePolish = null
-                editorRevision += 1L
-                editorValue = TextFieldValue(previous, TextRange(previous.length))
-                persistNow(activePage, previous)
-                onShowToast("Reverted to raw draft")
+                when (val change = lastChange) {
+                    null -> return@PageEditorView
+                    is PageChange.Polished -> {
+                        edit(TextFieldValue(change.previous, TextRange(change.previous.length)))
+                        onShowToast("Reverted to raw draft")
+                    }
+                    is PageChange.Spoken -> {
+                        // Selected again, so it can be spoken over again at once.
+                        val start = change.edit.start
+                        val selection = TextRange(start, start + change.replaced.length)
+                        edit(TextFieldValue(change.takenBack(editorValue.text), selection))
+                    }
+                }
+                persistNow(activePage, editorValue.text)
             },
             onOpenPolishSettings = onOpenPolishSettings,
             modifier = modifier,
@@ -565,15 +594,15 @@ private fun PageEditorView(
     page: PageEntry,
     state: YawpUiState,
     editorValue: TextFieldValue,
-    canRevert: Boolean,
+    lastChange: PageChange?,
     polishing: Boolean,
     presets: List<TransformPreset>,
     hasMicPermission: Boolean,
     onBack: () -> Unit,
     onValueChange: (TextFieldValue) -> Unit,
-    onToggleVoiceAppend: () -> Unit,
+    onToggleVoice: () -> Unit,
     onPolish: (TransformPreset) -> Unit,
-    onRevert: () -> Unit,
+    onTakeBack: () -> Unit,
     onOpenPolishSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -629,19 +658,24 @@ private fun PageEditorView(
             }
             YawpToolIconButton(
                 iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_speak,
-                description = if (isRecording) "Stop and append paragraph" else "Dictate paragraph",
+                description = if (isRecording) "Stop and add the words" else "Speak at the cursor or over the selection",
                 tint = colors.ink,
                 // Without the permission a tap still works: it asks for it.
                 enabled = (canRecord || !hasMicPermission) && !polishing,
-                onClick = onToggleVoiceAppend,
+                onClick = onToggleVoice,
             )
-            if (canRevert) {
+            if (lastChange != null) {
                 Spacer(Modifier.width(4.dp))
                 TextButton(
-                    onClick = onRevert,
+                    onClick = onTakeBack,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    Text("Revert", color = colors.warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (lastChange is PageChange.Spoken) "Undo" else "Revert",
+                        color = colors.warn,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
             Spacer(Modifier.width(4.dp))
@@ -699,7 +733,7 @@ private fun PageEditorView(
                     text = when {
                         isTranscribing -> "Writing it down"
                         state.livePreview.isNotEmpty() -> state.livePreview
-                        else -> "Listening. Tap stop to add the paragraph."
+                        else -> "Listening. Tap stop to add the words."
                     },
                     fontSize = 14.sp,
                     color = colors.ink,
@@ -755,7 +789,7 @@ private fun PageEditorView(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             Text(
-                text = if (hasSelection) "Polish will change only the selection" else "Saved as you go, as plain Markdown",
+                text = if (hasSelection) "Speak to replace the selection, or polish it" else "Saved as you go, as plain Markdown",
                 fontSize = 12.sp,
                 color = colors.dim,
                 modifier = Modifier.weight(1f),
