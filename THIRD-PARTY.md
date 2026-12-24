@@ -18,8 +18,7 @@ yawp uses the sherpa-onnx project's conversions of these models to the ONNX form
 | --- | --- | --- |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | the k2-fsa project | Apache-2.0 |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Microsoft | MIT |
-| [Albert Sans](https://github.com/usted/Albert-Sans) typeface, in both apps | The Albert Sans Project Authors | SIL Open Font License 1.1 ([text](linux/src/ui/fonts/OFL.txt)) |
-| [Newsreader](https://github.com/productiontype/Newsreader) typeface, on the website only | Production Type | SIL Open Font License 1.1 |
+| [Albert Sans](https://github.com/usted/Albert-Sans) typeface, in both apps and on the website | The Albert Sans Project Authors | SIL Open Font License 1.1 ([text](linux/src/ui/fonts/OFL.txt)) |
 
 sherpa-onnx in turn contains [kaldi-native-fbank](https://github.com/csukuangfj/kaldi-native-fbank),
 [kaldi-decoder](https://github.com/k2-fsa/kaldi-decoder), [kaldifst](https://github.com/k2-fsa/kaldifst) with OpenFst,
