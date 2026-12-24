@@ -1,6 +1,6 @@
 //! Long-form Pages: plain Markdown files in a folder you own (or your Obsidian
-//! vault), with append-by-voice and on-demand AI Polish (non-destructive, with
-//! one-click Revert to your raw spoken draft).
+//! vault), written by voice at the cursor or over a selection, with on-demand AI
+//! Polish. The last spoken passage or Polish can be taken back with one click.
 
 use std::{
     cell::{Cell, RefCell},
@@ -31,12 +31,43 @@ pub struct PagesWindow {
     current: RefCell<Option<PathBuf>>,
     /// When the open file last changed as far as this window knows.
     on_disk: Cell<Option<SystemTime>>,
-    /// Content before the most recent Polish, so the user can always revert.
-    before_polish: RefCell<Option<String>>,
+    /// The last spoken passage or Polish, until the page is edited again.
+    last_change: RefCell<Option<Change>>,
     /// Guards programmatic buffer updates from triggering redundant disk writes.
     suppress_save: RefCell<bool>,
     /// Guards async Polish completion against page switches and concurrent edits.
     polish_guard: PolishGuard,
+}
+
+/// What the button beside Polish takes back.
+enum Change {
+    /// The whole page before it was polished.
+    Polished(String),
+    /// Spoken words, and what they replaced, at a character offset.
+    Spoken {
+        start: i32,
+        inserted: String,
+        replaced: String,
+    },
+}
+
+/// Where the words being spoken will go: the cursor or selection when recording
+/// began. Marks move with the text, so typing meanwhile does not misplace them.
+pub struct Landing {
+    page: u64,
+    start: gtk::TextMark,
+    end: gtk::TextMark,
+    selected: String,
+}
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        for mark in [&self.start, &self.end] {
+            if let Some(buffer) = mark.buffer() {
+                buffer.delete_mark(mark);
+            }
+        }
+    }
 }
 
 /// Counts changes, so a reply that took seconds is applied only to the text it
@@ -151,7 +182,7 @@ impl PagesWindow {
             polish_button,
             current: RefCell::new(None),
             on_disk: Cell::new(None),
-            before_polish: RefCell::new(None),
+            last_change: RefCell::new(None),
             suppress_save: RefCell::new(false),
             polish_guard: PolishGuard::default(),
         });
@@ -170,20 +201,100 @@ impl PagesWindow {
         self.window.clone()
     }
 
-    /// Adds a voice note to the end of `path` if it is the open page, as if it
-    /// were typed there, so saving treats both alike. Returns whether it was.
-    pub fn append_if_open(&self, path: &Path, note: &str) -> bool {
+    /// Remembers the cursor or selection of the open page, for words now being spoken.
+    pub fn landing(&self) -> Option<Landing> {
+        self.current.borrow().as_ref()?;
+        let (start, end) = self.buffer.selection_bounds().unwrap_or_else(|| {
+            let cursor = self.buffer.iter_at_mark(&self.buffer.get_insert());
+            (cursor, cursor)
+        });
+        Some(Landing {
+            page: self.polish_guard.page.get(),
+            selected: self.buffer.text(&start, &end, false).into(),
+            start: self.buffer.create_mark(None, &start, false),
+            end: self.buffer.create_mark(None, &end, false),
+        })
+    }
+
+    /// Puts a voice note into `path` if it is the open page: where it was begun,
+    /// or at the end if that was not on this page. Returns whether it was open.
+    pub fn speak_if_open(&self, path: &Path, landing: Option<&Landing>, note: &str) -> bool {
         if self.current.borrow().as_deref() != Some(path) {
             return false;
         }
-        let text = self
-            .buffer
-            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false);
-        self.buffer.insert(
-            &mut self.buffer.end_iter(),
-            &pages::as_paragraph(&text, note),
-        );
+        let end_of_page = self.buffer.end_iter();
+        let (start, end) = landing
+            .filter(|landing| landing.page == self.polish_guard.page.get())
+            .map_or((end_of_page, end_of_page), |landing| {
+                let start = self.buffer.iter_at_mark(&landing.start);
+                let end = self.buffer.iter_at_mark(&landing.end);
+                // Only the very words that were selected are replaced.
+                if self.buffer.text(&start, &end, false) == landing.selected {
+                    (start, end)
+                } else {
+                    (end, end)
+                }
+            });
+        let offset = |iter: &gtk::TextIter| usize::try_from(iter.offset()).unwrap_or(0);
+        let edit = pages::place(&self.text(), offset(&start), offset(&end), note);
+        // GTK counts characters in `i32`, so offsets within the buffer always fit.
+        let at = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
+        let replaced = self.replace(at(edit.start), at(edit.end), &edit.insert);
+        self.buffer
+            .place_cursor(&self.buffer.iter_at_offset(at(edit.caret)));
+        self.offer_undo(Change::Spoken {
+            start: at(edit.start),
+            inserted: edit.insert,
+            replaced,
+        });
         true
+    }
+
+    fn text(&self) -> String {
+        self.buffer
+            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
+            .into()
+    }
+
+    /// Changes part of the page in one step, saves it and returns what was there.
+    fn replace(&self, start: i32, end: i32, with: &str) -> String {
+        let mut start = self.buffer.iter_at_offset(start);
+        let mut end = self.buffer.iter_at_offset(end);
+        let replaced = self.buffer.text(&start, &end, false).into();
+        self.polish_guard.on_buffer_changed();
+        *self.suppress_save.borrow_mut() = true;
+        self.buffer.begin_user_action();
+        self.buffer.delete(&mut start, &mut end);
+        self.buffer.insert(&mut start, with);
+        self.buffer.end_user_action();
+        *self.suppress_save.borrow_mut() = false;
+        self.save(&self.text());
+        replaced
+    }
+
+    fn take_back(&self) {
+        let Some(change) = self.last_change.take() else {
+            return;
+        };
+        self.forget_change();
+        match change {
+            Change::Polished(previous) => {
+                self.replace(0, self.buffer.char_count(), &previous);
+            }
+            Change::Spoken {
+                start,
+                inserted,
+                replaced,
+            } => {
+                let length = |text: &str| i32::try_from(text.chars().count()).unwrap_or(i32::MAX);
+                self.replace(start, start + length(&inserted), &replaced);
+                // Selected again, so it can be spoken over again at once.
+                self.buffer.select_range(
+                    &self.buffer.iter_at_offset(start + length(&replaced)),
+                    &self.buffer.iter_at_offset(start),
+                );
+            }
+        }
     }
 
     fn connect(
@@ -239,22 +350,15 @@ impl PagesWindow {
             }
             this.polish_guard.on_buffer_changed();
             // Reverting now would also throw away what was typed since.
-            this.forget_polish();
+            this.forget_change();
             this.save(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false));
         });
 
         let weak = Rc::downgrade(this);
         this.revert_button.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else { return };
-            let Some(previous) = this.before_polish.take() else {
-                return;
-            };
-            this.polish_guard.on_buffer_changed();
-            *this.suppress_save.borrow_mut() = true;
-            this.buffer.set_text(&previous);
-            *this.suppress_save.borrow_mut() = false;
-            this.save(&previous);
-            this.revert_button.set_visible(false);
+            if let Some(this) = weak.upgrade() {
+                this.take_back();
+            }
         });
 
         let weak = Rc::downgrade(this);
@@ -269,8 +373,19 @@ impl PagesWindow {
         });
     }
 
-    fn forget_polish(&self) {
-        self.before_polish.replace(None);
+    fn offer_undo(&self, change: Change) {
+        let (label, tooltip) = match change {
+            Change::Polished(_) => ("Revert", "Restore text from before the last Polish"),
+            Change::Spoken { .. } => ("Undo", "Take back what you just said"),
+        };
+        self.last_change.replace(Some(change));
+        self.revert_button.set_label(label);
+        self.revert_button.set_tooltip_text(Some(tooltip));
+        self.revert_button.set_visible(true);
+    }
+
+    fn forget_change(&self) {
+        self.last_change.replace(None);
         self.revert_button.set_visible(false);
     }
 
@@ -360,12 +475,14 @@ impl PagesWindow {
         self.polish_button.set_sensitive(true);
         self.polish_button.set_label("Polish");
         self.on_disk.set(pages::modified(path));
-        self.forget_polish();
+        self.forget_change();
         self.editor_title.set_text(title);
         self.editor_folder.set_text(folder.unwrap_or(""));
         self.editor_folder.set_visible(folder.is_some());
         *self.suppress_save.borrow_mut() = true;
         self.buffer.set_text(&content);
+        // Words spoken before the cursor is put anywhere go at the end.
+        self.buffer.place_cursor(&self.buffer.end_iter());
         *self.suppress_save.borrow_mut() = false;
         if let Some(app) = self.app.upgrade() {
             app.set_active_page(Some(path.to_owned()));
@@ -488,24 +605,9 @@ impl PagesWindow {
                 self.polish_button.set_label("Polish");
                 match result {
                     Ok(edited) => {
-                        self.polish_guard.on_buffer_changed();
-                        self.before_polish.replace(Some(ticket.snapshot.clone()));
-                        self.revert_button.set_visible(true);
-                        *self.suppress_save.borrow_mut() = true;
-                        if let Some((start_off, end_off)) = selection {
-                            let mut s = self.buffer.iter_at_offset(start_off);
-                            let mut e = self.buffer.iter_at_offset(end_off);
-                            self.buffer.delete(&mut s, &mut e);
-                            self.buffer.insert(&mut s, &edited);
-                        } else {
-                            self.buffer.set_text(&edited);
-                        }
-                        *self.suppress_save.borrow_mut() = false;
-                        let updated = self
-                            .buffer
-                            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
-                            .to_string();
-                        self.save(&updated);
+                        let (start, end) = selection.unwrap_or((0, self.buffer.char_count()));
+                        self.replace(start, end, &edited);
+                        self.offer_undo(Change::Polished(ticket.snapshot.clone()));
                     }
                     Err(e) => {
                         if let Some(app) = self.app.upgrade() {
@@ -645,15 +747,11 @@ fn build_editor_view() -> (
 
     let record_btn = gtk::Button::builder()
         .icon_name(super::MIC_ICON)
-        .tooltip_text("Record and append a paragraph to this page")
+        .tooltip_text("Speak at the cursor, or over a selection to replace it")
         .action_name("app.note")
         .build();
     record_btn.add_css_class("flat");
-    let revert_button = gtk::Button::builder()
-        .label("Revert")
-        .tooltip_text("Restore text from before the last Polish")
-        .visible(false)
-        .build();
+    let revert_button = gtk::Button::builder().visible(false).build();
     revert_button.add_css_class("flat");
     let polish_button = gtk::MenuButton::builder()
         .label("Polish")

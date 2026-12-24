@@ -4,7 +4,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -83,6 +83,10 @@ pub struct App {
     pages: RefCell<Option<Rc<ui::pages::PagesWindow>>>,
     /// Open Markdown page that receives voice notes as appended paragraphs.
     active_page: RefCell<Option<PathBuf>>,
+    /// Where the words of each dictation begun and not yet written go in a page, oldest first.
+    landings: RefCell<VecDeque<Option<ui::pages::Landing>>>,
+    /// The one for the dictation that finishes next.
+    landing: RefCell<Option<ui::pages::Landing>>,
     preferences: RefCell<Option<ui::preferences::Preferences>>,
     indicator: Option<ui::indicator::Indicator>,
     /// Problems found before the window existed, shown when it opens.
@@ -289,6 +293,8 @@ impl App {
             window: RefCell::new(None),
             pages: RefCell::new(None),
             active_page: RefCell::new(None),
+            landings: RefCell::new(VecDeque::new()),
+            landing: RefCell::new(None),
             preferences: RefCell::new(None),
             indicator: ui::indicator::Indicator::new(),
             notices: RefCell::new(notices),
@@ -595,6 +601,8 @@ impl App {
                 self.refresh_preferences();
             }
             Event::Recording => {
+                let landing = self.pages.borrow().as_ref().and_then(|w| w.landing());
+                self.landings.borrow_mut().push_back(landing);
                 self.set_status(Status::Recording);
                 self.cue(Cue::Start);
                 if let Some(indicator) = indicator {
@@ -609,7 +617,11 @@ impl App {
                     window.level(level);
                 }
             }
-            Event::Written => self.writing.set(self.writing.get().saturating_sub(1)),
+            Event::Written => {
+                self.writing.set(self.writing.get().saturating_sub(1));
+                let landing = self.landings.borrow_mut().pop_front().flatten();
+                self.landing.replace(landing);
+            }
             Event::Transcribing => {
                 self.writing.update(|n| n + 1);
                 self.set_status(Status::Transcribing);
@@ -625,6 +637,7 @@ impl App {
                 outcome,
             } => self.finished(&text, seconds, &model, outcome, about_last),
             Event::Cancelled => {
+                self.landings.borrow_mut().pop_back();
                 let writing = self.writing.get() > 0;
                 self.set_status(if writing {
                     Status::Transcribing
@@ -757,9 +770,11 @@ impl App {
                 // is active.
                 let page = self.active_page.borrow().clone();
                 let window = self.pages.borrow().clone();
+                let landing = self.landing.take();
                 if !text.is_empty()
                     && let Some(page) = page
-                    && !window.is_some_and(|window| window.append_if_open(&page, text))
+                    && !window
+                        .is_some_and(|window| window.speak_if_open(&page, landing.as_ref(), text))
                     && let Err(e) = crate::pages::append_paragraph(&page, text)
                 {
                     self.toast(&format!("Could not append to page: {e}"));

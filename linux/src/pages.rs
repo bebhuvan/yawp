@@ -200,6 +200,109 @@ pub fn as_paragraph(text: &str, note: &str) -> String {
     format!("{gap}{}\n", note.trim())
 }
 
+/// Where spoken words go in a page, in characters: `insert` takes the place of
+/// `start..end`, and the cursor is left at `caret`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub start: usize,
+    pub end: usize,
+    pub insert: String,
+    pub caret: usize,
+}
+
+/// Fits `note` into `text` over the selection `start..end`, or at the cursor
+/// when both are the same. At the end of the page, or on an empty line, it is a
+/// paragraph of its own; elsewhere it joins the sentence around it.
+/// `PageEdits.kt` follows the same rules on the phone.
+pub fn place(text: &str, start: usize, end: usize, note: &str) -> Edit {
+    let chars: Vec<char> = text.chars().collect();
+    let end = end.min(chars.len());
+    let mut start = start.min(end);
+    let mut stop = end;
+    // Space around a selection belongs to the text around it: a selected line
+    // often includes its line break, and losing that would join two paragraphs.
+    while stop > start && chars[stop - 1].is_whitespace() {
+        stop -= 1;
+    }
+    while start < stop && chars[start].is_whitespace() {
+        start += 1;
+    }
+    let (before, after) = (&chars[..start], &chars[stop..]);
+    let replacing = start < stop;
+    let note = note.trim();
+
+    if !replacing && after.iter().all(|c| c.is_whitespace()) {
+        let insert = as_paragraph(text, note);
+        return Edit {
+            start: chars.len(),
+            end: chars.len(),
+            caret: chars.len() + insert.chars().count(),
+            insert,
+        };
+    }
+
+    let rest_of_line = || after.iter().take_while(|c| **c != '\n');
+    let on_empty_line = before
+        .iter()
+        .rev()
+        .take_while(|c| **c != '\n')
+        .chain(rest_of_line())
+        .all(|c| c.is_whitespace());
+    let (lead, trail) = if replacing {
+        ("", "")
+    } else if on_empty_line {
+        let first = before.iter().all(|c| c.is_whitespace());
+        (
+            if first || before.ends_with(&['\n', '\n']) {
+                ""
+            } else {
+                "\n"
+            },
+            if after.starts_with(&['\n', '\n']) {
+                ""
+            } else if after.starts_with(&['\n']) {
+                "\n"
+            } else {
+                "\n\n"
+            },
+        )
+    } else {
+        let opens = |c: char| "([{“‘«".contains(c);
+        (
+            if before
+                .last()
+                .is_some_and(|c| !c.is_whitespace() && !opens(*c))
+            {
+                " "
+            } else {
+                ""
+            },
+            if after
+                .first()
+                .is_some_and(|c| c.is_alphanumeric() || opens(*c))
+            {
+                " "
+            } else {
+                ""
+            },
+        )
+    };
+    // The model ends every phrase with a full stop, even one in mid-sentence.
+    let sentence_goes_on = rest_of_line()
+        .find(|c| !c.is_whitespace())
+        .is_some_and(|c| c.is_lowercase() || ",;:.!?".contains(*c));
+    let note = match note.strip_suffix('.') {
+        Some(phrase) if sentence_goes_on && !phrase.ends_with('.') => phrase,
+        _ => note,
+    };
+    Edit {
+        start,
+        end: stop,
+        insert: format!("{lead}{note}{trail}"),
+        caret: start + lead.chars().count() + note.chars().count(),
+    }
+}
+
 /// Adds `note` to the end of the page at `path` and returns the page's text.
 ///
 /// # Errors
@@ -227,6 +330,65 @@ mod tests {
         assert_eq!(as_paragraph("Text", "Note."), "\n\nNote.\n");
         assert_eq!(as_paragraph("Text\n", "Note."), "\nNote.\n");
         assert_eq!(as_paragraph("Text\n\n", "Note."), "Note.\n");
+    }
+
+    /// The page after speaking `note` where `[` and `]` (or one `|`) stand in `page`,
+    /// with `|` where the cursor is left.
+    fn spoken(page: &str, note: &str) -> String {
+        let until = |marks: &str| page.chars().take_while(|c| !marks.contains(*c)).count();
+        let start = until("[|");
+        let end = if page.contains(']') {
+            until("]") - 1
+        } else {
+            start
+        };
+        let text: String = page.chars().filter(|c| !"[]|".contains(*c)).collect();
+        let edit = place(&text, start, end, note);
+        let mut chars: Vec<char> = text.chars().collect();
+        chars.splice(edit.start..edit.end, edit.insert.chars());
+        chars.insert(edit.caret, '|');
+        chars.into_iter().collect()
+    }
+
+    #[test]
+    fn words_go_where_the_cursor_is() {
+        // The end of the page is a new paragraph, as it always was.
+        assert_eq!(spoken("|", "Note."), "Note.\n|");
+        assert_eq!(spoken("One.|", "Note."), "One.\n\nNote.\n|");
+        assert_eq!(spoken("One.|\n", "Note."), "One.\n\nNote.\n|");
+        // Within a paragraph the words join it.
+        assert_eq!(spoken("One.|\n\nTwo.", "Note."), "One. Note.|\n\nTwo.");
+        assert_eq!(spoken("One.\n\n|Two.", "Note."), "One.\n\nNote.| Two.");
+        assert_eq!(spoken("One. | Two.", "Note."), "One. Note.| Two.");
+        assert_eq!(spoken("a (|) b", "Note"), "a (Note|) b");
+        assert_eq!(spoken("नमस्ते|\nx", "दुनिया"), "नमस्ते दुनिया|\nx");
+        // An empty line becomes a paragraph, apart from its neighbours.
+        assert_eq!(spoken("One.\n|\nTwo.", "Note."), "One.\n\nNote.|\n\nTwo.");
+        assert_eq!(
+            spoken("One.\n\n|\n\nTwo.", "Note."),
+            "One.\n\nNote.|\n\nTwo."
+        );
+    }
+
+    #[test]
+    fn words_spoken_over_a_selection_replace_it() {
+        assert_eq!(spoken("One. [Two.] Three.", "New."), "One. New.| Three.");
+        assert_eq!(spoken("One. [Two.]", "New."), "One. New.|");
+        assert_eq!(spoken("a **[b]** c", "New"), "a **New|** c");
+        // The line break selected with a line stays.
+        assert_eq!(
+            spoken("One.\n\n[Two.\n]\nThree.", "New."),
+            "One.\n\nNew.|\n\nThree."
+        );
+        assert_eq!(spoken("One[ ]two", "new"), "One new| two");
+    }
+
+    #[test]
+    fn a_full_stop_is_dropped_where_the_sentence_goes_on() {
+        assert_eq!(spoken("the [quick] fox", "slow red."), "the slow red| fox");
+        assert_eq!(spoken("the [fox].", "wolf."), "the wolf|.");
+        assert_eq!(spoken("the [fox] ran", "wolf..."), "the wolf...| ran");
+        assert_eq!(spoken("the [fox] Ran", "wolf."), "the wolf.| Ran");
     }
 
     #[test]
