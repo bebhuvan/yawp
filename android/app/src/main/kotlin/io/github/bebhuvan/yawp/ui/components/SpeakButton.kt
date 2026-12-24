@@ -56,8 +56,7 @@ fun speakActionOnRelease(status: EngineStatus, heldMs: Long): SpeakAction {
 }
 
 /**
- * The speak button (DECISIONS.md D55): the mark, one inked loop, on a yellow circle where the
- * thumb rests. It presses in slightly while held.
+ * The speak button (DECISIONS.md D56): a microphone on a yellow circle where the thumb rests. It presses in slightly while held.
  */
 @Composable
 fun YawpSpeakButton(
@@ -108,9 +107,9 @@ fun YawpSpeakButton(
             },
     ) {
         Image(
-            painter = painterResource(R.drawable.ic_yawp_mark),
+            painter = painterResource(R.drawable.ic_speak),
             contentDescription = null,
-            modifier = Modifier.size(size * 0.72f),
+            modifier = Modifier.size(size * 0.46f),
         )
     }
 }

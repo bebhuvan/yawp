@@ -874,3 +874,14 @@ Fixed on the way: on the phone the page of a note vanished on stopping, because 
 Rejected: rings for the sound (the owner disliked them), a looping ribbon, a bouncing "a" and growing quotation marks;
 soft orange as the accent (closer to the old coral, and duller beside ink); a yellow page in the dark, which glares; a
 letter "y" as the mark (D32). The website still has the old look, a separate piece of work.
+
+## D56. The record button wears a microphone, not the mark (amends D55)
+
+After using it the owner said the button did not look like a recording button. The loop is yawp's logo, and a logo
+does not say "press and speak". The button now has a microphone, drawn by `dist/mark.py` with the stop square's lean
+and turning into that square while yawp listens. The same goes for the small button on a page. The loop stays where
+it means yawp: the app icon, About, notifications and the floating button, which sits beside other keyboards' own
+microphones. Rejected: the round record dot, which looked like an eye on yellow, and like a choice button with a ring.
+
+The owner also found Pages awkwardly placed on the desktop, where it floated beside the name. It now stands at the
+right with search, stars and the menu, as on the phone.

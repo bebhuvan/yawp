@@ -13,7 +13,7 @@ use gtk::{gio, glib, pango};
 use yawp_core::{Dictation, Format, Query, export};
 
 use super::{
-    LOOP_ICON, STOP_ICON,
+    MIC_ICON, STOP_ICON,
     voice::{Mode, VoiceLine},
 };
 use crate::{
@@ -290,7 +290,7 @@ impl Inner {
         let (icon, label) = if recording {
             (STOP_ICON, "Stop")
         } else {
-            (LOOP_ICON, "Record a note")
+            (MIC_ICON, "Record a note")
         };
         let record = &self.desk.record;
         record.set_icon_name(icon);
@@ -604,7 +604,7 @@ impl Desk {
         words.append(&button);
         // A note is spoken into history, not typed: the shortcut is for typing.
         let record = gtk::Button::builder()
-            .icon_name(LOOP_ICON)
+            .icon_name(MIC_ICON)
             .tooltip_text("Record a note")
             .action_name("app.note")
             .valign(gtk::Align::Center)
@@ -709,7 +709,6 @@ fn header(search_bar: &gtk::SearchBar) -> Header {
     pages_btn.add_css_class("flat");
     pages_btn.add_css_class("place");
     header.pack_start(&wordmark());
-    header.pack_start(&pages_btn);
 
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
@@ -755,6 +754,8 @@ fn header(search_bar: &gtk::SearchBar) -> Header {
         .bidirectional()
         .build();
     header.pack_end(&search_toggle);
+    // With the other places to go, not beside the name, where it read as part of it.
+    header.pack_end(&pages_btn);
     Header {
         bar: header,
         starred_only,

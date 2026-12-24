@@ -644,7 +644,7 @@ fn build_editor_view() -> (
     ed_bar.set_title_widget(Some(&title_box));
 
     let record_btn = gtk::Button::builder()
-        .icon_name("audio-input-microphone-symbolic")
+        .icon_name(super::MIC_ICON)
         .tooltip_text("Record and append a paragraph to this page")
         .action_name("app.note")
         .build();

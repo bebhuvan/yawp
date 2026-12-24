@@ -61,7 +61,7 @@ toolbarview > .top-bar { box-shadow: none; transition: background-color 320ms ea
 window.heard toolbarview > .top-bar { background-color: @yawp_heard; color: @yawp_heard_ink; }
 .wordmark { font-size: 24px; font-weight: 700; letter-spacing: -0.05em; margin-right: 12px; }
 .wordmark .shout { transform: translateY(-2px) rotate(-12deg); margin: 0 0 0 -2px; }
-headerbar button.place { font-weight: 500; font-size: 15px; border-radius: 99px; padding: 0 12px; }
+headerbar button.place { font-weight: 500; font-size: 15px; min-height: 36px; border-radius: 99px; padding: 0 12px; }
 
 headerbar button.tool, headerbar menubutton.tool > button {
   min-width: 36px;
@@ -135,7 +135,7 @@ button.record {
   background: @yawp_sun;
   color: @yawp_on_sun;
   box-shadow: none;
-  -gtk-icon-size: 52px;
+  -gtk-icon-size: 42px;
   transition: background-color 200ms ease-out, color 200ms ease-out, transform 120ms ease-out;
 }
 button.record:hover { background: @yawp_star; }

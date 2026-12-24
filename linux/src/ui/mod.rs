@@ -38,16 +38,16 @@ fn load_fonts() {
 }
 
 /// The app icon, so About shows it even when yawp runs without being
-/// installed, and the two marks the record button wears.
+/// installed, and the two signs the record button wears.
 const ICONS: [(&str, &[u8]); 3] = [
     (
         crate::app::APP_ID,
         include_bytes!("../../../dist/io.github.bebhuvan.Yawp.svg"),
     ),
-    (LOOP_ICON, include_bytes!("icons/yawp-loop-symbolic.svg")),
+    (MIC_ICON, include_bytes!("icons/yawp-mic-symbolic.svg")),
     (STOP_ICON, include_bytes!("icons/yawp-stop-symbolic.svg")),
 ];
-pub const LOOP_ICON: &str = "yawp-loop-symbolic";
+pub const MIC_ICON: &str = "yawp-mic-symbolic";
 pub const STOP_ICON: &str = "yawp-stop-symbolic";
 
 /// Puts the bundled icons where this process's icon theme looks, after the

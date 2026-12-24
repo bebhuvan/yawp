@@ -628,7 +628,7 @@ private fun PageEditorView(
                 }
             }
             YawpToolIconButton(
-                iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_yawp_mark,
+                iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_speak,
                 description = if (isRecording) "Stop and append paragraph" else "Dictate paragraph",
                 tint = colors.ink,
                 // Without the permission a tap still works: it asks for it.
@@ -726,7 +726,7 @@ private fun PageEditorView(
             ) {
                 if (editorValue.text.isEmpty()) {
                     Text(
-                        text = "Write, or tap the loop above and talk.",
+                        text = "Write, or tap the microphone above and talk.",
                         fontSize = 17.sp,
                         lineHeight = 28.sp,
                         color = colors.dim.copy(alpha = 0.7f),
