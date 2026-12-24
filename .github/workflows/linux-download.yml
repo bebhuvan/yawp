@@ -47,6 +47,7 @@ jobs:
         include:
           # The newest images on purpose: that is what people have. The first list is what
           # README.md tells them to install; the second is only what the test needs.
+          # Arch's sway asks for a scheduling privilege that a container refuses, so that is taken off.
           - system: debian
             image: debian:trixie-slim
             install: >-
@@ -59,6 +60,7 @@ jobs:
               pacman -Syu --noconfirm --needed
               pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
               sway grim jq
+              && setcap -r /usr/bin/sway
     container: ${{ matrix.image }}
     steps:
       - run: ${{ matrix.install }}
