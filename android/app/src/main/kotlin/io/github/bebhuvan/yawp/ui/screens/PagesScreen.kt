@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -23,8 +25,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -33,18 +36,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -53,10 +65,7 @@ import io.github.bebhuvan.yawp.AppDictation
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.data.PageChange
 import io.github.bebhuvan.yawp.data.PageEntry
-import io.github.bebhuvan.yawp.data.PagesRepository
-import io.github.bebhuvan.yawp.data.SpokenTarget
 import io.github.bebhuvan.yawp.data.TransformPreset
-import io.github.bebhuvan.yawp.data.appendParagraph
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
@@ -66,7 +75,6 @@ import io.github.bebhuvan.yawp.ui.components.VoiceLine
 import io.github.bebhuvan.yawp.ui.components.VoiceMode
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpHairline
-import io.github.bebhuvan.yawp.ui.components.YawpInkButton
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import io.github.bebhuvan.yawp.ui.components.YawpPillShape
 import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
@@ -75,11 +83,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
-import java.time.LocalDate
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Long-form plain-Markdown Pages (Library <-> Editor), written by voice at the cursor or over a
@@ -89,305 +93,79 @@ import kotlinx.coroutines.withContext
 fun PagesScreen(
     state: YawpUiState,
     coordinator: YawpEngineCoordinator,
+    pages: PagesState,
     appDictation: AppDictation,
     hasMicPermission: Boolean,
     onRequestMicPermission: () -> Unit,
     onOpenPolishSettings: () -> Unit,
-    onShowToast: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
-    val repo: PagesRepository = remember(state.settings.pagesTreeUri) {
-        coordinator.pagesRepository()
-    }
+    LaunchedEffect(Unit) { pages.refresh() }
 
-    var pages by remember { mutableStateOf<List<PageEntry>>(emptyList()) }
-    var openPage by remember { mutableStateOf<PageEntry?>(null) }
-    var editorValue by remember { mutableStateOf(TextFieldValue("")) }
-    var editorRevision by remember(openPage?.id) { androidx.compose.runtime.mutableLongStateOf(0L) }
-    var lastSavedText by remember { mutableStateOf("") }
-    var lastChange by remember { mutableStateOf<PageChange?>(null) }
-    var spokenTarget by remember { mutableStateOf<SpokenTarget?>(null) }
-    var polishing by remember { mutableStateOf(false) }
-
-    val latestOpenPage by androidx.compose.runtime.rememberUpdatedState(openPage)
-    val latestEditorRevision by androidx.compose.runtime.rememberUpdatedState(editorRevision)
-    val latestShowToast by androidx.compose.runtime.rememberUpdatedState(onShowToast)
-
-    fun persistNow(entry: PageEntry, text: String) {
-        if (text == lastSavedText) return
-        coordinator.runPageIo(
-            action = { runCatching { repo.write(entry, text) } },
-            onDone = { result ->
-                result.onSuccess {
-                    if (latestOpenPage?.id == entry.id) {
-                        lastSavedText = text
-                    }
-                }.onFailure { err ->
-                    coordinator.emitToast("Couldn't save page: ${err.message}")
-                }
-            },
-        )
-    }
-
-    /** Every change to an open page comes through here; [change] is what can be taken back after it. */
-    fun edit(next: TextFieldValue, change: PageChange? = null) {
-        if (next.text != editorValue.text) {
-            editorRevision += 1L
-            spokenTarget = spokenTarget?.after(editorValue.text, next.text)
-            // Taking an older change back now would also throw away what was typed since.
-            lastChange = change
-        }
-        editorValue = next
-    }
-
-    // Debounced sequential auto-save: avoids concurrent writes & SAF thrashing on every keystroke.
-    LaunchedEffect(openPage?.id, editorValue.text) {
-        val entry = openPage ?: return@LaunchedEffect
-        val text = editorValue.text
-        if (text == lastSavedText) return@LaunchedEffect
+    // Saved a moment after the typing stops, not at every key.
+    val page = pages.open
+    LaunchedEffect(page, pages.text.text) {
         delay(450)
-        persistNow(entry, text)
+        pages.save()
+    }
+    DisposableEffect(Unit) {
+        onDispose { pages.save() }
     }
 
-    DisposableEffect(openPage?.id) {
-        onDispose {
-            val entry = openPage
-            val text = editorValue.text
-            if (entry != null && text != lastSavedText) {
-                persistNow(entry, text)
-            }
-        }
-    }
-
-    fun refreshLibrary() {
-        scope.launch {
-            withContext(Dispatchers.IO) { runCatching { repo.list() } }
-                .onSuccess { pages = it }
-                .onFailure { latestShowToast("Couldn't read your pages: ${it.message}") }
-        }
-    }
-
-    LaunchedEffect(repo) {
-        refreshLibrary()
-    }
-
-    fun openEntry(entry: PageEntry) {
-        scope.launch {
-            val content = withContext(Dispatchers.IO) {
-                runCatching { repo.read(entry) }
-            }
-            content.onSuccess { text ->
-                openPage = entry
-                editorValue = TextFieldValue(text, TextRange(text.length))
-                lastSavedText = text
-                lastChange = null
-                spokenTarget = null
-            }.onFailure { err ->
-                onShowToast("Could not open page: ${err.message}")
-            }
-        }
-    }
-
-    fun closeEditor() {
+    fun leavePage() {
         appDictation.finish(coordinator)
-        openPage?.let { persistNow(it, editorValue.text) }
-        openPage = null
-        lastChange = null
-        spokenTarget = null
-        refreshLibrary()
+        val home = pages.fromHome
+        pages.close()
+        if (home) onBack()
     }
 
-    BackHandler(enabled = openPage != null) {
-        closeEditor()
-    }
+    BackHandler(enabled = page != null) { leavePage() }
 
-    val activePage = openPage
-    if (activePage == null) {
+    if (page == null) {
         PagesLibraryView(
-            pages = pages,
-            locationLabel = repo.displayLocation(),
+            state = pages,
+            locationLabel = remember(state.settings.pagesTreeUri) { coordinator.pagesRepository().displayLocation() },
             onBack = onBack,
             onOpenPolishSettings = onOpenPolishSettings,
-            onOpenTodayJournal = {
-                scope.launch {
-                    val today = LocalDate.now().toString()
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { repo.todayJournal(today) }
-                    }
-                    result.onSuccess { openEntry(it) }
-                        .onFailure { onShowToast("Could not open journal: ${it.message}") }
-                }
-            },
-            onCreatePage = { folder, title ->
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching {
-                            val cleanTitle = title.trim()
-                            repo.createOrOpen(
-                                folder = folder.trim().ifEmpty { null },
-                                title = cleanTitle,
-                                initialContent = "# $cleanTitle\n\n",
-                            )
-                        }
-                    }
-                    result.onSuccess { entry ->
-                        refreshLibrary()
-                        openEntry(entry)
-                    }.onFailure { err ->
-                        onShowToast("Could not create page: ${err.message}")
-                    }
-                }
-            },
-            onOpenPage = ::openEntry,
-            onDeletePage = { entry ->
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { repo.delete(entry) }
-                    }
-                    result.onSuccess {
-                        refreshLibrary()
-                        onShowToast("Page deleted")
-                    }.onFailure { err ->
-                        onShowToast("Could not delete page: ${err.message}")
-                    }
-                }
-            },
             modifier = modifier,
         )
     } else {
         PageEditorView(
-            page = activePage,
+            pages = pages,
+            folder = page.entry?.folder,
             state = state,
-            editorValue = editorValue,
-            lastChange = lastChange,
-            polishing = polishing,
             presets = state.settings.presets,
             hasMicPermission = hasMicPermission,
-            onBack = ::closeEditor,
-            onValueChange = { next -> edit(next) },
+            onBack = ::leavePage,
             onToggleVoice = {
                 if (!hasMicPermission) {
                     onRequestMicPermission()
                     return@PageEditorView
                 }
-                val currentStatus = coordinator.state.value.status
-                if (currentStatus is EngineStatus.Recording || currentStatus is EngineStatus.Starting) {
+                val status = coordinator.state.value.status
+                if (status is EngineStatus.Recording || status is EngineStatus.Starting) {
                     coordinator.stopDictation(overrideAsNote = true)
-                } else if (currentStatus is EngineStatus.Ready) {
-                    val targetPage = activePage
-                    val selection = editorValue.selection
-                    spokenTarget = SpokenTarget(
-                        selection.min,
-                        selection.max,
-                        editorValue.text.substring(selection.min, selection.max),
-                    )
+                } else if (status is EngineStatus.Ready) {
+                    val put = pages.listen()
                     appDictation.start(
                         coordinator,
+                        forPage = true,
                         callbacks = object : RecordingCallbacks {
                             override fun onLivePreview(token: Long, previewText: String) = Unit
                             override fun onFinished(token: Long, outcome: DictationOutcome) {
                                 if (outcome.text.isEmpty()) {
-                                    latestShowToast("Nothing came through")
-                                    return
+                                    coordinator.emitToast("Nothing came through")
+                                } else {
+                                    put(outcome)
                                 }
-                                if (latestOpenPage?.id != targetPage.id) {
-                                    coordinator.runPageIo(
-                                        action = {
-                                            runCatching {
-                                                val updated = appendParagraph(repo.read(targetPage), outcome.text)
-                                                repo.write(targetPage, updated)
-                                            }
-                                        },
-                                        onDone = { res ->
-                                            res.onSuccess {
-                                                coordinator.emitToast("Appended to ${targetPage.title}")
-                                            }.onFailure { err ->
-                                                coordinator.emitToast("Couldn't save page: ${err.message}")
-                                            }
-                                        },
-                                    )
-                                    return
-                                }
-                                // Into the text in memory, so no typed edits are lost. A page
-                                // closed and opened again meanwhile has no target but its end.
-                                val current = editorValue.text
-                                val target = spokenTarget ?: SpokenTarget(current.length, current.length, "")
-                                spokenTarget = null
-                                val placed = target.place(current, outcome.text)
-                                val updated = placed.applyTo(current)
-                                edit(
-                                    TextFieldValue(updated, TextRange(placed.caret)),
-                                    PageChange.Spoken(placed, current.substring(placed.start, placed.end)),
-                                )
-                                persistNow(targetPage, updated)
                             }
 
                             override fun onCancelled(token: Long) = Unit
-                            override fun onFailed(token: Long, reason: String) {
-                                onShowToast(reason)
-                            }
+                            override fun onFailed(token: Long, reason: String) = coordinator.emitToast(reason)
                         },
                     )
                 }
-            },
-            onPolish = { preset ->
-                val fullText = editorValue.text
-                val sel = editorValue.selection
-                val hasSelection = !sel.collapsed && sel.min >= 0 && sel.max <= fullText.length
-                val targetText = if (hasSelection) {
-                    fullText.substring(sel.min, sel.max)
-                } else {
-                    fullText
-                }
-                if (targetText.trim().isEmpty()) {
-                    onShowToast("Nothing to polish yet")
-                    return@PageEditorView
-                }
-                val startRevision = editorRevision
-                val targetPage = activePage
-                polishing = true
-                coordinator.polishText(preset.instruction, targetText) { result ->
-                    scope.launch {
-                        polishing = false
-                        result.onSuccess { edited ->
-                            if (latestOpenPage?.id != targetPage.id ||
-                                latestEditorRevision != startRevision
-                            ) {
-                                latestShowToast("Page changed while polishing — skipped overwrite")
-                                return@onSuccess
-                            }
-                            val nextText = if (hasSelection) {
-                                fullText.substring(0, sel.min) + edited + fullText.substring(sel.max)
-                            } else {
-                                edited
-                            }
-                            val nextCursor = if (hasSelection) sel.min + edited.length else nextText.length
-                            edit(TextFieldValue(nextText, TextRange(nextCursor)), PageChange.Polished(fullText))
-                            persistNow(targetPage, nextText)
-                        }.onFailure { err ->
-                            latestShowToast(err.message ?: "Polish failed")
-                        }
-                    }
-                }
-            },
-            onTakeBack = {
-                if (polishing) return@PageEditorView
-                when (val change = lastChange) {
-                    null -> return@PageEditorView
-                    is PageChange.Polished -> {
-                        edit(TextFieldValue(change.previous, TextRange(change.previous.length)))
-                        onShowToast("Reverted to raw draft")
-                    }
-                    is PageChange.Spoken -> {
-                        // Selected again, so it can be spoken over again at once.
-                        val start = change.edit.start
-                        val selection = TextRange(start, start + change.replaced.length)
-                        edit(TextFieldValue(change.takenBack(editorValue.text), selection))
-                    }
-                }
-                persistNow(activePage, editorValue.text)
             },
             onOpenPolishSettings = onOpenPolishSettings,
             modifier = modifier,
@@ -397,19 +175,15 @@ fun PagesScreen(
 
 @Composable
 private fun PagesLibraryView(
-    pages: List<PageEntry>,
+    state: PagesState,
     locationLabel: String,
     onBack: () -> Unit,
     onOpenPolishSettings: () -> Unit,
-    onOpenTodayJournal: () -> Unit,
-    onCreatePage: (folder: String, title: String) -> Unit,
-    onOpenPage: (PageEntry) -> Unit,
-    onDeletePage: (PageEntry) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
+    val pages = state.pages
     var selectedFolder by remember { mutableStateOf<String?>(null) }
-    var newPageDialogOpen by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<PageEntry?>(null) }
 
     val folders = remember(pages) {
@@ -427,7 +201,7 @@ private fun PagesLibraryView(
         YawpPageHeader(
             title = "Pages",
             onBack = onBack,
-            action = { YawpTextButton(text = "New page", onClick = { newPageDialogOpen = true }, fontSize = 15.sp) },
+            action = { YawpTextButton(text = "New page", onClick = state::startNew, fontSize = 15.sp) },
         )
 
         Box(
@@ -449,7 +223,7 @@ private fun PagesLibraryView(
                         ) {
                             YawpSoftButton(
                                 text = "Today's journal",
-                                onClick = onOpenTodayJournal,
+                                onClick = state::openToday,
                             )
                         }
                         Spacer(Modifier.height(10.dp))
@@ -512,10 +286,12 @@ private fun PagesLibraryView(
                     }
                 } else {
                     items(visiblePages, key = { it.id }) { page ->
+                        LaunchedEffect(page) { state.readWords(page) }
+                        val preview = state.previewOf(page)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onOpenPage(page) },
+                                .clickable { state.openPage(page) },
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -531,14 +307,19 @@ private fun PagesLibraryView(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Spacer(Modifier.height(2.dp))
-                                    val meta = buildString {
-                                        append(page.folder ?: "Root")
-                                        if (page.modifiedEpochSeconds > 0L) {
-                                            append(" · ")
-                                            append(Formatters.unfinishedTime(page.modifiedEpochSeconds))
-                                        }
+                                    if (preview.isNotEmpty()) {
+                                        Text(
+                                            text = preview,
+                                            fontSize = 14.5.sp,
+                                            color = colors.dim,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
+                                    Spacer(Modifier.height(2.dp))
+                                    val written = page.modifiedEpochSeconds.takeIf { it > 0L }
+                                    val meta = listOfNotNull(page.folder, written?.let { Formatters.unfinishedTime(it) })
+                                        .joinToString(" · ")
                                     Text(
                                         text = meta,
                                         style = TextStyle(
@@ -563,26 +344,16 @@ private fun PagesLibraryView(
         }
     }
 
-    if (newPageDialogOpen) {
-        NewPageDialog(
-            onCreate = { folder, title ->
-                newPageDialogOpen = false
-                onCreatePage(folder, title)
-            },
-            onDismiss = { newPageDialogOpen = false },
-        )
-    }
-
     val toDelete = pendingDelete
     if (toDelete != null) {
         YawpConfirmDialog(
             title = "Delete \"${toDelete.title}\"?",
-            body = "This removes the Markdown file from your Pages folder.",
+            body = "This deletes its file for good.",
             confirmLabel = "Delete",
             destructive = true,
             onConfirm = {
                 pendingDelete = null
-                onDeletePage(toDelete)
+                state.delete(toDelete)
             },
             onDismiss = { pendingDelete = null },
         )
@@ -591,23 +362,28 @@ private fun PagesLibraryView(
 
 @Composable
 private fun PageEditorView(
-    page: PageEntry,
+    pages: PagesState,
+    folder: String?,
     state: YawpUiState,
-    editorValue: TextFieldValue,
-    lastChange: PageChange?,
-    polishing: Boolean,
     presets: List<TransformPreset>,
     hasMicPermission: Boolean,
     onBack: () -> Unit,
-    onValueChange: (TextFieldValue) -> Unit,
     onToggleVoice: () -> Unit,
-    onPolish: (TransformPreset) -> Unit,
-    onTakeBack: () -> Unit,
     onOpenPolishSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
     var polishMenuOpen by remember { mutableStateOf(false) }
+    val editorValue = pages.text
+    val lastChange = pages.lastChange
+    val polishing = pages.polishing
+    val titleFocus = remember { FocusRequester() }
+    val textFocus = remember { FocusRequester() }
+
+    // A new page starts at its name, and the keyboard's Next goes on to the text.
+    LaunchedEffect(pages.open) {
+        if (pages.isNew) titleFocus.requestFocus()
+    }
 
     val isRecording = state.status is EngineStatus.Recording
     val isTranscribing = state.status is EngineStatus.Transcribing
@@ -638,24 +414,14 @@ private fun PageEditorView(
                 onClick = onBack,
             )
             Spacer(Modifier.width(6.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = page.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!page.folder.isNullOrBlank()) {
-                    Text(
-                        text = page.folder,
-                        fontSize = 11.5.sp,
-                        color = colors.dim,
-                        maxLines = 1,
-                    )
-                }
-            }
+            Text(
+                text = folder.orEmpty(),
+                fontSize = 13.5.sp,
+                color = colors.dim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             YawpToolIconButton(
                 iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_speak,
                 description = if (isRecording) "Stop and add the words" else "Speak at the cursor or over the selection",
@@ -667,7 +433,7 @@ private fun PageEditorView(
             if (lastChange != null) {
                 Spacer(Modifier.width(4.dp))
                 TextButton(
-                    onClick = onTakeBack,
+                    onClick = pages::takeBack,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -697,7 +463,7 @@ private fun PageEditorView(
                             text = { Text(preset.name, color = colors.ink, fontSize = 14.sp) },
                             onClick = {
                                 polishMenuOpen = false
-                                onPolish(preset)
+                                pages.polish(preset)
                             },
                         )
                     }
@@ -744,39 +510,104 @@ private fun PageEditorView(
             }
         }
 
-        // The Markdown editor
-        Box(
+        // The name, then the Markdown text.
+        BoxWithConstraints(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            Box(
+            // The text reaches down to the bottom, so a tap anywhere below it goes on writing.
+            val roomForText = (maxHeight - 100.dp).coerceAtLeast(0.dp)
+            val scroll = rememberScrollState()
+            val margin = with(LocalDensity.current) { 18.dp.roundToPx() }
+            var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            var textTop by remember { mutableIntStateOf(0) }
+            var writing by remember { mutableStateOf(false) }
+
+            // The page scrolls, not the text field, so keeping the cursor in sight is left to us:
+            // while typing, when words are spoken in, and when the keyboard comes up.
+            LaunchedEffect(layout, editorValue.selection, scroll.viewportSize, writing) {
+                val laidOut = layout?.takeIf { it.layoutInput.text.text == editorValue.text } ?: return@LaunchedEffect
+                if (!writing && lastChange == null) return@LaunchedEffect
+                val cursor = laidOut.getCursorRect(editorValue.selection.end)
+                val top = textTop + cursor.top.toInt() - margin
+                val bottom = textTop + cursor.bottom.toInt() + margin
+                if (bottom > scroll.value + scroll.viewportSize) {
+                    scroll.scrollTo(bottom - scroll.viewportSize)
+                } else if (top < scroll.value) {
+                    scroll.scrollTo(top)
+                }
+            }
+            Column(
                 modifier = Modifier
                     .widthIn(max = 700.dp)
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 22.dp),
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 22.dp, vertical = 18.dp),
             ) {
-                if (editorValue.text.isEmpty()) {
-                    Text(
-                        text = "Write, or tap the microphone above and talk.",
-                        fontSize = 17.sp,
-                        lineHeight = 28.sp,
-                        color = colors.dim.copy(alpha = 0.7f),
-                    )
-                }
+                val titleStyle = TextStyle(
+                    fontFamily = AlbertSans,
+                    fontSize = 27.sp,
+                    lineHeight = 34.sp,
+                    letterSpacing = (-0.03).em,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.ink,
+                )
+                BasicTextField(
+                    value = pages.title,
+                    onValueChange = { pages.title = it },
+                    singleLine = true,
+                    cursorBrush = SolidColor(colors.ink),
+                    textStyle = titleStyle,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(onNext = { textFocus.requestFocus() }),
+                    decorationBox = { field ->
+                        if (pages.title.isEmpty()) {
+                            Text("Untitled", style = titleStyle, color = colors.dim.copy(alpha = 0.7f))
+                        }
+                        field()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(titleFocus)
+                        .onFocusChanged { if (!it.isFocused) pages.save() }
+                        .semantics { contentDescription = "Page title" },
+                )
+                Spacer(Modifier.height(14.dp))
+                val textStyle = TextStyle(
+                    fontFamily = AlbertSans,
+                    fontSize = 17.sp,
+                    lineHeight = 28.sp,
+                    color = colors.ink,
+                )
                 BasicTextField(
                     value = editorValue,
-                    onValueChange = onValueChange,
+                    onValueChange = { pages.edit(it) },
+                    onTextLayout = { layout = it },
                     cursorBrush = SolidColor(colors.ink),
-                    textStyle = TextStyle(
-                        fontFamily = AlbertSans,
-                        fontSize = 17.sp,
-                        lineHeight = 28.sp,
-                        color = colors.ink,
-                    ),
-                    modifier = Modifier.fillMaxSize(),
+                    textStyle = textStyle,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    decorationBox = { field ->
+                        if (editorValue.text.isEmpty()) {
+                            Text(
+                                "Write, or tap the microphone above and talk.",
+                                style = textStyle,
+                                color = colors.dim.copy(alpha = 0.7f),
+                            )
+                        }
+                        field()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = roomForText)
+                        .onPlaced { textTop = it.positionInParent().y.toInt() + margin }
+                        .focusRequester(textFocus)
+                        .onFocusChanged { writing = it.isFocused }
+                        .semantics { contentDescription = "Page text" },
                 )
             }
         }
@@ -827,93 +658,5 @@ private fun FolderChip(
             fontWeight = FontWeight.Medium,
             color = if (selected) colors.onSun else colors.ink,
         )
-    }
-}
-
-@Composable
-private fun NewPageDialog(
-    onCreate: (folder: String, title: String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    var folder by remember { mutableStateOf("") }
-    var title by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.dialog,
-        title = {
-            Text(
-                text = "New page",
-                fontSize = 22.sp,
-                color = colors.ink,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Saved as a plain Markdown file in your Pages folder.",
-                    fontSize = 13.5.sp,
-                    color = colors.dim,
-                )
-                DialogHairlineInput(
-                    label = "Folder (optional)",
-                    value = folder,
-                    placeholder = "Journal, Blog, Book…",
-                    onValueChange = { folder = it },
-                )
-                DialogHairlineInput(
-                    label = "Title",
-                    value = title,
-                    placeholder = "Chapter 1",
-                    onValueChange = { title = it },
-                )
-            }
-        },
-        confirmButton = {
-            YawpInkButton(
-                text = "Create",
-                enabled = title.trim().isNotEmpty(),
-                onClick = { onCreate(folder, title) },
-            )
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.dim, fontWeight = FontWeight.SemiBold)
-            }
-        },
-    )
-}
-
-@Composable
-private fun DialogHairlineInput(
-    label: String,
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit,
-) {
-    val colors = LocalYawpColors.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(label, fontSize = 12.sp, color = colors.dim)
-        Spacer(Modifier.height(4.dp))
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp),
-        ) {
-            if (value.isEmpty()) {
-                Text(placeholder, fontSize = 14.5.sp, color = colors.dim.copy(alpha = 0.6f))
-            }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                cursorBrush = SolidColor(colors.ink),
-                textStyle = TextStyle(fontFamily = AlbertSans, fontSize = 15.sp, color = colors.ink),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        YawpHairline()
     }
 }

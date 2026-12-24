@@ -190,6 +190,7 @@ class YawpEngineCoordinator(private val context: Context) {
     private class ActiveSession(
         val token: Long = SessionGate.NONE,
         val isNote: Boolean,
+        val forPage: Boolean = false,
         /** Spoken into a password or no-learning field: typed there and kept nowhere. */
         val private: Boolean = false,
         val callbacks: RecordingCallbacks,
@@ -280,9 +281,11 @@ class YawpEngineCoordinator(private val context: Context) {
      * Starts listening and returns the token that stops or cancels this dictation, or null when
      * another one is under way; then nothing happens and no callback comes. A [private] dictation
      * is typed and kept nowhere: no history, no recording on disk, nothing sent to Auto-clean.
+     * One [forPage] is not kept in history either, as the caller puts it into the page.
      */
     fun startDictation(
         isNote: Boolean,
+        forPage: Boolean = false,
         private: Boolean = false,
         callbacks: RecordingCallbacks,
     ): Long? {
@@ -305,11 +308,17 @@ class YawpEngineCoordinator(private val context: Context) {
                 it
             }
         }
-        worker.execute { openMicrophone(token, isNote, private, callbacks) }
+        worker.execute { openMicrophone(token, isNote, forPage, private, callbacks) }
         return token
     }
 
-    private fun openMicrophone(token: Long, isNote: Boolean, private: Boolean, callbacks: RecordingCallbacks) {
+    private fun openMicrophone(
+        token: Long,
+        isNote: Boolean,
+        forPage: Boolean,
+        private: Boolean,
+        callbacks: RecordingCallbacks,
+    ) {
         if (!gate.isLive(token)) {
             endStart(token)
             onMain { callbacks.onCancelled(token) }
@@ -337,7 +346,7 @@ class YawpEngineCoordinator(private val context: Context) {
                 unfinishedStore.startSpool(System.currentTimeMillis() / 1000L)
             }
         }
-        val session = ActiveSession(token, isNote, private, callbacks, spool)
+        val session = ActiveSession(token, isNote, forPage, private, callbacks, spool)
         activeSession = session
         val settings = _state.value.settings
         if (!private && autoCleans(settings)) {
@@ -535,7 +544,7 @@ class YawpEngineCoordinator(private val context: Context) {
             val cleaned = session.early?.finish(local) ?: Cleaned(local)
             val displayText = cleaned.text.trim()
             val typingText = TextProcessor.forTyping(cleaned.text)
-            val saves = goesIntoHistory(displayText, session.private, isNote, currentSettings.keep)
+            val saves = goesIntoHistory(displayText, session.private, isNote, currentSettings.keep, session.forPage)
 
             val outcome = DictationOutcome(
                 text = displayText,
@@ -861,6 +870,17 @@ class YawpEngineCoordinator(private val context: Context) {
         return target
     }
 
+    /** Keeps words meant for a page that could not take them. */
+    fun keepInHistory(outcome: DictationOutcome) {
+        settingsExecutor.execute {
+            orWarn("Couldn't save to history", Unit) {
+                val nowSec = System.currentTimeMillis() / 1000L
+                historyStore.add(nowSec, outcome.seconds, outcome.model, outcome.text, starred = outcome.isNote)
+                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+            }
+        }
+    }
+
     fun restoreHistory(item: Dictation) {
         settingsExecutor.execute {
             orWarn("Couldn't bring that dictation back", Unit) {
@@ -1150,9 +1170,10 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    fun runPageIo(action: () -> Result<Unit>, onDone: (Result<Unit>) -> Unit = {}) {
+    /** Runs [action] on the thread every page is read and written on, one after another. */
+    fun <T> pageIo(action: () -> T, onDone: (Result<T>) -> Unit) {
         pageIoExecutor.execute {
-            val result = runCatching { action().getOrThrow() }
+            val result = runCatching(action)
             onMain { onDone(result) }
         }
     }

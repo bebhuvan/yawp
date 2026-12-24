@@ -22,7 +22,13 @@ interface PagesRepository {
     fun list(): List<PageEntry>
     fun read(page: PageEntry): String
     fun write(page: PageEntry, content: String)
-    fun createOrOpen(folder: String?, title: String, initialContent: String? = null): PageEntry
+    fun createOrOpen(folder: String?, title: String): PageEntry
+
+    /** A new, empty page; if [title] is taken it gets a number after it. */
+    fun create(folder: String?, title: String): PageEntry
+
+    /** [page] under the name [title], or that with a number after it if another page has it. */
+    fun rename(page: PageEntry, title: String): PageEntry
     fun todayJournal(dateIso: String): PageEntry = createOrOpen("Journal", dateIso)
     fun delete(page: PageEntry)
 }
@@ -30,6 +36,45 @@ interface PagesRepository {
 /** [text] with [paragraph] as a new Markdown paragraph at its end. */
 fun appendParagraph(text: String, paragraph: String): String =
     if (text.isBlank()) "${paragraph.trim()}\n" else "${text.trimEnd()}\n\n${paragraph.trim()}\n"
+
+/** The first words of a page to show under its [title]; a heading that repeats the title is passed over. */
+fun previewOf(text: String, title: String): String {
+    val body = if (text.startsWith("---\n")) text.substringAfter("\n---\n", text) else text
+    return body.lineSequence()
+        .map { it.trimStart('#', '>', '-', '*', ' ', '\t').trim() }
+        .firstOrNull { it.isNotEmpty() && it != title }
+        .orEmpty()
+}
+
+/** Names for pages, by the same rules as `linux/src/pages.rs`. */
+object PageName {
+    const val UNTITLED = "Untitled"
+
+    /** File systems allow 255 bytes, and a number and ".md" may follow. */
+    private const val MAX_BYTES = 200
+
+    /** [typed] as a name a file can have; null when nothing is left of it. */
+    fun fromTyped(typed: String): String? {
+        var name = typed.map { if (it == '/' || it == '\\') '-' else it }
+            .filterNot(Char::isISOControl)
+            .joinToString("")
+        while (name.toByteArray(Charsets.UTF_8).size > MAX_BYTES) {
+            // Never half of an emoji.
+            name = name.dropLast(if (name.last().isLowSurrogate()) 2 else 1)
+        }
+        return name.trimStart { it == '.' || it.isWhitespace() }.trimEnd().ifEmpty { null }
+    }
+
+    /** Whether yawp gave the name: "Untitled", "Untitled 2" and so on. */
+    fun isUntitled(title: String): Boolean = Regex("$UNTITLED( [0-9]+)?").matches(title)
+
+    /** [title], with a number after it if it is among [taken]. Phone storage ignores case. */
+    fun free(title: String, taken: Collection<String>): String {
+        fun isTaken(name: String) = taken.any { it.equals("$name.md", ignoreCase = true) }
+        if (!isTaken(title)) return title
+        return generateSequence(2) { it + 1 }.map { "$title $it" }.first { !isTaken(it) }
+    }
+}
 
 object PageNameValidator {
     fun cleanSegment(raw: String): String {
@@ -86,14 +131,27 @@ class FilePagesRepository(private val root: File) : PagesRepository {
         AtomicFileOps.replaceAtomically(file, content.toByteArray(Charsets.UTF_8))
     }
 
-    override fun createOrOpen(folder: String?, title: String, initialContent: String?): PageEntry {
+    override fun create(folder: String?, title: String): PageEntry {
+        val dir = if (folder != null) File(root, PageNameValidator.cleanSegment(folder)) else root
+        return createOrOpen(folder, PageName.free(title, dir.list().orEmpty().asList()))
+    }
+
+    override fun rename(page: PageEntry, title: String): PageEntry {
+        val file = File(page.id)
+        val dir = file.parentFile ?: throw IOException("${page.title} has no folder")
+        val name = PageName.free(PageNameValidator.cleanSegment(title), dir.list().orEmpty().filter { it != file.name })
+        val renamed = File(dir, "$name.md")
+        if (!file.renameTo(renamed)) throw IOException("Could not rename ${page.title}")
+        return page.copy(id = renamed.absolutePath, title = name)
+    }
+
+    override fun createOrOpen(folder: String?, title: String): PageEntry {
         val cleanTitle = PageNameValidator.cleanSegment(title)
         val cleanFolder = folder?.trim()?.takeIf { it.isNotEmpty() }?.let(PageNameValidator::cleanSegment)
         val dir = if (cleanFolder != null) File(root, cleanFolder) else root
         val target = File(dir, "$cleanTitle.md")
         if (!target.exists()) {
-            val seed = initialContent ?: ""
-            AtomicFileOps.replaceAtomically(target, seed.toByteArray(Charsets.UTF_8))
+            AtomicFileOps.replaceAtomically(target, ByteArray(0))
         }
         return PageEntry(
             id = target.absolutePath,
@@ -188,7 +246,22 @@ class SafPagesRepository(
         } ?: throw IOException("Cannot write to ${page.title}")
     }
 
-    override fun createOrOpen(folder: String?, title: String, initialContent: String?): PageEntry {
+    override fun create(folder: String?, title: String): PageEntry {
+        val parent = if (folder != null) findOrCreateDir(rootDocId, folder) else rootDocId
+        return createOrOpen(folder, PageName.free(title, listChildren(parent).map { it.name }))
+    }
+
+    override fun rename(page: PageEntry, title: String): PageEntry {
+        val parent = if (page.folder != null) findOrCreateDir(rootDocId, page.folder) else rootDocId
+        val others = listChildren(parent).filter { it.docId != page.id }.map { it.name }
+        val name = PageName.free(PageNameValidator.cleanSegment(title), others)
+        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, page.id)
+        val renamed = DocumentsContract.renameDocument(resolver, docUri, "$name.md")
+            ?: throw IOException("Could not rename ${page.title}")
+        return page.copy(id = DocumentsContract.getDocumentId(renamed), title = name)
+    }
+
+    override fun createOrOpen(folder: String?, title: String): PageEntry {
         val cleanTitle = PageNameValidator.cleanSegment(title)
         val cleanFolder = folder?.trim()?.takeIf { it.isNotEmpty() }?.let(PageNameValidator::cleanSegment)
         val fileName = "$cleanTitle.md"
@@ -215,16 +288,12 @@ class SafPagesRepository(
         val createdUri = DocumentsContract.createDocument(resolver, parentUri, "text/markdown", fileName)
             ?: throw IOException("Could not create $fileName")
         val createdId = DocumentsContract.getDocumentId(createdUri)
-        val entry = PageEntry(
+        return PageEntry(
             id = createdId,
             folder = cleanFolder,
             title = cleanTitle,
             modifiedEpochSeconds = System.currentTimeMillis() / 1000L,
         )
-        if (!initialContent.isNullOrEmpty()) {
-            write(entry, initialContent)
-        }
-        return entry
     }
 
     override fun delete(page: PageEntry) {

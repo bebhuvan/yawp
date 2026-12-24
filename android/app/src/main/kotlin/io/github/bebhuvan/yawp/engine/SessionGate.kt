@@ -87,8 +87,15 @@ internal class SessionGate {
  * Whether a dictation goes into the history. One spoken into a password field, or a field whose
  * app asked keyboards not to remember anything, never does.
  */
-internal fun goesIntoHistory(text: String, private: Boolean, isNote: Boolean, keep: Keep): Boolean =
-    text.isNotEmpty() && !private && (isNote || keep != Keep.NOTHING)
+internal fun goesIntoHistory(
+    text: String,
+    private: Boolean,
+    isNote: Boolean,
+    keep: Keep,
+    forPage: Boolean = false,
+): Boolean =
+    // A page keeps its own words (DECISIONS.md D62).
+    text.isNotEmpty() && !private && !forPage && (isNote || keep != Keep.NOTHING)
 
 /** Speech at least this long that decodes to nothing counts as failed. */
 private const val MIN_UNHEARD_SAMPLES = WavCodec.SAMPLE_RATE * 3

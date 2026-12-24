@@ -27,7 +27,8 @@ class PagesAndTransformTest {
         assertEquals("First thought.\n", repo.read(journal))
         assertEquals("First thought.\n\nSecond thought.\n", appendParagraph(repo.read(journal), " Second thought. "))
 
-        val chapter = repo.createOrOpen("Book", "Chapter 1", "# Chapter 1\n")
+        val chapter = repo.createOrOpen("Book", "Chapter 1")
+        repo.write(chapter, "# Chapter 1\n")
         assertEquals("# Chapter 1\n", repo.read(chapter))
 
         // Hidden Obsidian metadata directory must be ignored.

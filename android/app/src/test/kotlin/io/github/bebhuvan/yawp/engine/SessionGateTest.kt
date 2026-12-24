@@ -147,5 +147,7 @@ class SessionGateTest {
         assertFalse(goesIntoHistory("hello", private = false, isNote = false, keep = Keep.NOTHING))
         assertTrue(goesIntoHistory("hello", private = false, isNote = true, keep = Keep.NOTHING))
         assertFalse(goesIntoHistory("", private = false, isNote = true, keep = Keep.FOREVER))
+        // A page keeps its own words, so they are not on Home a second time.
+        assertFalse(goesIntoHistory("hello", private = false, isNote = true, keep = Keep.FOREVER, forPage = true))
     }
 }

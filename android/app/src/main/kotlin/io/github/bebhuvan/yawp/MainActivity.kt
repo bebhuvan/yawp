@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
@@ -35,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
 import io.github.bebhuvan.yawp.ui.screens.ListeningScreen
 import io.github.bebhuvan.yawp.ui.screens.ModelsScreen
 import io.github.bebhuvan.yawp.ui.screens.PagesScreen
+import io.github.bebhuvan.yawp.ui.screens.PagesState
 import io.github.bebhuvan.yawp.ui.screens.PolishScreen
 import io.github.bebhuvan.yawp.ui.screens.PreferencesScreen
 import io.github.bebhuvan.yawp.ui.screens.WordsScreen
@@ -251,6 +254,13 @@ private fun YawpRoot(
         popBack()
     }
 
+    val pages = remember { PagesState(coordinator) }
+    var resumes by remember { mutableIntStateOf(0) }
+    // Pages may be changed by a sync or another app, or the folder chosen anew.
+    LaunchedEffect(currentRoute == YawpRoute.DESK, resumes, state.settings.pagesTreeUri) {
+        pages.refresh()
+    }
+
     var hasMicPermission by remember { mutableStateOf(checkMicPermission(context)) }
     var imeStatus by remember { mutableStateOf(checkImeStatus(context)) }
     var isAccessibilityEnabled by remember { mutableStateOf(YawpAccessibilityService.isEnabledInSystem(context)) }
@@ -264,7 +274,11 @@ private fun YawpRoot(
                 isAccessibilityEnabled = YawpAccessibilityService.isEnabledInSystem(context)
                 coordinator.refreshModelInventory()
                 coordinator.ensureLoaded()
+                pages.catchUp()
+                resumes += 1
             }
+            // The phone may close the app any time after this.
+            if (event == Lifecycle.Event.ON_PAUSE) pages.save()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -380,10 +394,13 @@ private fun YawpRoot(
         // The home screen draws down to the bottom edge; the others stop above the system's bar.
         val sides = WindowInsetsSides.Horizontal + WindowInsetsSides.Top
         val room = if (currentRoute == YawpRoute.DESK) WindowInsets.systemBars.only(sides) else WindowInsets.systemBars
-        Box(Modifier.fillMaxSize().windowInsetsPadding(room)) {
+        // Android draws the keyboard over the app, so what is typed must be kept above it.
+        val aboveKeyboard = if (currentRoute == YawpRoute.DESK) Modifier else Modifier.imePadding()
+        Box(Modifier.fillMaxSize().windowInsetsPadding(room).then(aboveKeyboard)) {
             when (currentRoute) {
                 YawpRoute.DESK -> DeskHistoryScreen(
                     state = state,
+                    pages = pages,
                     hasMicPermission = hasMicPermission,
                     isImeEnabled = imeStatus.first,
                     isImeSelected = imeStatus.second,
@@ -392,6 +409,7 @@ private fun YawpRoot(
                     onOpenImeSettings = onOpenImeSettings,
                     onShowImePicker = onShowImePicker,
                     onOpenPages = { navigate(YawpRoute.PAGES) },
+                    onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
                     onOpenModels = { navigate(YawpRoute.MODELS) },
                     onOpenSettings = { navigate(YawpRoute.PREFERENCES) },
                     onCopyDictation = { item ->
@@ -423,11 +441,11 @@ private fun YawpRoot(
                 YawpRoute.PAGES -> PagesScreen(
                     state = state,
                     coordinator = coordinator,
+                    pages = pages,
                     appDictation = appDictation,
                     hasMicPermission = hasMicPermission,
                     onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onOpenPolishSettings = { navigate(YawpRoute.POLISH) },
-                    onShowToast = { showToast(it) },
                     onBack = ::popBack,
                 )
 

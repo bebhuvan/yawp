@@ -1,0 +1,246 @@
+package io.github.bebhuvan.yawp.ui.screens
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import io.github.bebhuvan.yawp.data.OpenPage
+import io.github.bebhuvan.yawp.data.PageChange
+import io.github.bebhuvan.yawp.data.PageEntry
+import io.github.bebhuvan.yawp.data.PageName
+import io.github.bebhuvan.yawp.data.SpokenTarget
+import io.github.bebhuvan.yawp.data.TransformPreset
+import io.github.bebhuvan.yawp.data.previewOf
+import io.github.bebhuvan.yawp.engine.DictationOutcome
+import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import java.time.LocalDate
+
+/**
+ * The pages and the one being edited. It outlives the Pages screen, so a page stays open while its
+ * settings are looked at. Used on the main thread; files are touched only on the page thread.
+ */
+@Stable
+class PagesState(private val coordinator: YawpEngineCoordinator) {
+    var pages by mutableStateOf<List<PageEntry>>(emptyList())
+        private set
+
+    /** The words of each page as last read, by [wordsKey]. */
+    private val words = mutableStateMapOf<String, String>()
+
+    var open by mutableStateOf<OpenPage?>(null)
+        private set
+
+    /** Whether the open page was reached from Home, which is then where Back leads. */
+    var fromHome = false
+        private set
+    var isNew = false
+        private set
+    var title by mutableStateOf("")
+    var text by mutableStateOf(TextFieldValue(""))
+        private set
+    var lastChange by mutableStateOf<PageChange?>(null)
+        private set
+    var polishing by mutableStateOf(false)
+        private set
+    private var spokenTarget: SpokenTarget? = null
+    private var revision = 0L
+    private var listProblem: String? = null
+
+    fun refresh() {
+        coordinator.pageIo({ coordinator.pagesRepository().list() }) { result ->
+            result.onSuccess {
+                pages = it
+                listProblem = null
+                val current = it.mapTo(HashSet(), ::wordsKey)
+                words.keys.retainAll(current)
+            }.onFailure {
+                // The list is read often; the same trouble is told once.
+                if (listProblem != it.message) coordinator.emitToast("Couldn't read your pages: ${it.message}")
+                listProblem = it.message
+            }
+        }
+    }
+
+    /** Reads [page] for the lists, unless it has been read since it last changed. */
+    fun readWords(page: PageEntry) {
+        val key = wordsKey(page)
+        if (key in words) return
+        coordinator.pageIo({ coordinator.pagesRepository().read(page) }) { result ->
+            // One that cannot be read is listed by its name alone; opening it says why.
+            words[key] = result.getOrDefault("")
+        }
+    }
+
+    fun wordsOf(page: PageEntry): String = words[wordsKey(page)].orEmpty()
+
+    fun previewOf(page: PageEntry): String = previewOf(wordsOf(page), page.title)
+
+    private fun wordsKey(page: PageEntry) = "${page.modifiedEpochSeconds} ${page.id}"
+
+    fun startNew() = present(OpenPage(coordinator.pagesRepository(), null), "", home = false)
+
+    fun openToday() {
+        val today = LocalDate.now().toString()
+        coordinator.pageIo({ coordinator.pagesRepository().todayJournal(today) }) { result ->
+            result.onSuccess { openPage(it) }
+                .onFailure { coordinator.emitToast("Couldn't open the journal: ${it.message}") }
+        }
+    }
+
+    fun openPage(entry: PageEntry, fromHome: Boolean = false, onOpened: () -> Unit = {}) {
+        val page = OpenPage(coordinator.pagesRepository(), entry)
+        coordinator.pageIo({ page.read() }) { result ->
+            result.onSuccess {
+                present(page, it, fromHome)
+                onOpened()
+            }.onFailure { coordinator.emitToast("Couldn't open the page: ${it.message}") }
+        }
+    }
+
+    private fun present(page: OpenPage, content: String, home: Boolean) {
+        open = page
+        fromHome = home
+        isNew = page.entry == null
+        title = page.entry?.title?.takeUnless(PageName::isUntitled).orEmpty()
+        text = TextFieldValue(content, TextRange(content.length))
+        lastChange = null
+        spokenTarget = null
+        polishing = false
+    }
+
+    /** Every change to the open page's text comes through here; [change] is what can be taken back after it. */
+    fun edit(next: TextFieldValue, change: PageChange? = null) {
+        if (next.text != text.text) {
+            revision += 1L
+            spokenTarget = spokenTarget?.after(text.text, next.text)
+            // Taking an older change back now would also throw away what was typed since.
+            lastChange = change
+        }
+        text = next
+    }
+
+    /** Keeps the open page as it is on the screen. [onLost] is called if that could not be done. */
+    fun save(onLost: () -> Unit = {}) {
+        val page = open ?: return
+        val typed = title
+        val content = text.text
+        coordinator.pageIo({ page.save(typed, content) }) { result ->
+            result.onSuccess {
+                val named = page.entry?.title
+                // The name it really got: tidied, or with a number when another page had it.
+                if (open === page && title == typed && named != null) {
+                    title = if (typed.isBlank() && PageName.isUntitled(named)) "" else named
+                }
+            }.onFailure {
+                coordinator.emitToast("Couldn't save page: ${it.message}")
+                onLost()
+            }
+        }
+    }
+
+    fun close() {
+        save()
+        open = null
+        refresh()
+    }
+
+    fun delete(page: PageEntry) {
+        coordinator.pageIo({ coordinator.pagesRepository().delete(page) }) { result ->
+            result.onSuccess {
+                refresh()
+                coordinator.emitToast("Page deleted")
+            }.onFailure { coordinator.emitToast("Couldn't delete page: ${it.message}") }
+        }
+    }
+
+    /** Takes in what another app, or a sync, wrote into the open page while yawp was away. */
+    fun catchUp() {
+        val page = open ?: return
+        if (page.entry == null) return
+        val seen = revision
+        coordinator.pageIo({ page.changedElsewhere() }) { result ->
+            val changed = result.getOrNull()
+            if (changed != null && open === page && revision == seen) {
+                edit(TextFieldValue(changed, TextRange(text.selection.end.coerceAtMost(changed.length))))
+            }
+        }
+    }
+
+    /** Marks where the words about to be spoken go, and returns what puts them there. */
+    fun listen(): (DictationOutcome) -> Unit {
+        val page = open ?: return {}
+        val from = text.selection.min
+        val to = text.selection.max
+        spokenTarget = SpokenTarget(from, to, text.text.substring(from, to))
+        return { outcome -> if (open === page) speak(outcome) else speakLate(page, outcome) }
+    }
+
+    private fun speak(outcome: DictationOutcome) {
+        // Into the text on the screen, so no typed edits are lost.
+        val current = text.text
+        val target = spokenTarget ?: SpokenTarget(current.length, current.length, "")
+        spokenTarget = null
+        val placed = target.place(current, outcome.text)
+        edit(
+            TextFieldValue(placed.applyTo(current), TextRange(placed.caret)),
+            PageChange.Spoken(placed, current.substring(placed.start, placed.end)),
+        )
+        save(onLost = { coordinator.keepInHistory(outcome) })
+    }
+
+    private fun speakLate(page: OpenPage, outcome: DictationOutcome) {
+        coordinator.pageIo({ page.append(outcome.text) }) { result ->
+            result.onSuccess {
+                coordinator.emitToast("Added to “${it.title}”")
+                refresh()
+            }.onFailure {
+                coordinator.keepInHistory(outcome)
+                coordinator.emitToast("Couldn't add to the page, so it is on Home: ${it.message}")
+            }
+        }
+    }
+
+    fun polish(preset: TransformPreset) {
+        val page = open ?: return
+        val whole = text.text
+        val range = text.selection
+        val chosen = if (range.collapsed) whole else whole.substring(range.min, range.max)
+        if (chosen.isBlank()) {
+            coordinator.emitToast("Nothing to polish yet")
+            return
+        }
+        val asked = revision
+        polishing = true
+        coordinator.polishText(preset.instruction, chosen) { result ->
+            if (open !== page) return@polishText
+            polishing = false
+            result.onSuccess { polished ->
+                if (revision != asked) {
+                    coordinator.emitToast("The page changed while polishing, so it was left as it is")
+                    return@polishText
+                }
+                val next = if (range.collapsed) polished else whole.replaceRange(range.min, range.max, polished)
+                val cursor = if (range.collapsed) next.length else range.min + polished.length
+                edit(TextFieldValue(next, TextRange(cursor)), PageChange.Polished(whole))
+                save()
+            }.onFailure { coordinator.emitToast(it.message ?: "Polish failed") }
+        }
+    }
+
+    fun takeBack() {
+        if (polishing) return
+        when (val change = lastChange) {
+            null -> return
+            is PageChange.Polished -> edit(TextFieldValue(change.previous, TextRange(change.previous.length)))
+            is PageChange.Spoken -> {
+                // Selected again, so it can be spoken over again at once.
+                val start = change.edit.start
+                edit(TextFieldValue(change.takenBack(text.text), TextRange(start, start + change.replaced.length)))
+            }
+        }
+        save()
+    }
+}

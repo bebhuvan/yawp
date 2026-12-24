@@ -22,6 +22,8 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `HistoryStore.kt` (`history.jsonl` with append, atomic rewrite, `.damaged` quarantine, pruning)
   - `UnfinishedStore.kt` (`unfinished/*.wav` failed recording recovery + crash-safe 2 s streaming `.recording-*.pcm` spool recovery)
   - `PagesStore.kt` (plain-Markdown `.md` long-form Pages with one-level folders; default app storage or user-chosen SAF Obsidian/Syncthing folder)
+  - `OpenPage.kt` (the file behind the page being edited: made with its first words, renamed by its title, never
+    written over another app's changes; D62)
   - `PageEdits.kt` (where spoken words go in a page, and taking them back; D60)
   - `TextTransformer.kt` (on-demand BYOK OpenAI-compatible AI Polish client + 4 writer-focused presets, HTTPS-only except localhost)
   - `EarlyClean.kt` (cleans settled sentences while you are still speaking; D45)

@@ -14,6 +14,12 @@
 - Linux: your dictation shortcut, used in a page's text, follows the page's rules and can be undone.
 - Linux: the cursor stays in sight while you type at the bottom of a page, pages can be deleted (to the bin), and the
   page says when yawp is listening.
+- Android: a new page opens at once, with "Untitled" for a title you can fill in or change at any time. The questions
+  about a folder and a name are gone, and a new page never opens an old one that has the same name.
+- Android: what you say into a page stays in the page, and Home shows each page once. Search finds pages too.
+- Android: in a page, the text and cursor stay above the keyboard while you type, a tap below the text goes on writing,
+  and a page stays open while you look at its settings.
+- Android: a page that another app or a sync changed while it was open is no longer written over; both are kept.
 - Pages: words you speak go where the cursor is, or replace the text you selected. At the end of a page they are
   still a new paragraph.
 - Pages: Undo takes back the last thing you said, and brings back what it replaced.

@@ -12,8 +12,8 @@ import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 class AppDictation : ViewModel() {
     private var token: Long? = null
 
-    fun start(coordinator: YawpEngineCoordinator, callbacks: RecordingCallbacks) {
-        coordinator.startDictation(isNote = true, callbacks = callbacks)?.let { token = it }
+    fun start(coordinator: YawpEngineCoordinator, forPage: Boolean = false, callbacks: RecordingCallbacks) {
+        coordinator.startDictation(isNote = true, forPage = forPage, callbacks = callbacks)?.let { token = it }
     }
 
     /** Finishes it, keeping the words as a note. Does nothing once it is over. */

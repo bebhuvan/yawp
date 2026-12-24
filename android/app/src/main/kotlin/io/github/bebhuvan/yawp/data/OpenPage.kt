@@ -1,0 +1,71 @@
+package io.github.bebhuvan.yawp.data
+
+import java.io.IOException
+
+/**
+ * The file behind the page being edited, used only on the page thread, so that saves, renames and
+ * late words follow one another. A new page has no file until it has words or a name, so one opened
+ * by mistake leaves nothing behind.
+ */
+class OpenPage(private val repo: PagesRepository, @Volatile private var file: PageEntry?) {
+    /** The page as it is kept now; null while it is still only on the screen. */
+    val entry: PageEntry? get() = file
+
+    /** The name last asked for. If it was taken the file has a number after it, and keeps that. */
+    private var asked: String? = file?.title
+
+    /** The file's words as last read or written here; anything else in it came from elsewhere. */
+    private var known = ""
+
+    fun read(): String {
+        known = file?.let(repo::read).orEmpty()
+        return known
+    }
+
+    /** The file's words if another app changed them since, else null. */
+    fun changedElsewhere(): String? {
+        val before = known
+        return read().takeIf { it != before }
+    }
+
+    /**
+     * Keeps [text] under the name typed as [title]; an empty name leaves the page the one it has.
+     * If another app changed the file meanwhile, that version stays and this one goes on as a copy.
+     */
+    fun save(title: String, text: String) {
+        val name = PageName.fromTyped(title)
+        var page = file
+        if (page == null) {
+            if (name == null && text.isBlank()) return
+            page = repo.create(null, name ?: PageName.UNTITLED)
+        } else if (name != null && name != asked && name != page.title) {
+            page = repo.rename(page, name)
+        }
+        file = page
+        if (name != null) asked = name
+        if (text == known) return
+
+        // A file that cannot be read may be gone; writing it again brings it back or says why not.
+        val there = try {
+            repo.read(page)
+        } catch (_: IOException) {
+            known
+        }
+        if (there != known) {
+            page = repo.create(page.folder, "${page.title} (yawp)")
+            file = page
+            asked = page.title
+        }
+        repo.write(page, text)
+        known = text
+    }
+
+    /** Adds words that arrived after the page was closed. Fails if it was deleted meanwhile. */
+    fun append(words: String): PageEntry {
+        val page = file ?: repo.create(null, PageName.UNTITLED).also { file = it }
+        val text = appendParagraph(repo.read(page), words)
+        repo.write(page, text)
+        known = text
+        return page
+    }
+}

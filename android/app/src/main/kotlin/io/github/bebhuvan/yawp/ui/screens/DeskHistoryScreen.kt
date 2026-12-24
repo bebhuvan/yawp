@@ -56,6 +56,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -65,6 +66,7 @@ import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.core.HistoryQuery
 import io.github.bebhuvan.yawp.core.ModelCatalog
+import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.YawpUiState
@@ -97,23 +99,40 @@ internal sealed interface HistoryListItem {
     data class Entry(val dictation: Dictation) : HistoryListItem {
         override val key get() = "id_${dictation.id}"
     }
+
+    data class Page(val page: PageEntry) : HistoryListItem {
+        override val key get() = "page_${page.id}"
+    }
 }
 
 /**
- * [items] under a heading for each day. The list crashes on a repeated key, and a clock set back
- * can bring a day round twice, so a heading is keyed by the dictation under it, not by its date.
+ * The newest [limit] of [items] and [pages], both newest first, under a heading for each day; a page
+ * stands where it was last written. The list crashes on a repeated key, and a clock set back
+ * can bring a day round twice, so a heading is keyed by what stands under it, not by its date.
  */
-internal fun groupByDay(items: List<Dictation>, nowEpochSeconds: Long): List<HistoryListItem> {
+internal fun groupByDay(
+    items: List<Dictation>,
+    pages: List<PageEntry>,
+    limit: Int,
+    nowEpochSeconds: Long,
+): List<HistoryListItem> {
     val rows = ArrayList<HistoryListItem>()
     var lastDay: LocalDate? = null
-    for (item in items) {
-        val day = Formatters.dayKey(item.at)
+    var nextItem = 0
+    var nextPage = 0
+    repeat(minOf(limit, items.size + pages.size)) {
+        val item = items.getOrNull(nextItem)
+        val page = pages.getOrNull(nextPage)
+        val pageFirst = page != null && (item == null || page.modifiedEpochSeconds > item.at)
+        val row = if (pageFirst) HistoryListItem.Page(pages[nextPage++]) else HistoryListItem.Entry(items[nextItem++])
+        val at = if (row is HistoryListItem.Page) row.page.modifiedEpochSeconds else items[nextItem - 1].at
+        val day = Formatters.dayKey(at)
         if (day != lastDay) {
-            val (title, subtitle) = Formatters.dayHeading(item.at, nowEpochSeconds)
-            rows.add(HistoryListItem.DayHeader("day_${item.id}", title, subtitle))
+            val (title, subtitle) = Formatters.dayHeading(at, nowEpochSeconds)
+            rows.add(HistoryListItem.DayHeader("day_${row.key}", title, subtitle))
             lastDay = day
         }
-        rows.add(HistoryListItem.Entry(item))
+        rows.add(row)
     }
     return rows
 }
@@ -121,6 +140,7 @@ internal fun groupByDay(items: List<Dictation>, nowEpochSeconds: Long): List<His
 @Composable
 fun DeskHistoryScreen(
     state: YawpUiState,
+    pages: PagesState,
     hasMicPermission: Boolean,
     isImeEnabled: Boolean,
     isImeSelected: Boolean,
@@ -129,6 +149,7 @@ fun DeskHistoryScreen(
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
     onOpenPages: () -> Unit,
+    onOpenPage: (PageEntry) -> Unit,
     onOpenModels: () -> Unit,
     onOpenSettings: () -> Unit,
     onCopyDictation: (Dictation) -> Unit,
@@ -152,16 +173,26 @@ fun DeskHistoryScreen(
             (!starredOnly || item.starred) && query.matches(item.text)
         }
     }
+    // Searching looks through whole pages; a page has no star.
+    LaunchedEffect(searchOpen, pages.pages) {
+        if (searchOpen) pages.pages.forEach(pages::readWords)
+    }
+    val selectedPages = when {
+        starredOnly -> emptyList()
+        query.isEmpty -> pages.pages
+        else -> pages.pages.filter { query.matches("${it.title}\n${pages.wordsOf(it)}") }
+    }
+    val found = selected.size + selectedPages.size
     val showDesk = query.isEmpty && !starredOnly
     val showSpeak = showDesk && !searchOpen
     val noModel = state.status is EngineStatus.Unavailable && !hasAnyModel(state)
     // Nothing said yet: the words and the button have the whole screen to themselves.
-    val firstRun = state.history.isEmpty() && state.unfinished.isEmpty()
+    val firstRun = state.history.isEmpty() && pages.pages.isEmpty() && state.unfinished.isEmpty()
     val showSheet = showSpeak && firstRun && !noModel
     val latestState by rememberUpdatedState(state)
 
-    val groupedRows = remember(selected, visibleLimit) {
-        groupByDay(selected.take(visibleLimit), System.currentTimeMillis() / 1000L)
+    val groupedRows = remember(selected, selectedPages, visibleLimit) {
+        groupByDay(selected, selectedPages, visibleLimit, System.currentTimeMillis() / 1000L)
     }
 
     Column(
@@ -191,7 +222,7 @@ fun DeskHistoryScreen(
             )
             YawpToolIconButton(
                 iconRes = R.drawable.ic_search,
-                description = "Search dictations",
+                description = "Search",
                 activeBackground = searchOpen,
                 tint = colors.ink,
                 onClick = {
@@ -276,7 +307,7 @@ fun DeskHistoryScreen(
                     }
                 }
 
-                if (!showDesk && selected.isNotEmpty()) {
+                if (!showDesk && found > 0) {
                     item(key = "filtered") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -288,19 +319,25 @@ fun DeskHistoryScreen(
                                 text = if (starredOnly && query.isEmpty) {
                                     "${selected.size} starred"
                                 } else {
-                                    "${selected.size} found"
+                                    "$found found"
                                 },
                                 fontSize = 13.5.sp,
                                 color = colors.dim,
                                 modifier = Modifier.weight(1f),
                             )
-                            YawpTextButton(text = "Export these", onClick = { exportDialogOpen = true }, fontSize = 13.5.sp)
+                            if (selected.isNotEmpty()) {
+                                YawpTextButton(
+                                    text = if (selectedPages.isEmpty()) "Export these" else "Export dictations",
+                                    onClick = { exportDialogOpen = true },
+                                    fontSize = 13.5.sp,
+                                )
+                            }
                         }
                     }
                 }
 
                 when {
-                    state.history.isEmpty() -> {
+                    state.history.isEmpty() && pages.pages.isEmpty() -> {
                         if (!showDesk) {
                             item(key = "empty") {
                                 Text(
@@ -313,7 +350,7 @@ fun DeskHistoryScreen(
                         }
                     }
 
-                    selected.isEmpty() -> {
+                    found == 0 -> {
                         item(key = "no_matches") {
                             Column(modifier = Modifier.padding(top = 48.dp)) {
                                 Text(
@@ -344,6 +381,11 @@ fun DeskHistoryScreen(
                         ) { row ->
                             when (row) {
                                 is HistoryListItem.DayHeader -> DayHeadingRow(row.title, row.subtitle)
+                                is HistoryListItem.Page -> PageRow(
+                                    page = row.page,
+                                    pages = pages,
+                                    onOpen = { onOpenPage(row.page) },
+                                )
                                 is HistoryListItem.Entry -> DictationRow(
                                     item = row.dictation,
                                     query = query,
@@ -354,7 +396,7 @@ fun DeskHistoryScreen(
                             }
                         }
 
-                        if (selected.size > visibleLimit) {
+                        if (found > visibleLimit) {
                             item(key = "show_more") {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -756,6 +798,43 @@ private fun DayHeadingRow(title: String, subtitle: String) {
         if (subtitle.isNotEmpty()) {
             Text(text = subtitle, fontSize = 14.sp, color = colors.dim, modifier = Modifier.alignByBaseline())
         }
+    }
+}
+
+/** A page among the dictations: its name and first words, once, however much was said into it. */
+@Composable
+private fun PageRow(page: PageEntry, pages: PagesState, onOpen: () -> Unit) {
+    val colors = LocalYawpColors.current
+    LaunchedEffect(page) { pages.readWords(page) }
+    val preview = pages.previewOf(page)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(YawpButtonShape)
+            .clickable(onClickLabel = "Open", onClick = onOpen)
+            .padding(vertical = 12.dp),
+    ) {
+        Text(
+            text = page.title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.ink,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (preview.isNotEmpty()) {
+            Text(text = preview, fontSize = 15.sp, color = colors.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            text = "${Formatters.clock(page.modifiedEpochSeconds)}   ${page.folder ?: "Page"}",
+            style = TextStyle(
+                fontFamily = AlbertSans,
+                fontSize = 13.5.sp,
+                color = colors.dim,
+                fontFeatureSettings = "tnum",
+            ),
+        )
     }
 }
 

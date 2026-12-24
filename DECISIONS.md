@@ -983,6 +983,9 @@ before anything could be written, and that everything said in a page turned up a
 - **Faults found in the editor:** typing at the bottom ran out of sight, because the text was not what scrolled; every
   key waited for the disk (now 0.4 s after the last, and at once on leaving); nothing showed that yawp was listening;
   pages could not be renamed or deleted; and a page kept saying "Polishing..." if its file moved meanwhile.
+- **Android does the same**, with its own faults mended: nothing kept the text above the keyboard, typing ran out of
+  sight, opening the Polish settings closed the page, a file changed by a sync was written over, and a page reopened
+  quickly could be read before its last save. All page files are now used on one thread, in order.
 
 Rejected: a second, larger window (still two places to look), and naming a page from its first words, which would keep
 renaming the file while a sync tool watches it.
