@@ -962,3 +962,27 @@ microphone, the system's default, and nothing said so. Three faults, found on th
 
 The default stays the system's. Rejected: choosing earbuds by itself whenever they are connected. They start late, and
 headset mode turns music into telephone sound, so it is for the user to choose.
+
+## D62. A page fills the window, and Home shows it once (amends D36, D60)
+
+The owner found that pages opened in a pop-up, that a new one asked for a folder and offered "Chapter 1" as its title
+before anything could be written, and that everything said in a page turned up again on Home. On Linux:
+
+- **One window.** The list and the editor are pages of the main window (`AdwNavigationView`), with Escape to go back.
+- **No questions first.** A new page opens at once with an empty title that reads "Untitled". The title is the file's
+  name, so naming the page renames the file; a taken name gets a number and never opens or replaces the other page.
+  The file is made with the first words, so a page opened by mistake leaves nothing. New pages have no folder, pages
+  in folders stay in them, and a folder is shown where there is one: real folders can come later without a change to
+  the files. The new page no longer starts with a "# Title" line, which said the name twice.
+- **Words live in one place.** What is spoken into a page is not also kept in history. If the page cannot be written,
+  or was deleted meanwhile, it goes into history after all. Home lists pages by when they were last written, between
+  the dictations. Passages spoken into pages before this stay in history, as nothing marks them.
+- **Where words go is settled when recording begins**, page included: leaving the page no longer sends them elsewhere.
+  The typing shortcut, pressed in a page's text, counts as speaking into the page, so the words get its spacing and
+  Undo instead of being pasted.
+- **Faults found in the editor:** typing at the bottom ran out of sight, because the text was not what scrolled; every
+  key waited for the disk (now 0.4 s after the last, and at once on leaving); nothing showed that yawp was listening;
+  pages could not be renamed or deleted; and a page kept saying "Polishing..." if its file moved meanwhile.
+
+Rejected: a second, larger window (still two places to look), and naming a page from its first words, which would keep
+renaming the file while a sync tool watches it.

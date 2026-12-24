@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -187,6 +187,8 @@ pub struct Service {
     jobs: Sender<Job>,
     /// The microphone to record from; `None` is the system default.
     microphone: Arc<Mutex<Option<String>>>,
+    /// Shared with [`Service::keep_for_page`].
+    for_page: Arc<AtomicBool>,
     /// Held for the process's lifetime, so only one yawp owns the socket.
     _lock: File,
 }
@@ -237,12 +239,14 @@ impl Service {
         thread::Builder::new()
             .name("delivery".into())
             .spawn(move || deliver_in_order(&delivery_inbox, &delivery_events))?;
+        let for_page = Arc::<AtomicBool>::default();
         let control = Control {
             jobs: jobs.clone(),
             deliveries,
             events,
             availability,
             microphone: Arc::clone(&microphone),
+            for_page: Arc::clone(&for_page),
             recordings: Cell::new(0),
         };
         thread::Builder::new()
@@ -260,6 +264,7 @@ impl Service {
         Ok(Self {
             jobs,
             microphone,
+            for_page,
             _lock: lock,
         })
     }
@@ -271,6 +276,12 @@ impl Service {
             .microphone
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = name;
+    }
+
+    /// The dictation being recorded goes into a page of yawp's own, which places
+    /// the words itself: it is not typed, however it was started.
+    pub fn keep_for_page(&self) {
+        self.for_page.store(true, Ordering::Release);
     }
 
     /// Replaces these words in every dictation that finishes from now on.
@@ -359,6 +370,8 @@ struct Control {
     availability: Availability,
     /// Shared with [`Service::set_microphone`].
     microphone: Arc<Mutex<Option<String>>>,
+    /// Shared with [`Service::keep_for_page`].
+    for_page: Arc<AtomicBool>,
     /// How many recordings have begun: the number of the latest.
     recordings: Cell<u64>,
 }
@@ -614,6 +627,7 @@ fn carry_out(
             );
             match stream {
                 Ok(stream) => {
+                    control.for_page.store(false, Ordering::Release);
                     name_microphone(stream.name.clone(), events);
                     *microphone = Some(OpenMic {
                         number,
@@ -634,7 +648,10 @@ fn carry_out(
         Step::Finish { note } => {
             let stopped = Instant::now();
             // Dropping waits for the audio thread, so no audio can follow `End`.
-            let note = microphone.take().is_some_and(|live| live.note) || note;
+            let live = microphone.take();
+            let note = note
+                || live.is_some_and(|live| live.note)
+                || control.for_page.load(Ordering::Acquire);
             emit(events, Event::Transcribing);
             let (reply, text) = mpsc::channel();
             send(Job::End(reply))?;
@@ -1538,6 +1555,7 @@ mod tests {
             events,
             availability: Arc::new(Mutex::new(READY)),
             microphone: Arc::default(),
+            for_page: Arc::default(),
             recordings: Cell::new(2),
         };
         let mut open = Some(OpenMic {
@@ -1550,6 +1568,47 @@ mod tests {
         serve(Order::StopRecording(2), &mut open, &control);
         assert!(open.is_none());
         assert!(delivered.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_dictation_for_a_page_is_not_typed() {
+        use std::{
+            cell::Cell,
+            sync::{
+                Arc, Mutex,
+                atomic::{AtomicBool, Ordering},
+                mpsc,
+            },
+        };
+
+        use super::{Control, Delivery, OpenMic, Order, capture::Microphone, serve};
+
+        let (jobs, _inbox) = mpsc::channel();
+        let (deliveries, delivered) = mpsc::channel();
+        let (events, _shown) = async_channel::unbounded();
+        let for_page = Arc::<AtomicBool>::default();
+        let control = Control {
+            jobs,
+            deliveries,
+            events,
+            availability: Arc::new(Mutex::new(READY)),
+            microphone: Arc::default(),
+            for_page: Arc::clone(&for_page),
+            recordings: Cell::new(1),
+        };
+        for expected in [false, true] {
+            for_page.store(expected, Ordering::Release);
+            let mut open = Some(OpenMic {
+                number: 1,
+                _microphone: Microphone::closed(),
+                note: false,
+            });
+            serve(Order::StopRecording(1), &mut open, &control);
+            assert!(matches!(
+                delivered.try_recv(),
+                Ok((_, Delivery::Dictation { note, .. })) if note == expected
+            ));
+        }
     }
 
     #[test]

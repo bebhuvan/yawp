@@ -80,9 +80,6 @@ pub struct App {
     install_errors: RefCell<HashMap<String, String>>,
     download_events: async_channel::Sender<DownloadEvent>,
     window: RefCell<Option<ui::window::Window>>,
-    pages: RefCell<Option<Rc<ui::pages::PagesWindow>>>,
-    /// Open Markdown page that receives voice notes as appended paragraphs.
-    active_page: RefCell<Option<PathBuf>>,
     /// Where the words of each dictation begun and not yet written go in a page, oldest first.
     landings: RefCell<VecDeque<Option<ui::pages::Landing>>>,
     /// The one for the dictation that finishes next.
@@ -118,6 +115,10 @@ pub fn plain_toast(message: &str) -> adw::Toast {
 /// How long settings must stay unchanged before the model is reloaded for them:
 /// a spinner clicked five times reloads once.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// How long pasted words may take to appear in a page before they count as gone
+/// elsewhere, and are kept in history.
+const PASTED: std::time::Duration = std::time::Duration::from_millis(1000);
 
 /// Runs the app until it is quit. `show` opens the window at once; otherwise
 /// yawp waits in the background for hotkeys (how the login service starts it).
@@ -295,8 +296,6 @@ impl App {
             install_errors: RefCell::new(HashMap::new()),
             download_events,
             window: RefCell::new(None),
-            pages: RefCell::new(None),
-            active_page: RefCell::new(None),
             landings: RefCell::new(VecDeque::new()),
             landing: RefCell::new(None),
             preferences: RefCell::new(None),
@@ -333,7 +332,18 @@ impl App {
         action("preferences", |app| app.show_preferences(None));
         action("models", |app| app.show_preferences(Some("models")));
         action("shortcut", |app| app.show_preferences(Some("shortcut")));
-        action("pages", Self::show_pages);
+        action("pages", |app| {
+            app.show_window();
+            if let Some(pages) = app.pages() {
+                pages.show_library();
+            }
+        });
+        action("new-page", |app| {
+            app.show_window();
+            if let Some(pages) = app.pages() {
+                pages.create();
+            }
+        });
         action("about", ui::about::show);
         action("note", |_| record_note());
         let retry = gio::SimpleAction::new("retry", Some(glib::VariantTy::STRING));
@@ -345,13 +355,20 @@ impl App {
             }
         });
         self.gtk.add_action(&retry);
-        action("quit", |app| app.gtk.quit());
+        action("quit", |app| {
+            if let Some(pages) = app.pages() {
+                pages.leave();
+            }
+            app.gtk.quit();
+        });
         self.gtk
             .set_accels_for_action("app.preferences", &["<Control>comma"]);
         self.gtk
             .set_accels_for_action("window.close", &["<Control>w"]);
         self.gtk
             .set_accels_for_action("win.search", &["<Control>f"]);
+        self.gtk
+            .set_accels_for_action("app.new-page", &["<Control>n"]);
     }
 
     pub fn show_window(self: &Rc<Self>) {
@@ -381,28 +398,9 @@ impl App {
         }
     }
 
-    pub fn show_pages(self: &Rc<Self>) {
-        let open = self.pages.borrow().clone();
-        if let Some(existing) = open {
-            existing.present();
-            return;
-        }
-        let parent = self
-            .window
-            .borrow()
-            .as_ref()
-            .map(ui::window::Window::widget);
-        let pages_window = ui::pages::PagesWindow::new(self, parent.as_ref());
-        let weak = Rc::downgrade(self);
-        pages_window.widget().connect_close_request(move |_| {
-            if let Some(app) = weak.upgrade() {
-                app.pages.replace(None);
-                app.active_page.replace(None);
-            }
-            glib::Propagation::Proceed
-        });
-        pages_window.present();
-        self.pages.replace(Some(pages_window));
+    /// The window's pages, while there is a window.
+    fn pages(&self) -> Option<Rc<ui::pages::Pages>> {
+        self.window.borrow().as_ref().map(ui::window::Window::pages)
     }
 
     pub fn pages_root(&self) -> io::Result<PathBuf> {
@@ -415,10 +413,6 @@ impl App {
             Some(dir) => Ok(PathBuf::from(dir)),
             None => crate::pages::default_root(),
         }
-    }
-
-    pub fn set_active_page(&self, path: Option<PathBuf>) {
-        self.active_page.replace(path);
     }
 
     pub fn show_preferences(self: &Rc<Self>, page: Option<&str>) {
@@ -638,7 +632,12 @@ impl App {
                 self.refresh_preferences();
             }
             Event::Recording => {
-                let landing = self.pages.borrow().as_ref().and_then(|w| w.landing());
+                let landing = self.pages().and_then(|pages| {
+                    if pages.writing() {
+                        self.service.keep_for_page();
+                    }
+                    pages.landing()
+                });
                 self.landings.borrow_mut().push_back(landing);
                 self.microphone.replace(None);
                 self.hearing.set(false);
@@ -772,24 +771,35 @@ impl App {
             return;
         }
         let note = matches!(outcome, Outcome::Note);
-        // A note exists only in history, so it is starred: starred dictations
-        // are kept whatever the history setting is.
-        let kept = !text.is_empty()
-            && (note || self.settings.borrow().keep.max_age() != Some(0))
-            && self
-                .change_history(|history| {
-                    if note {
-                        history.add_starred(now(), seconds, model, text)
-                    } else {
-                        history.add(now(), seconds, model, text)
-                    }
-                })
-                .is_some();
-        if kept {
-            self.refresh_window();
-        }
+        let landing = self.landing.take();
+        // Words in a page are kept there and only there: Home shows the page.
+        let in_page = note
+            && !text.is_empty()
+            && landing
+                .as_ref()
+                .is_some_and(|landing| self.speak_into(landing, text));
+        // Typed with the shortcut while a page is open, they may arrive there a
+        // moment later. Only then is it known whether they belong in history.
+        let typed = matches!(outcome, Outcome::Typed) && !text.is_empty();
+        let pasting = if let Some(landing) = landing.filter(|_| typed) {
+            let weak = Rc::downgrade(self);
+            let (text, model) = (text.to_owned(), model.to_owned());
+            glib::timeout_add_local_once(PASTED, move || {
+                if let Some(app) = weak.upgrade()
+                    && !app
+                        .pages()
+                        .is_some_and(|pages| pages.took_in(&landing, &text))
+                {
+                    app.keep(&text, seconds, &model, false);
+                }
+            });
+            true
+        } else {
+            false
+        };
+        let kept = !in_page && !pasting && self.keep(text, seconds, model, note);
         // Words neither typed nor saved would otherwise be gone.
-        let lost = note && !text.is_empty() && !kept;
+        let lost = note && !text.is_empty() && !kept && !in_page;
         if lost {
             self.toast(&match typing::copy(text) {
                 Ok(()) => "The note could not be saved, so it is on the clipboard.".to_owned(),
@@ -804,21 +814,8 @@ impl App {
                 }
             }
             Outcome::Note => {
-                // Out of their cells first: saving the page can change which page
-                // is active.
-                let page = self.active_page.borrow().clone();
-                let window = self.pages.borrow().clone();
-                let landing = self.landing.take();
-                if !text.is_empty()
-                    && let Some(page) = page
-                    && !window
-                        .is_some_and(|window| window.speak_if_open(&page, landing.as_ref(), text))
-                    && let Err(e) = crate::pages::append_paragraph(&page, text)
-                {
-                    self.toast(&format!("Could not append to page: {e}"));
-                }
                 if let Some(indicator) = indicator {
-                    if kept {
+                    if kept || in_page {
                         indicator.saved();
                     } else if lost {
                         indicator.failed();
@@ -837,6 +834,54 @@ impl App {
                     "It was not kept in history."
                 };
                 self.toast(&format!("Could not type the text: {error}. {saved}"));
+            }
+        }
+    }
+
+    /// Adds a dictation to history if it is one to keep. Returns whether it did.
+    /// A note exists only there, so it is starred: starred dictations are kept
+    /// whatever the history setting is.
+    fn keep(&self, text: &str, seconds: f32, model: &str, note: bool) -> bool {
+        let kept = !text.is_empty()
+            && (note || self.settings.borrow().keep.max_age() != Some(0))
+            && self
+                .change_history(|history| {
+                    if note {
+                        history.add_starred(now(), seconds, model, text)
+                    } else {
+                        history.add(now(), seconds, model, text)
+                    }
+                })
+                .is_some();
+        if kept {
+            self.refresh_window();
+        }
+        kept
+    }
+
+    /// Puts a note into the page it was begun in, open or not. Returns whether
+    /// the page holds it on disk; if not, it belongs in history.
+    fn speak_into(&self, landing: &ui::pages::Landing, text: &str) -> bool {
+        if let Some(saved) = self.pages().and_then(|pages| pages.speak(landing, text)) {
+            return saved;
+        }
+        let Some(path) = landing.path() else {
+            return false;
+        };
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        match crate::pages::append_paragraph(&path, text) {
+            Ok(_) => {
+                if let Some(window) = self.window.borrow().as_ref() {
+                    window.refresh_pages();
+                }
+                self.toast(&format!("Added to “{name}”"));
+                true
+            }
+            Err(e) => {
+                self.toast(&format!(
+                    "Could not add to “{name}”, so it is in history: {e}"
+                ));
+                false
             }
         }
     }

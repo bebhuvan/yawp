@@ -7,6 +7,13 @@
 - Linux: while it listens, yawp names the microphone it hears you through. It says "Wait for it", and holds the chirp,
   until the microphone gives sound: earbuds take a second or two.
 - Linux: the line moves with quiet microphones too. Loudness is now measured in decibels, as on the phone.
+- Linux: pages open in the main window and fill it, instead of a second window. A new page opens at once, called
+  "Untitled", with no questions about a name or folder. Its title can be changed at any time, which renames the file.
+- Linux: what you say into a page stays in the page. Home shows each page once, with its title and first line, and no
+  longer repeats every passage.
+- Linux: your dictation shortcut, used in a page's text, follows the page's rules and can be undone.
+- Linux: the cursor stays in sight while you type at the bottom of a page, pages can be deleted (to the bin), and the
+  page says when yawp is listening.
 - Pages: words you speak go where the cursor is, or replace the text you selected. At the end of a page they are
   still a new paragraph.
 - Pages: Undo takes back the last thing you said, and brings back what it replaced.

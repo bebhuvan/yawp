@@ -1,42 +1,76 @@
 //! Long-form Pages: plain Markdown files in a folder you own (or your Obsidian
 //! vault), written by voice at the cursor or over a selection, with on-demand AI
 //! Polish. The last spoken passage or Polish can be taken back with one click.
+//!
+//! The list and the editor are two pages of the main window, each filling it.
 
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     thread,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib, pango};
 
-use crate::{app::App, pages, transform};
+use super::{
+    MIC_ICON, STOP_ICON,
+    voice::{Mode, VoiceLine},
+    window::page_row,
+};
+use crate::{
+    app::{App, Status},
+    pages, transform,
+};
 
-/// A Pages window (Library <-> Editor) attached to the app.
-pub struct PagesWindow {
+/// Names of the window's pages.
+pub const LIBRARY: &str = "pages";
+pub const EDITOR: &str = "page";
+
+/// How long typing pauses before the page is written to disk.
+const SAVE_AFTER: Duration = Duration::from_millis(400);
+
+/// Where an open page is kept. Shared with the words still being spoken for it,
+/// so they follow it when it is renamed. `None` once it is deleted.
+type Place = Rc<RefCell<Option<PathBuf>>>;
+
+/// The list of pages, and the editor.
+pub struct Pages {
     app: Weak<App>,
-    window: adw::Window,
-    stack: gtk::Stack,
+    nav: adw::NavigationView,
     list: gtk::ListBox,
     folder_label: gtk::Label,
-    editor_title: gtk::Label,
-    editor_folder: gtk::Label,
-    buffer: gtk::TextBuffer,
-    view: gtk::TextView,
-    revert_button: gtk::Button,
-    polish_button: gtk::MenuButton,
-    current: RefCell<Option<PathBuf>>,
+    editor: Editor,
+    current: RefCell<Option<Place>>,
     /// When the open file last changed as far as this window knows.
     on_disk: Cell<Option<SystemTime>>,
+    /// Typed and not yet written.
+    unsaved: Cell<bool>,
+    /// Counts edits, so only the last of a run is written.
+    edits: Cell<u64>,
     /// The last spoken passage or Polish, until the page is edited again.
     last_change: RefCell<Option<Change>>,
-    /// Guards programmatic buffer updates from triggering redundant disk writes.
-    suppress_save: RefCell<bool>,
+    /// Set while yawp itself changes the text, which it saves its own way.
+    own_edit: Cell<bool>,
     /// Guards async Polish completion against page switches and concurrent edits.
     polish_guard: PolishGuard,
+}
+
+struct Editor {
+    title: gtk::Entry,
+    folder: gtk::Label,
+    buffer: gtk::TextBuffer,
+    view: gtk::TextView,
+    hint: gtk::Label,
+    record: gtk::Button,
+    revert: gtk::Button,
+    polish: gtk::MenuButton,
+    delete: gtk::Button,
+    strip: gtk::Revealer,
+    line: VoiceLine,
+    heard: gtk::Label,
 }
 
 /// What the button beside Polish takes back.
@@ -51,13 +85,24 @@ enum Change {
     },
 }
 
-/// Where the words being spoken will go: the cursor or selection when recording
-/// began. Marks move with the text, so typing meanwhile does not misplace them.
+/// Where the words being spoken will go: the page, and the cursor or selection in
+/// it, when recording began. Marks move with the text, so typing meanwhile does
+/// not misplace them.
 pub struct Landing {
-    page: u64,
+    place: Place,
+    visit: u64,
     start: gtk::TextMark,
     end: gtk::TextMark,
     selected: String,
+    /// The title and all the text then.
+    before: String,
+}
+
+impl Landing {
+    /// The page's file, unless it was deleted meanwhile.
+    pub fn path(&self) -> Option<PathBuf> {
+        self.place.borrow().clone()
+    }
 }
 
 impl Drop for Landing {
@@ -84,7 +129,6 @@ struct PolishTicket {
     page: u64,
     buffer: u64,
     polish: u64,
-    path: PathBuf,
     snapshot: String,
 }
 
@@ -106,27 +150,18 @@ impl PolishGuard {
         self.buffer.update(|n| n + 1);
     }
 
-    fn begin_polish(&self, path: PathBuf, snapshot: String) -> PolishTicket {
+    fn begin_polish(&self, snapshot: String) -> PolishTicket {
         self.polish.update(|n| n + 1);
         PolishTicket {
             page: self.page.get(),
             buffer: self.buffer.get(),
             polish: self.polish.get(),
-            path,
             snapshot,
         }
     }
 
-    fn check_completion(
-        &self,
-        ticket: &PolishTicket,
-        current_path: Option<&PathBuf>,
-        current_text: &str,
-    ) -> PolishDecision {
-        if self.page.get() != ticket.page
-            || self.polish.get() != ticket.polish
-            || current_path != Some(&ticket.path)
-        {
+    fn check_completion(&self, ticket: &PolishTicket, current_text: &str) -> PolishDecision {
+        if self.page.get() != ticket.page || self.polish.get() != ticket.polish {
             return PolishDecision::StalePage;
         }
         if self.buffer.get() != ticket.buffer || current_text != ticket.snapshot {
@@ -136,331 +171,112 @@ impl PolishGuard {
     }
 }
 
-impl PagesWindow {
-    pub fn new(app: &Rc<App>, parent: Option<&adw::ApplicationWindow>) -> Rc<Self> {
-        let window = adw::Window::builder()
-            .application(&app.gtk)
-            .title("Pages")
-            .default_width(780)
-            .default_height(720)
-            .width_request(380)
-            .height_request(420)
-            .build();
-        if let Some(parent) = parent {
-            window.set_transient_for(Some(parent));
-        }
-
-        let stack = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::SlideLeftRight)
-            .build();
-        let (lib_view, journal_btn, new_btn, folder_label, list) = build_library_view();
-        let (
-            ed_view,
-            back_btn,
-            editor_title,
-            editor_folder,
-            revert_button,
-            polish_button,
-            buffer,
-            view,
-        ) = build_editor_view();
-        stack.add_named(&lib_view, Some("library"));
-        stack.add_named(&ed_view, Some("editor"));
-        window.set_content(Some(&stack));
-
+impl Pages {
+    /// Adds the list and the editor to `nav`.
+    pub fn new(app: &Weak<App>, nav: &adw::NavigationView) -> Rc<Self> {
+        let (library, journal, new, folder_label, list) = build_library();
+        let (page, editor) = Editor::new();
+        nav.add(&library);
+        nav.add(&page);
         let this = Rc::new(Self {
-            app: Rc::downgrade(app),
-            window,
-            stack,
+            app: app.clone(),
+            nav: nav.clone(),
             list,
             folder_label,
-            editor_title,
-            editor_folder,
-            buffer,
-            view,
-            revert_button,
-            polish_button,
+            editor,
             current: RefCell::new(None),
             on_disk: Cell::new(None),
+            unsaved: Cell::new(false),
+            edits: Cell::new(0),
             last_change: RefCell::new(None),
-            suppress_save: RefCell::new(false),
+            own_edit: Cell::new(false),
             polish_guard: PolishGuard::default(),
         });
-
-        Self::connect(&this, &journal_btn, &new_btn, &back_btn);
-        this.refresh_library();
+        Self::connect(&this, &journal, &new);
         this
     }
 
-    pub fn present(self: &Rc<Self>) {
-        self.refresh_library();
-        self.window.present();
+    fn showing(&self, tag: &str) -> bool {
+        self.nav
+            .visible_page()
+            .and_then(|page| page.tag())
+            .is_some_and(|visible| visible == tag)
     }
 
-    pub fn widget(&self) -> adw::Window {
-        self.window.clone()
-    }
-
-    /// Remembers the cursor or selection of the open page, for words now being spoken.
-    pub fn landing(&self) -> Option<Landing> {
-        self.current.borrow().as_ref()?;
-        let (start, end) = self.buffer.selection_bounds().unwrap_or_else(|| {
-            let cursor = self.buffer.iter_at_mark(&self.buffer.get_insert());
-            (cursor, cursor)
-        });
-        Some(Landing {
-            page: self.polish_guard.page.get(),
-            selected: self.buffer.text(&start, &end, false).into(),
-            start: self.buffer.create_mark(None, &start, false),
-            end: self.buffer.create_mark(None, &end, false),
-        })
-    }
-
-    /// Puts a voice note into `path` if it is the open page: where it was begun,
-    /// or at the end if that was not on this page. Returns whether it was open.
-    pub fn speak_if_open(&self, path: &Path, landing: Option<&Landing>, note: &str) -> bool {
-        if self.current.borrow().as_deref() != Some(path) {
-            return false;
-        }
-        let end_of_page = self.buffer.end_iter();
-        let (start, end) = landing
-            .filter(|landing| landing.page == self.polish_guard.page.get())
-            .map_or((end_of_page, end_of_page), |landing| {
-                let start = self.buffer.iter_at_mark(&landing.start);
-                let end = self.buffer.iter_at_mark(&landing.end);
-                // Only the very words that were selected are replaced.
-                if self.buffer.text(&start, &end, false) == landing.selected {
-                    (start, end)
-                } else {
-                    (end, end)
-                }
-            });
-        let offset = |iter: &gtk::TextIter| usize::try_from(iter.offset()).unwrap_or(0);
-        let edit = pages::place(&self.text(), offset(&start), offset(&end), note);
-        // GTK counts characters in `i32`, so offsets within the buffer always fit.
-        let at = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
-        let replaced = self.replace(at(edit.start), at(edit.end), &edit.insert);
-        self.buffer
-            .place_cursor(&self.buffer.iter_at_offset(at(edit.caret)));
-        self.offer_undo(Change::Spoken {
-            start: at(edit.start),
-            inserted: edit.insert,
-            replaced,
-        });
-        true
-    }
-
-    fn text(&self) -> String {
-        self.buffer
-            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
-            .into()
-    }
-
-    /// Changes part of the page in one step, saves it and returns what was there.
-    fn replace(&self, start: i32, end: i32, with: &str) -> String {
-        let mut start = self.buffer.iter_at_offset(start);
-        let mut end = self.buffer.iter_at_offset(end);
-        let replaced = self.buffer.text(&start, &end, false).into();
-        self.polish_guard.on_buffer_changed();
-        *self.suppress_save.borrow_mut() = true;
-        self.buffer.begin_user_action();
-        self.buffer.delete(&mut start, &mut end);
-        self.buffer.insert(&mut start, with);
-        self.buffer.end_user_action();
-        *self.suppress_save.borrow_mut() = false;
-        self.save(&self.text());
-        replaced
-    }
-
-    fn take_back(&self) {
-        let Some(change) = self.last_change.take() else {
+    /// Shows the list of pages, leaving a page that is open.
+    pub fn show_library(self: &Rc<Self>) {
+        if self.showing(LIBRARY) {
             return;
-        };
-        self.forget_change();
-        match change {
-            Change::Polished(previous) => {
-                self.replace(0, self.buffer.char_count(), &previous);
-            }
-            Change::Spoken {
-                start,
-                inserted,
-                replaced,
-            } => {
-                let length = |text: &str| i32::try_from(text.chars().count()).unwrap_or(i32::MAX);
-                self.replace(start, start + length(&inserted), &replaced);
-                // Selected again, so it can be spoken over again at once.
-                self.buffer.select_range(
-                    &self.buffer.iter_at_offset(start + length(&replaced)),
-                    &self.buffer.iter_at_offset(start),
-                );
-            }
+        }
+        if !self.nav.pop_to_tag(LIBRARY) {
+            self.nav.pop_to_tag(super::window::HOME);
+            self.nav.push_by_tag(LIBRARY);
         }
     }
 
-    fn connect(
-        this: &Rc<Self>,
-        journal_btn: &gtk::Button,
-        new_btn: &gtk::Button,
-        back_btn: &gtk::Button,
-    ) {
-        let weak = Rc::downgrade(this);
-        journal_btn.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else { return };
-            let Some(app) = this.app.upgrade() else {
-                return;
-            };
-            let date = glib::DateTime::now_local()
-                .and_then(|d| d.format("%Y-%m-%d"))
-                .map_or_else(|_| "today".into(), |s| s.to_string());
-            match app
-                .pages_root()
-                .and_then(|root| pages::today_journal_path(&root, &date))
-            {
-                Ok(path) => this.open_page(&path, Some("Journal"), &date),
-                Err(e) => app.toast(&format!("Could not open journal: {e}")),
-            }
-        });
-
-        let weak = Rc::downgrade(this);
-        new_btn.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.prompt_new_page();
-            }
-        });
-
-        let weak = Rc::downgrade(this);
-        back_btn.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else { return };
-            this.current.replace(None);
-            this.polish_guard.on_page_changed();
-            this.polish_button.set_sensitive(true);
-            this.polish_button.set_label("Polish");
-            if let Some(app) = this.app.upgrade() {
-                app.set_active_page(None);
-            }
-            this.refresh_library();
-            this.stack.set_visible_child_name("library");
-        });
-
-        let weak = Rc::downgrade(this);
-        this.buffer.connect_changed(move |buffer| {
-            let Some(this) = weak.upgrade() else { return };
-            if *this.suppress_save.borrow() {
-                return;
-            }
-            this.polish_guard.on_buffer_changed();
-            // Reverting now would also throw away what was typed since.
-            this.forget_change();
-            this.save(&buffer.text(&buffer.start_iter(), &buffer.end_iter(), false));
-        });
-
-        let weak = Rc::downgrade(this);
-        this.revert_button.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.take_back();
-            }
-        });
-
-        let weak = Rc::downgrade(this);
-        this.window.connect_close_request(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.polish_guard.on_page_changed();
-                if let Some(app) = this.app.upgrade() {
-                    app.set_active_page(None);
-                }
-            }
-            glib::Propagation::Proceed
-        });
-    }
-
-    fn offer_undo(&self, change: Change) {
-        let (label, tooltip) = match change {
-            Change::Polished(_) => ("Revert", "Restore text from before the last Polish"),
-            Change::Spoken { .. } => ("Undo", "Take back what you just said"),
-        };
-        self.last_change.replace(Some(change));
-        self.revert_button.set_label(label);
-        self.revert_button.set_tooltip_text(Some(tooltip));
-        self.revert_button.set_visible(true);
-    }
-
-    fn forget_change(&self) {
-        self.last_change.replace(None);
-        self.revert_button.set_visible(false);
-    }
-
-    /// Writes the open page. If another program (a sync tool, another editor) has
-    /// changed the file meanwhile, both versions stay: this one goes on as a copy.
-    fn save(&self, text: &str) {
-        let Some(mut path) = self.current.borrow().clone() else {
-            return;
-        };
-        let app = self.app.upgrade();
-        if pages::modified(&path) != self.on_disk.get() {
-            path = pages::copy_path(&path);
-            self.current.replace(Some(path.clone()));
-            let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            self.editor_title.set_text(&name);
-            if let Some(app) = &app {
-                app.set_active_page(Some(path.clone()));
-                app.toast(&format!(
-                    "This page was changed elsewhere, so your version is now “{name}”."
-                ));
-            }
-        }
-        if let Err(e) = pages::write(&path, text)
-            && let Some(app) = &app
-        {
-            app.toast(&format!("Could not save page: {e}"));
-        }
-        self.on_disk.set(pages::modified(&path));
-    }
-
-    fn refresh_library(self: &Rc<Self>) {
+    /// Fills the list again; its folder may have changed.
+    pub fn refresh_library(self: &Rc<Self>) {
         while let Some(child) = self.list.first_child() {
             self.list.remove(&child);
         }
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let Ok(root) = app.pages_root() else {
-            return;
+        let found = app.pages_root().and_then(|root| {
+            self.folder_label.set_text(&format!(
+                "Kept as plain Markdown files in {}",
+                shortened(&root)
+            ));
+            pages::list(&root)
+        });
+        let found = match found {
+            Ok(found) => found,
+            Err(e) => {
+                app.toast(&format!("Your pages could not be read: {e}"));
+                return;
+            }
         };
-        self.folder_label
-            .set_text(&format!("Folder: {}", root.display()));
-        let found = pages::list(&root).unwrap_or_default();
         if found.is_empty() {
-            let row = adw::ActionRow::builder()
-                .title("No pages yet")
-                .subtitle(
-                    "Click Today's journal or + to start a blog post, journal entry, or book chapter.",
-                )
+            let empty = gtk::Label::builder()
+                .label("A page is for something longer: a post, an essay, a chapter. Start one and talk.")
+                .wrap(true)
+                .xalign(0.0)
                 .build();
-            self.list.append(&row);
-            return;
+            empty.add_css_class("empty");
+            self.list.append(
+                &gtk::ListBoxRow::builder()
+                    .child(&empty)
+                    .activatable(false)
+                    .build(),
+            );
         }
         for page in found {
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title(&page.title)
-                .subtitle(page.folder.as_deref().unwrap_or("Root"))
-                .activatable(true)
-                .build();
-            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+            let when = super::window::day_and_time(page.modified);
+            let row = page_row(&page, &when);
             let weak = Rc::downgrade(self);
-            let path = page.path;
-            let folder = page.folder;
-            let title = page.title;
-            row.connect_activated(move |_| {
+            row.connect_activate(move |_| {
                 if let Some(this) = weak.upgrade() {
-                    this.open_page(&path, folder.as_deref(), &title);
+                    this.open(&page.path);
                 }
             });
             self.list.append(&row);
         }
     }
 
-    fn open_page(self: &Rc<Self>, path: &Path, folder: Option<&str>, title: &str) {
+    /// Opens a page nobody has named yet, ready to type or speak. Its file is
+    /// made with its first words, so looking in and leaving creates nothing.
+    pub fn create(self: &Rc<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        match app.pages_root() {
+            Ok(root) => self.open(&pages::free_path(&root, pages::UNTITLED)),
+            Err(e) => app.toast(&format!("Could not start a page: {e}")),
+        }
+    }
+
+    pub fn open(self: &Rc<Self>, path: &Path) {
+        self.leave();
         let content = match pages::read(path) {
             Ok(text) => text,
             Err(e) => {
@@ -470,26 +286,515 @@ impl PagesWindow {
                 return;
             }
         };
-        self.current.replace(Some(path.to_owned()));
+        self.current
+            .replace(Some(Rc::new(RefCell::new(Some(path.to_owned())))));
         self.polish_guard.on_page_changed();
-        self.polish_button.set_sensitive(true);
-        self.polish_button.set_label("Polish");
-        self.on_disk.set(pages::modified(path));
-        self.forget_change();
-        self.editor_title.set_text(title);
-        self.editor_folder.set_text(folder.unwrap_or(""));
-        self.editor_folder.set_visible(folder.is_some());
-        *self.suppress_save.borrow_mut() = true;
-        self.buffer.set_text(&content);
+        self.reset_polish_button();
+        self.show_name(path);
+        self.show_text(path, &content);
         // Words spoken before the cursor is put anywhere go at the end.
-        self.buffer.place_cursor(&self.buffer.end_iter());
-        *self.suppress_save.borrow_mut() = false;
-        if let Some(app) = self.app.upgrade() {
-            app.set_active_page(Some(path.to_owned()));
-        }
+        let buffer = &self.editor.buffer;
+        buffer.place_cursor(&buffer.end_iter());
         self.rebuild_polish_menu();
-        self.stack.set_visible_child_name("editor");
-        self.view.grab_focus();
+        self.refresh_status();
+        if !self.showing(EDITOR) {
+            self.nav.push_by_tag(EDITOR);
+        }
+        // A new page starts at its name; Enter goes on to the text.
+        if path.exists() {
+            self.editor.view.grab_focus();
+        } else {
+            self.editor.title.grab_focus();
+        }
+    }
+
+    /// Writes what is unsaved and lets go of the open page.
+    pub fn leave(&self) {
+        let Some(path) = self.path() else {
+            self.current.replace(None);
+            return;
+        };
+        self.commit_title();
+        self.flush();
+        // A page with only a name is kept too.
+        let path = self.path().unwrap_or(path);
+        if !path.exists()
+            && !pages::is_untitled(&stem(&path))
+            && self.on_disk.get().is_none()
+            && let Err(e) = pages::write(&path, "")
+            && let Some(app) = self.app.upgrade()
+        {
+            app.toast(&format!("Could not save page: {e}"));
+        }
+        self.current.replace(None);
+        self.polish_guard.on_page_changed();
+        self.forget_change();
+    }
+
+    /// The open page's file.
+    fn path(&self) -> Option<PathBuf> {
+        self.current
+            .borrow()
+            .as_ref()
+            .and_then(|place| place.borrow().clone())
+    }
+
+    fn set_path(&self, path: PathBuf) {
+        if let Some(place) = self.current.borrow().as_ref() {
+            place.replace(Some(path));
+        }
+    }
+
+    fn show_name(&self, path: &Path) {
+        let name = stem(path);
+        // The empty field says "Untitled" itself, and is ready to be filled in.
+        let shown = if pages::is_untitled(&name) { "" } else { &name };
+        // Setting it moves the cursor to its start, so only when it differs.
+        if self.editor.title.text() != shown {
+            self.editor.title.set_text(shown);
+        }
+        let root = self.app.upgrade().and_then(|app| app.pages_root().ok());
+        let folder = path
+            .parent()
+            .filter(|dir| root.as_deref() != Some(dir))
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned());
+        self.editor
+            .folder
+            .set_text(folder.as_deref().unwrap_or_default());
+        self.editor.folder.set_visible(folder.is_some());
+    }
+
+    /// Fills the editor with what is on disk.
+    fn show_text(&self, path: &Path, content: &str) {
+        self.on_disk.set(pages::modified(path));
+        self.unsaved.set(false);
+        self.forget_change();
+        self.own_edit.set(true);
+        self.editor.buffer.set_text(content);
+        self.own_edit.set(false);
+    }
+
+    /// Takes up changes another program made to the open page, unless there is
+    /// typing here that they do not have.
+    pub fn catch_up(&self) {
+        let Some(path) = self.path() else { return };
+        let on_disk = pages::modified(&path);
+        if self.unsaved.get() || on_disk.is_none() || on_disk == self.on_disk.get() {
+            return;
+        }
+        let Ok(content) = pages::read(&path) else {
+            return;
+        };
+        let buffer = &self.editor.buffer;
+        let cursor = buffer.iter_at_mark(&buffer.get_insert()).offset();
+        self.polish_guard.on_buffer_changed();
+        self.show_text(&path, &content);
+        buffer.place_cursor(&buffer.iter_at_offset(cursor.min(buffer.char_count())));
+    }
+
+    /// Remembers the cursor or selection of the open page, for words now being spoken.
+    pub fn landing(&self) -> Option<Landing> {
+        let place = self.current.borrow().clone()?;
+        let buffer = &self.editor.buffer;
+        let (start, end) = buffer.selection_bounds().unwrap_or_else(|| {
+            let cursor = buffer.iter_at_mark(&buffer.get_insert());
+            (cursor, cursor)
+        });
+        Some(Landing {
+            place,
+            visit: self.polish_guard.page.get(),
+            selected: buffer.text(&start, &end, false).into(),
+            before: self.everything(),
+            start: buffer.create_mark(None, &start, false),
+            end: buffer.create_mark(None, &end, false),
+        })
+    }
+
+    /// Puts a voice note where it was begun, if its page is still open. Returns
+    /// whether the page now holds it on disk, or `None` when it is not open.
+    pub fn speak(self: &Rc<Self>, landing: &Landing, note: &str) -> Option<bool> {
+        let buffer = &self.editor.buffer;
+        let (start, end) = if landing.visit == self.polish_guard.page.get() {
+            let start = buffer.iter_at_mark(&landing.start);
+            let end = buffer.iter_at_mark(&landing.end);
+            // Only the very words that were selected are replaced.
+            if buffer.text(&start, &end, false) == landing.selected {
+                (start, end)
+            } else {
+                (end, end)
+            }
+        } else if self.path().is_some() && self.path() == landing.path() {
+            // Left and opened again meanwhile: its place is no longer known.
+            (buffer.end_iter(), buffer.end_iter())
+        } else {
+            return None;
+        };
+        let offset = |iter: &gtk::TextIter| usize::try_from(iter.offset()).unwrap_or(0);
+        let edit = pages::place(&self.text(), offset(&start), offset(&end), note);
+        // GTK counts characters in `i32`, so offsets within the buffer always fit.
+        let at = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
+        let (replaced, saved) = self.replace(at(edit.start), at(edit.end), &edit.insert);
+        buffer.place_cursor(&buffer.iter_at_offset(at(edit.caret)));
+        self.show_cursor();
+        self.offer_undo(Change::Spoken {
+            start: at(edit.start),
+            inserted: edit.insert,
+            replaced,
+        });
+        Some(saved)
+    }
+
+    /// Whether the user is in the text of a page: what they say, even with the
+    /// shortcut for typing, then goes there by the page's own rules, with Undo.
+    pub fn writing(&self) -> bool {
+        self.path().is_some()
+            && self.editor.view.has_focus()
+            && self
+                .nav
+                .root()
+                .and_downcast::<gtk::Window>()
+                .is_some_and(|window| window.is_active())
+    }
+
+    /// Whether `text` has come into the page since `landing`, in its words or its
+    /// title: the shortcut types into whatever is focused, which may be the page.
+    pub fn took_in(&self, landing: &Landing, text: &str) -> bool {
+        landing.visit == self.polish_guard.page.get()
+            && self.everything().matches(text).count() > landing.before.matches(text).count()
+    }
+
+    fn everything(&self) -> String {
+        format!("{}\n{}", self.editor.title.text(), self.text())
+    }
+
+    fn text(&self) -> String {
+        let buffer = &self.editor.buffer;
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .into()
+    }
+
+    fn show_cursor(&self) {
+        let view = &self.editor.view;
+        view.scroll_to_mark(&self.editor.buffer.get_insert(), 0.1, false, 0.0, 0.0);
+    }
+
+    /// Changes part of the page in one step and saves it. Returns what was there
+    /// and whether it could be saved.
+    fn replace(&self, start: i32, end: i32, with: &str) -> (String, bool) {
+        let buffer = &self.editor.buffer;
+        let mut start = buffer.iter_at_offset(start);
+        let mut end = buffer.iter_at_offset(end);
+        let replaced = buffer.text(&start, &end, false).into();
+        self.polish_guard.on_buffer_changed();
+        self.own_edit.set(true);
+        buffer.begin_user_action();
+        buffer.delete(&mut start, &mut end);
+        buffer.insert(&mut start, with);
+        buffer.end_user_action();
+        self.own_edit.set(false);
+        self.unsaved.set(true);
+        (replaced, self.flush())
+    }
+
+    fn take_back(&self) {
+        let Some(change) = self.last_change.take() else {
+            return;
+        };
+        self.forget_change();
+        let buffer = &self.editor.buffer;
+        match change {
+            Change::Polished(previous) => {
+                self.replace(0, buffer.char_count(), &previous);
+            }
+            Change::Spoken {
+                start,
+                inserted,
+                replaced,
+            } => {
+                let length = |text: &str| i32::try_from(text.chars().count()).unwrap_or(i32::MAX);
+                self.replace(start, start + length(&inserted), &replaced);
+                // Selected again, so it can be spoken over again at once.
+                buffer.select_range(
+                    &buffer.iter_at_offset(start + length(&replaced)),
+                    &buffer.iter_at_offset(start),
+                );
+            }
+        }
+        self.show_cursor();
+        self.editor.view.grab_focus();
+    }
+
+    fn connect(this: &Rc<Self>, journal: &gtk::Button, new: &gtk::Button) {
+        let on_click = |button: &gtk::Button, run: fn(&Rc<Self>)| {
+            let weak = Rc::downgrade(this);
+            button.connect_clicked(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    run(&this);
+                }
+            });
+        };
+        on_click(journal, Self::open_journal);
+        on_click(new, Self::create);
+        on_click(&this.editor.revert, |this| this.take_back());
+        on_click(&this.editor.delete, Self::confirm_delete);
+
+        let weak = Rc::downgrade(this);
+        this.nav.connect_popped(move |_, page| {
+            if let Some(this) = weak.upgrade()
+                && page.tag().is_some_and(|tag| tag == EDITOR)
+            {
+                this.leave();
+            }
+        });
+
+        let weak = Rc::downgrade(this);
+        this.editor.buffer.connect_changed(move |buffer| {
+            let Some(this) = weak.upgrade() else { return };
+            this.editor.hint.set_visible(buffer.char_count() == 0);
+            if this.own_edit.get() {
+                return;
+            }
+            this.polish_guard.on_buffer_changed();
+            // Reverting now would also throw away what was typed since.
+            this.forget_change();
+            this.save_soon();
+        });
+
+        let weak = Rc::downgrade(this);
+        this.editor.title.connect_activate(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.commit_title();
+                this.editor.view.grab_focus();
+                // A name too long for the window shows its start, not its end.
+                this.editor.title.set_position(0);
+            }
+        });
+        let focus = gtk::EventControllerFocus::new();
+        let weak = Rc::downgrade(this);
+        focus.connect_leave(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.commit_title();
+            }
+        });
+        this.editor.title.add_controller(focus);
+    }
+
+    fn open_journal(self: &Rc<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let opened = glib::DateTime::now_local()
+            .and_then(|now| now.format("%Y-%m-%d"))
+            .map_err(std::io::Error::other)
+            .and_then(|date| pages::today_journal_path(&app.pages_root()?, &date));
+        match opened {
+            Ok(path) => {
+                self.open(&path);
+                // It has its name already.
+                self.editor.view.grab_focus();
+            }
+            Err(e) => app.toast(&format!("Could not open journal: {e}")),
+        }
+    }
+
+    /// Names the open page's file after what is in the title field.
+    fn commit_title(&self) {
+        let Some(path) = self.path() else { return };
+        let before = stem(&path);
+        let wanted = pages::file_title(&self.editor.title.text());
+        let Some(wanted) = wanted.filter(|wanted| *wanted != before) else {
+            self.show_name(&path);
+            return;
+        };
+        // First, so a change another program made is noticed under the old name.
+        self.flush();
+        let path = self.path().unwrap_or(path);
+        match pages::rename(&path, &wanted) {
+            Ok(renamed) => {
+                self.show_name(&renamed);
+                self.set_path(renamed);
+            }
+            Err(e) => {
+                self.show_name(&path);
+                if let Some(app) = self.app.upgrade() {
+                    app.toast(&format!("Could not rename the page: {e}"));
+                }
+            }
+        }
+    }
+
+    fn confirm_delete(self: &Rc<Self>) {
+        let Some(path) = self.path() else { return };
+        if !path.exists() && self.editor.buffer.char_count() == 0 {
+            self.nav.pop();
+            return;
+        }
+        let name = stem(&path);
+        let confirm = adw::AlertDialog::builder()
+            .heading("Delete this page?")
+            .body(format!("“{name}” goes to your desktop's bin."))
+            .close_response("cancel")
+            .default_response("cancel")
+            .build();
+        confirm.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+        confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        let weak = Rc::downgrade(self);
+        confirm.connect_response(Some("delete"), move |_, _| {
+            if let Some(this) = weak.upgrade() {
+                this.delete();
+            }
+        });
+        confirm.present(Some(&self.nav));
+    }
+
+    fn delete(&self) {
+        // What was typed last goes to the bin with the rest.
+        self.flush();
+        let Some(path) = self.path() else { return };
+        if path.exists()
+            && let Err(e) = gio::File::for_path(&path).trash(gio::Cancellable::NONE)
+        {
+            if let Some(app) = self.app.upgrade() {
+                app.toast(&format!("Could not delete the page: {e}"));
+            }
+            return;
+        }
+        // Words still being spoken for it go into history instead.
+        if let Some(place) = self.current.take() {
+            place.replace(None);
+        }
+        self.nav.pop();
+    }
+
+    fn offer_undo(&self, change: Change) {
+        let (label, tooltip) = match change {
+            Change::Polished(_) => ("Revert", "Restore text from before the last Polish"),
+            Change::Spoken { .. } => ("Undo", "Take back what you just said"),
+        };
+        self.last_change.replace(Some(change));
+        self.editor.revert.set_label(label);
+        self.editor.revert.set_tooltip_text(Some(tooltip));
+        self.editor.revert.set_visible(true);
+    }
+
+    fn forget_change(&self) {
+        self.last_change.replace(None);
+        self.editor.revert.set_visible(false);
+    }
+
+    /// Writes the page once typing pauses: a write waits for the disk, which
+    /// would be felt on every key.
+    fn save_soon(self: &Rc<Self>) {
+        self.unsaved.set(true);
+        let turn = self.edits.get() + 1;
+        self.edits.set(turn);
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(SAVE_AFTER, move || {
+            if let Some(this) = weak.upgrade()
+                && this.edits.get() == turn
+            {
+                this.flush();
+            }
+        });
+    }
+
+    /// Writes the open page now if it has unsaved changes. If another program (a
+    /// sync tool, another editor) has changed the file meanwhile, both versions
+    /// stay: this one goes on as a copy. Returns whether all is on disk.
+    pub fn flush(&self) -> bool {
+        if !self.unsaved.get() {
+            return true;
+        }
+        let Some(mut path) = self.path() else {
+            return false;
+        };
+        let app = self.app.upgrade();
+        if pages::modified(&path) != self.on_disk.get() {
+            path = pages::copy_path(&path);
+            self.set_path(path.clone());
+            self.show_name(&path);
+            if let Some(app) = &app {
+                app.toast(&format!(
+                    "This page was changed elsewhere, so your version is now “{}”.",
+                    stem(&path)
+                ));
+            }
+        }
+        let written = pages::write(&path, &self.text());
+        self.on_disk.set(pages::modified(&path));
+        match written {
+            Ok(()) => {
+                self.unsaved.set(false);
+                true
+            }
+            Err(e) => {
+                if let Some(app) = &app {
+                    app.toast(&format!("Could not save page: {e}"));
+                }
+                false
+            }
+        }
+    }
+
+    /// Shows whether yawp is listening or writing, above the text.
+    pub fn refresh_status(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let status = app.status();
+        let recording = status == Status::Recording;
+        let editor = &self.editor;
+        let (icon, label) = if recording {
+            (STOP_ICON, "Stop and add the words")
+        } else {
+            (
+                MIC_ICON,
+                "Speak at the cursor, or over a selection to replace it",
+            )
+        };
+        editor.record.set_icon_name(icon);
+        editor.record.set_tooltip_text(Some(label));
+        editor
+            .record
+            .update_property(&[gtk::accessible::Property::Label(label)]);
+        editor
+            .record
+            .set_sensitive(matches!(status, Status::Ready(_) | Status::Recording));
+        let busy = recording || status == Status::Transcribing;
+        editor.strip.set_reveal_child(busy);
+        if !busy {
+            return;
+        }
+        let (mode, words) = if !recording {
+            (Mode::Writing, "Writing it down.".to_owned())
+        } else if app.hearing() {
+            (
+                Mode::Listening,
+                app.microphone().map_or_else(
+                    || "Listening.".into(),
+                    |name| format!("Listening through {name}."),
+                ),
+            )
+        } else {
+            (
+                Mode::Resting,
+                "Wait for it. The microphone gives no sound yet.".into(),
+            )
+        };
+        editor.line.set_mode(mode);
+        editor.heard.set_text(&words);
+    }
+
+    /// A microphone reading for the voice line, 0 to 1.
+    pub fn level(&self, level: f32) {
+        self.editor.line.level(level);
+    }
+
+    fn reset_polish_button(&self) {
+        self.editor.polish.set_sensitive(true);
+        self.editor.polish.set_label("Polish");
     }
 
     fn rebuild_polish_menu(self: &Rc<Self>) {
@@ -521,26 +826,24 @@ impl PagesWindow {
             vbox.append(&btn);
         }
         popover.set_child(Some(&vbox));
-        self.polish_button.set_popover(Some(&popover));
+        self.editor.polish.set_popover(Some(&popover));
     }
 
     fn run_polish(self: &Rc<Self>, instruction: String) {
         let Some(app) = self.app.upgrade() else {
             return;
         };
-        let Some(page_path) = self.current.borrow().clone() else {
+        if self.path().is_none() {
             return;
-        };
+        }
         let backend = app.settings().transform;
-        let full = self
-            .buffer
-            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
-            .to_string();
-        let selection = self.buffer.selection_bounds().map(|(a, b)| {
+        let full = self.text();
+        let buffer = &self.editor.buffer;
+        let selection = buffer.selection_bounds().map(|(a, b)| {
             (
                 a.offset(),
                 b.offset(),
-                self.buffer.text(&a, &b, false).to_string(),
+                buffer.text(&a, &b, false).to_string(),
             )
         });
         let target_text = selection
@@ -551,9 +854,9 @@ impl PagesWindow {
             return;
         }
 
-        let ticket = self.polish_guard.begin_polish(page_path, full.clone());
-        self.polish_button.set_sensitive(false);
-        self.polish_button.set_label("Polishing…");
+        let ticket = self.polish_guard.begin_polish(full);
+        self.editor.polish.set_sensitive(false);
+        self.editor.polish.set_label("Polishing…");
         let (tx, rx) = async_channel::bounded(1);
         thread::spawn(move || {
             let result = transform::run(&backend, &instruction, &target_text);
@@ -573,269 +876,296 @@ impl PagesWindow {
     }
 
     fn finish_polish(
-        self: &Rc<Self>,
+        &self,
         ticket: &PolishTicket,
         selection: Option<(i32, i32)>,
         result: std::io::Result<String>,
     ) {
-        let current_path = self.current.borrow().clone();
-        let current_text = self
-            .buffer
-            .text(&self.buffer.start_iter(), &self.buffer.end_iter(), false)
-            .to_string();
-        match self
-            .polish_guard
-            .check_completion(ticket, current_path.as_ref(), &current_text)
-        {
-            PolishDecision::StalePage => {}
-            PolishDecision::BufferModified => {
-                self.polish_button.set_sensitive(true);
-                self.polish_button.set_label("Polish");
-                if let Some(app) = self.app.upgrade() {
-                    match result {
-                        Ok(_) => {
-                            app.toast("Page changed while polishing; kept your newer edits.");
-                        }
-                        Err(e) => app.toast(&format!("Polish failed: {e}")),
-                    }
-                }
-            }
-            PolishDecision::Apply => {
-                self.polish_button.set_sensitive(true);
-                self.polish_button.set_label("Polish");
-                match result {
-                    Ok(edited) => {
-                        let (start, end) = selection.unwrap_or((0, self.buffer.char_count()));
-                        self.replace(start, end, &edited);
-                        self.offer_undo(Change::Polished(ticket.snapshot.clone()));
-                    }
-                    Err(e) => {
-                        if let Some(app) = self.app.upgrade() {
-                            app.toast(&format!("Polish failed: {e}"));
-                        }
-                    }
-                }
-            }
+        let decision = self.polish_guard.check_completion(ticket, &self.text());
+        if decision == PolishDecision::StalePage {
+            return;
         }
-    }
-
-    fn prompt_new_page(self: &Rc<Self>) {
-        let dialog = adw::AlertDialog::builder()
-            .heading("New page")
-            .body("Saved as a plain Markdown file in your Pages folder.")
-            .close_response("cancel")
-            .default_response("create")
-            .build();
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        let folder = gtk::Entry::builder()
-            .placeholder_text("Folder (optional, e.g. Book, Blog, Journal)")
-            .build();
-        let title = gtk::Entry::builder()
-            .placeholder_text("Title (e.g. Chapter 1)")
-            .activates_default(true)
-            .build();
-        form.append(&folder);
-        form.append(&title);
-        dialog.set_extra_child(Some(&form));
-        dialog.add_responses(&[("cancel", "Cancel"), ("create", "Create")]);
-        dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
-
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(Some("create"), move |_, _| {
-            let Some(this) = weak.upgrade() else { return };
-            let Some(app) = this.app.upgrade() else {
+        self.reset_polish_button();
+        let message = match (result, decision) {
+            (Err(e), _) => format!("Polish failed: {e}"),
+            (Ok(edited), PolishDecision::Apply) => {
+                let (start, end) = selection.unwrap_or((0, self.editor.buffer.char_count()));
+                self.replace(start, end, &edited);
+                self.offer_undo(Change::Polished(ticket.snapshot.clone()));
                 return;
-            };
-            let folder_text = folder.text().to_string();
-            let title_text = title.text().to_string();
-            let folder_opt = (!folder_text.trim().is_empty()).then_some(folder_text.trim());
-            match app
-                .pages_root()
-                .and_then(|root| pages::page_path(&root, folder_opt, &title_text))
-                .and_then(|path| {
-                    if !path.exists() {
-                        pages::write(&path, &format!("# {}\n\n", title_text.trim()))?;
-                    }
-                    Ok(path)
-                }) {
-                Ok(path) => this.open_page(&path, folder_opt, title_text.trim()),
-                Err(e) => app.toast(&format!("Could not create page: {e}")),
             }
-        });
-        dialog.present(Some(&self.window));
+            (Ok(_), _) => "Page changed while polishing; kept your newer edits.".into(),
+        };
+        if let Some(app) = self.app.upgrade() {
+            app.toast(&message);
+        }
     }
 }
 
-fn build_library_view() -> (
-    adw::ToolbarView,
+/// A page's name: its file's, without `.md`.
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// `path` with the home folder as `~`.
+fn shortened(path: &Path) -> String {
+    path.strip_prefix(glib::home_dir()).map_or_else(
+        |_| path.display().to_string(),
+        |rest| format!("~/{}", rest.display()),
+    )
+}
+
+fn build_library() -> (
+    adw::NavigationPage,
     gtk::Button,
     gtk::Button,
     gtk::Label,
     gtk::ListBox,
 ) {
-    let lib_bar = adw::HeaderBar::new();
-    let journal_btn = gtk::Button::builder()
+    let bar = adw::HeaderBar::new();
+    let journal = gtk::Button::builder()
         .label("Today's journal")
-        .tooltip_text("Open or create Journal/YYYY-MM-DD.md")
+        .tooltip_text("Open the page for today, or start it")
+        .valign(gtk::Align::Center)
         .build();
-    journal_btn.add_css_class("line");
-    let new_btn = gtk::Button::builder()
-        .icon_name("document-new-symbolic")
-        .tooltip_text("New page")
+    journal.add_css_class("line");
+    let new = gtk::Button::builder()
+        .label("New page")
+        .tooltip_text("New page (Ctrl+N)")
+        .valign(gtk::Align::Center)
         .build();
-    new_btn.add_css_class("flat");
-    lib_bar.pack_start(&journal_btn);
-    lib_bar.pack_end(&new_btn);
+    new.add_css_class("ink");
+    bar.pack_end(&new);
+    bar.pack_end(&journal);
 
     let folder_label = gtk::Label::builder()
         .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::Start)
+        .wrap(true)
+        .wrap_mode(pango::WrapMode::WordChar)
         .margin_top(8)
-        .margin_bottom(8)
+        .margin_bottom(12)
         .build();
     folder_label.add_css_class("dim-label");
-
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .build();
-    list.add_css_class("boxed-list");
-    let lib_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    lib_box.append(&folder_label);
-    lib_box.append(&list);
-    let lib_clamp = adw::Clamp::builder()
-        .maximum_size(680)
-        .margin_start(16)
-        .margin_end(16)
-        .margin_bottom(24)
-        .child(&lib_box)
-        .build();
-    let lib_scroll = gtk::ScrolledWindow::builder()
+    list.add_css_class("dictations");
+    list.update_property(&[gtk::accessible::Property::Label("Pages")]);
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    column.append(&folder_label);
+    column.append(&list);
+    let scroll = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
-        .child(&lib_clamp)
+        .child(&super::window::clamp(&column))
         .build();
-    let lib_view = adw::ToolbarView::new();
-    lib_view.add_top_bar(&lib_bar);
-    lib_view.set_content(Some(&lib_scroll));
-    (lib_view, journal_btn, new_btn, folder_label, list)
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&bar);
+    view.set_content(Some(&scroll));
+    let page = adw::NavigationPage::builder()
+        .title("Pages")
+        .tag(LIBRARY)
+        .child(&view)
+        .build();
+    (page, journal, new, folder_label, list)
 }
 
-fn build_editor_view() -> (
-    adw::ToolbarView,
+fn build_editor_bar() -> (
+    adw::HeaderBar,
+    gtk::Label,
     gtk::Button,
-    gtk::Label,
-    gtk::Label,
     gtk::Button,
     gtk::MenuButton,
-    gtk::TextBuffer,
-    gtk::TextView,
+    gtk::Button,
 ) {
-    let ed_bar = adw::HeaderBar::new();
-    let back_btn = gtk::Button::builder()
-        .icon_name("go-previous-symbolic")
-        .tooltip_text("Back to pages")
-        .build();
-    let title_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    let editor_title = gtk::Label::builder().xalign(0.5).build();
-    editor_title.add_css_class("heading");
-    let editor_folder = gtk::Label::builder().xalign(0.5).build();
-    editor_folder.add_css_class("caption");
-    editor_folder.add_css_class("dim-label");
-    title_box.append(&editor_title);
-    title_box.append(&editor_folder);
-    ed_bar.set_title_widget(Some(&title_box));
-
-    let record_btn = gtk::Button::builder()
-        .icon_name(super::MIC_ICON)
-        .tooltip_text("Speak at the cursor, or over a selection to replace it")
+    let bar = adw::HeaderBar::new();
+    let folder = gtk::Label::new(None);
+    folder.add_css_class("dim-label");
+    bar.set_title_widget(Some(&folder));
+    let record = gtk::Button::builder()
+        .icon_name(MIC_ICON)
         .action_name("app.note")
+        // The cursor stays in the text while speaking.
+        .focus_on_click(false)
+        .valign(gtk::Align::Center)
         .build();
-    record_btn.add_css_class("flat");
-    let revert_button = gtk::Button::builder().visible(false).build();
-    revert_button.add_css_class("flat");
-    let polish_button = gtk::MenuButton::builder()
+    record.add_css_class("flat");
+    record.add_css_class("tool");
+    record.add_css_class("speak");
+    let revert = gtk::Button::builder()
+        .visible(false)
+        .valign(gtk::Align::Center)
+        .build();
+    revert.add_css_class("flat");
+    let polish = gtk::MenuButton::builder()
         .label("Polish")
         .tooltip_text("Run an AI edit on the selected text or the whole page")
+        .valign(gtk::Align::Center)
         .build();
-    polish_button.add_css_class("line");
-    ed_bar.pack_start(&back_btn);
-    ed_bar.pack_end(&polish_button);
-    ed_bar.pack_end(&revert_button);
-    ed_bar.pack_end(&record_btn);
-
-    let buffer = gtk::TextBuffer::new(None);
-    let view = gtk::TextView::builder()
-        .buffer(&buffer)
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .top_margin(24)
-        .bottom_margin(48)
-        .left_margin(24)
-        .right_margin(24)
-        .vexpand(true)
+    polish.add_css_class("line");
+    let delete = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .tooltip_text("Delete this page")
+        .valign(gtk::Align::Center)
         .build();
-    view.add_css_class("page-editor");
-    let ed_clamp = adw::Clamp::builder().maximum_size(700).child(&view).build();
-    let ed_scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .child(&ed_clamp)
-        .build();
-    let ed_view = adw::ToolbarView::new();
-    ed_view.add_top_bar(&ed_bar);
-    ed_view.set_content(Some(&ed_scroll));
-    (
-        ed_view,
-        back_btn,
-        editor_title,
-        editor_folder,
-        revert_button,
-        polish_button,
-        buffer,
-        view,
-    )
+    delete.add_css_class("flat");
+    delete.add_css_class("tool");
+    delete.update_property(&[gtk::accessible::Property::Label("Delete this page")]);
+    bar.pack_end(&delete);
+    bar.pack_end(&polish);
+    bar.pack_end(&record);
+    bar.pack_end(&revert);
+    (bar, folder, record, revert, polish, delete)
 }
+
+impl Editor {
+    fn new() -> (adw::NavigationPage, Self) {
+        let (bar, folder, record, revert, polish, delete) = build_editor_bar();
+        let line = VoiceLine::new(360, 56, true);
+        line.widget().set_hexpand(true);
+        let heard = gtk::Label::builder()
+            .wrap(true)
+            .xalign(0.0)
+            .margin_top(4)
+            .margin_bottom(10)
+            .build();
+        let words = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        words.add_css_class("strip");
+        words.append(line.widget());
+        words.append(
+            &adw::Clamp::builder()
+                .maximum_size(WIDTH)
+                .tightening_threshold(WIDTH)
+                .child(&heard)
+                .build(),
+        );
+        let strip = gtk::Revealer::builder().child(&words).build();
+
+        let title = gtk::Entry::builder()
+            .placeholder_text(pages::UNTITLED)
+            .has_frame(false)
+            .build();
+        title.add_css_class("page-title");
+        title.update_property(&[gtk::accessible::Property::Label("Title")]);
+        let buffer = gtk::TextBuffer::new(None);
+        let view = gtk::TextView::builder()
+            .buffer(&buffer)
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .top_margin(8)
+            // Room to write at the end without sitting on the window's edge.
+            .bottom_margin(160)
+            .build();
+        view.add_css_class("page-editor");
+        view.update_property(&[gtk::accessible::Property::Label("Text")]);
+        // Scrolls the text itself, so the cursor stays in sight while typing.
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(
+                &adw::ClampScrollable::builder()
+                    .maximum_size(WIDTH)
+                    .tightening_threshold(WIDTH)
+                    .child(&view)
+                    .build(),
+            )
+            .build();
+        let hint = gtk::Label::builder()
+            .label("Write, or press the microphone and talk.")
+            .xalign(0.0)
+            .valign(gtk::Align::Start)
+            .margin_top(8)
+            .build();
+        hint.add_css_class("page-hint");
+        let over = adw::Clamp::builder()
+            .maximum_size(WIDTH)
+            .tightening_threshold(WIDTH)
+            .can_target(false)
+            .child(&hint)
+            .build();
+        let text = gtk::Overlay::builder().child(&scroll).build();
+        text.add_overlay(&over);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.add_css_class("page");
+        column.append(
+            &adw::Clamp::builder()
+                .maximum_size(WIDTH)
+                .tightening_threshold(WIDTH)
+                .child(&title)
+                .build(),
+        );
+        column.append(&text);
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&bar);
+        toolbar.add_top_bar(&strip);
+        toolbar.set_content(Some(&column));
+        let page = adw::NavigationPage::builder()
+            .title("Page")
+            .tag(EDITOR)
+            .child(&toolbar)
+            .build();
+        (
+            page,
+            Self {
+                title,
+                folder,
+                buffer,
+                view,
+                hint,
+                record,
+                revert,
+                polish,
+                delete,
+                strip,
+                line,
+                heard,
+            },
+        )
+    }
+}
+
+/// The widest the text gets: about 75 characters to a line.
+const WIDTH: i32 = 700;
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::{PolishDecision, PolishGuard};
 
     #[test]
     fn polish_guard_rejects_stale_page_switches_and_concurrent_edits() {
         let guard = PolishGuard::default();
-        let page_a = PathBuf::from("/tmp/pages/a.md");
-        let page_b = PathBuf::from("/tmp/pages/b.md");
 
         // Case 1: unmodified same page applies cleanly.
-        let ticket = guard.begin_polish(page_a.clone(), "raw draft".into());
+        let ticket = guard.begin_polish("raw draft".into());
         assert_eq!(
-            guard.check_completion(&ticket, Some(&page_a), "raw draft"),
+            guard.check_completion(&ticket, "raw draft"),
             PolishDecision::Apply
         );
 
         // Case 2: user edits or appends voice note while Polish is in flight.
-        let ticket = guard.begin_polish(page_a.clone(), "raw draft".into());
+        let ticket = guard.begin_polish("raw draft".into());
         guard.on_buffer_changed();
         assert_eq!(
-            guard.check_completion(&ticket, Some(&page_a), "raw draft\n\nnew voice note"),
+            guard.check_completion(&ticket, "raw draft\n\nnew voice note"),
             PolishDecision::BufferModified
         );
 
         // Case 3: user switches to page B while Polish for page A is in flight.
-        let ticket = guard.begin_polish(page_a.clone(), "raw draft".into());
+        let ticket = guard.begin_polish("raw draft".into());
         guard.on_page_changed();
         assert_eq!(
-            guard.check_completion(&ticket, Some(&page_b), "page b text"),
+            guard.check_completion(&ticket, "page b text"),
             PolishDecision::StalePage
         );
 
         // Case 4: user leaves page A and returns to page A before Polish finishes.
-        let ticket = guard.begin_polish(page_a.clone(), "raw draft".into());
+        let ticket = guard.begin_polish("raw draft".into());
         guard.on_page_changed(); // back to library
         guard.on_page_changed(); // reopen page A
         assert_eq!(
-            guard.check_completion(&ticket, Some(&page_a), "raw draft"),
+            guard.check_completion(&ticket, "raw draft"),
             PolishDecision::StalePage
         );
     }

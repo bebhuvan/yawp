@@ -1,10 +1,11 @@
 //! The main window, a desk: at the top the squiggle, a sentence saying what
 //! yawp is doing (and, on a first run, what to do) and the record button;
-//! below, every dictation, newest first and grouped by day. Click a dictation to copy it;
-//! search filters as you type.
+//! below, every dictation and every page once, newest first and grouped by day.
+//! Click a dictation to copy it, or a page to open it; search filters as you
+//! type. Pages (`pages.rs`) open over it, filling the window.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -14,16 +15,21 @@ use yawp_core::{Dictation, Format, Query, export};
 
 use super::{
     MIC_ICON, STOP_ICON,
+    pages::Pages,
     voice::{Mode, VoiceLine},
 };
 use crate::{
     app::{App, Status, now},
     models,
+    pages::{self, Page},
 };
 
 /// Rows shown at first; "Show more" adds this many again. Keeps the window
 /// instant with years of history.
 const PAGE: usize = 150;
+
+/// The name of this first page among the window's.
+pub const HOME: &str = "home";
 
 const LISTENING: &str = "Listening.";
 
@@ -43,6 +49,9 @@ struct Inner {
     more: gtk::Button,
     limit: Cell<usize>,
     desk: Desk,
+    /// The pages as last read from their folder, newest first.
+    found: RefCell<Vec<Page>>,
+    pages: Rc<Pages>,
 }
 
 /// The top of the window: the squiggle, what yawp is doing, the record button,
@@ -70,7 +79,7 @@ impl Window {
         window.add_css_class("main");
 
         let search = gtk::SearchEntry::builder()
-            .placeholder_text("Search dictations")
+            .placeholder_text("Search what you said")
             .hexpand(true)
             .build();
         let search_bar = gtk::SearchBar::builder()
@@ -80,7 +89,6 @@ impl Window {
                     .child(&search)
                     .build(),
             )
-            .key_capture_widget(&window)
             .build();
         search_bar.connect_entry(&search);
 
@@ -130,12 +138,23 @@ impl Window {
             .vexpand(true)
             .build();
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&scrolled));
         let view = adw::ToolbarView::new();
         view.add_top_bar(&top.bar);
         view.add_top_bar(&search_bar);
-        view.set_content(Some(&toasts));
-        window.set_content(Some(&view));
+        view.set_content(Some(&scrolled));
+        // Typing starts a search here only, not over a page being written.
+        search_bar.set_key_capture_widget(Some(&view));
+        let nav = adw::NavigationView::new();
+        nav.add(
+            &adw::NavigationPage::builder()
+                .title("yawp")
+                .tag(HOME)
+                .child(&view)
+                .build(),
+        );
+        let pages = Pages::new(&Rc::downgrade(app), &nav);
+        toasts.set_child(Some(&nav));
+        window.set_content(Some(&toasts));
 
         let inner = Rc::new(Inner {
             app: Rc::downgrade(app),
@@ -149,8 +168,11 @@ impl Window {
             more,
             limit: Cell::new(PAGE),
             desk,
+            found: RefCell::default(),
+            pages,
         });
-        Inner::connect(&inner, &search_bar);
+        Inner::connect(&inner, &search_bar, &nav);
+        inner.read_pages();
         inner.refresh();
         Self { inner }
     }
@@ -169,16 +191,30 @@ impl Window {
 
     pub fn refresh_status(&self) {
         self.inner.refresh_status();
+        self.inner.pages.refresh_status();
+    }
+
+    /// Shows a page that was written to while it was not open.
+    pub fn refresh_pages(&self) {
+        self.inner.read_pages();
+        self.inner.refresh();
+        self.inner.pages.refresh_library();
+    }
+
+    /// The list of pages and the open one.
+    pub fn pages(&self) -> Rc<Pages> {
+        Rc::clone(&self.inner.pages)
     }
 
     /// A microphone reading for the voice line, 0 to 1.
     pub fn level(&self, level: f32) {
+        self.inner.pages.level(level);
         self.inner.desk.line.level(level);
     }
 }
 
 impl Inner {
-    fn connect(this: &Rc<Self>, search_bar: &gtk::SearchBar) {
+    fn connect(this: &Rc<Self>, search_bar: &gtk::SearchBar, nav: &adw::NavigationView) {
         let weak = Rc::downgrade(this);
         let refill = move || {
             if let Some(inner) = weak.upgrade() {
@@ -211,6 +247,40 @@ impl Inner {
         let bar = search_bar.clone();
         search.connect_activate(move |_, _| bar.set_search_mode(!bar.is_search_mode()));
         this.window.add_action(&search);
+        let weak = Rc::downgrade(this);
+        nav.connect_visible_page_notify(move |nav| {
+            let Some(inner) = weak.upgrade() else { return };
+            let tag = nav.visible_page().and_then(|page| page.tag());
+            let home = tag.as_deref() == Some(HOME);
+            search.set_enabled(home);
+            if home {
+                inner.read_pages();
+                inner.refresh();
+            } else if tag.as_deref() == Some(super::pages::LIBRARY) {
+                inner.pages.refresh_library();
+            }
+        });
+        // A sync tool or another editor may have changed pages meanwhile, and
+        // what is typed here is written before going there.
+        let weak = Rc::downgrade(this);
+        this.window.connect_is_active_notify(move |window| {
+            let Some(inner) = weak.upgrade() else { return };
+            if window.is_active() {
+                inner.pages.catch_up();
+                if inner.read_pages() {
+                    inner.refresh();
+                }
+            } else {
+                inner.pages.flush();
+            }
+        });
+        let weak = Rc::downgrade(this);
+        this.window.connect_close_request(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.pages.leave();
+            }
+            glib::Propagation::Proceed
+        });
         let export = gio::SimpleAction::new("export", None);
         let weak = Rc::downgrade(this);
         export.connect_activate(move |_, _| {
@@ -253,6 +323,45 @@ impl Inner {
         })
     }
 
+    /// Reads the folder of pages again. Returns whether anything changed there.
+    /// Its problems are told where pages are listed, not on every look here.
+    fn read_pages(&self) -> bool {
+        let Some(app) = self.app.upgrade() else {
+            return false;
+        };
+        let found = match app.pages_root().and_then(|root| pages::list(&root)) {
+            Ok(found) => found,
+            Err(e) => {
+                eprintln!("yawp: pages could not be read: {e}");
+                Vec::new()
+            }
+        };
+        let changed = *self.found.borrow() != found;
+        self.found.replace(found);
+        changed
+    }
+
+    /// The pages the current search selects, newest first. Pages have no stars.
+    fn selected_pages(&self) -> Vec<Page> {
+        if self.starred_only.is_active() {
+            return Vec::new();
+        }
+        let query = self.query();
+        self.found
+            .borrow()
+            .iter()
+            .filter(|page| {
+                query.is_empty()
+                    || query.matches(&format!(
+                        "{} {}",
+                        page.title,
+                        pages::read(&page.path).unwrap_or_default()
+                    ))
+            })
+            .cloned()
+            .collect()
+    }
+
     fn total(&self) -> usize {
         self.app.upgrade().map_or(0, |app| {
             app.with_history(|history| history.map_or(0, |h| h.items().len()))
@@ -264,18 +373,31 @@ impl Inner {
             self.list.remove(&row);
         }
         let selected = self.selected();
+        let pages = self.selected_pages();
+        let count = selected.len() + pages.len();
         let query = self.query();
         let mut day = String::new();
-        for item in selected.iter().take(self.limit.get()) {
-            let this_day = day_label(item.at);
+        let (mut said, mut written) = (selected.iter().peekable(), pages.iter().peekable());
+        for _ in 0..self.limit.get() {
+            // Both are newest first, so the newer of the two next ones is next.
+            let page =
+                written.next_if(|page| said.peek().is_none_or(|item| page.modified > item.at));
+            let (at, row) = if let Some(page) = page {
+                (page.modified, self.page_row(page))
+            } else if let Some(item) = said.next() {
+                (item.at, self.dictation_row(item, &query))
+            } else {
+                break;
+            };
+            let this_day = day_label(at);
             if this_day != day {
-                self.list.append(&day_row(item.at));
+                self.list.append(&day_row(at));
                 day = this_day;
             }
-            self.list.append(&self.dictation_row(item, &query));
+            self.list.append(&row);
         }
-        self.more.set_visible(selected.len() > self.limit.get());
-        let page = match (self.total(), selected.len()) {
+        self.more.set_visible(count > self.limit.get());
+        let page = match (self.total() + self.found.borrow().len(), count) {
             (0, _) => "empty",
             (_, 0) => "nothing",
             _ => "list",
@@ -494,6 +616,19 @@ impl Inner {
         row
     }
 
+    /// A page as one row, however often it was spoken into.
+    fn page_row(self: &Rc<Self>, page: &Page) -> gtk::ListBoxRow {
+        let row = page_row(page, &clock(page.modified));
+        let path = page.path.clone();
+        let weak = Rc::downgrade(self);
+        row.connect_activate(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.pages.open(&path);
+            }
+        });
+        row
+    }
+
     fn copy(&self, text: &str) {
         self.window.clipboard().set_text(text);
         let toast = adw::Toast::new("Copied");
@@ -676,8 +811,43 @@ impl Desk {
     }
 }
 
+/// A page in a list: `when` it was last written, its name, how it begins and
+/// its folder.
+pub fn page_row(page: &Page, when: &str) -> gtk::ListBoxRow {
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    words.set_hexpand(true);
+    let line = |text: &str, class: &str| {
+        let label = gtk::Label::builder()
+            .label(text)
+            .xalign(0.0)
+            .ellipsize(pango::EllipsizeMode::End)
+            .build();
+        label.add_css_class(class);
+        label
+    };
+    words.append(&line(&page.title, "page-name"));
+    if !page.preview.is_empty() {
+        words.append(&line(&page.preview, "page-start"));
+    }
+    let block = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+    block.add_css_class("dictation");
+    let time = small(when, "time");
+    time.set_valign(gtk::Align::Start);
+    block.append(&time);
+    block.append(&words);
+    let place = small(page.folder.as_deref().unwrap_or("Page"), "length");
+    place.set_valign(gtk::Align::Start);
+    block.append(&place);
+    let row = gtk::ListBoxRow::builder().child(&block).build();
+    row.update_property(&[gtk::accessible::Property::Label(&format!(
+        "Page: {}",
+        page.title
+    ))]);
+    row
+}
+
 /// Keeps `child` to a comfortable reading width.
-fn clamp(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
+pub fn clamp(child: &impl IsA<gtk::Widget>) -> adw::Clamp {
     let clamp = adw::Clamp::builder()
         .maximum_size(720)
         .tightening_threshold(600)
@@ -730,6 +900,7 @@ fn header(search_bar: &gtk::SearchBar) -> Header {
 
     let menu = gio::Menu::new();
     let first = gio::Menu::new();
+    first.append(Some("New page"), Some("app.new-page"));
     first.append(Some("Pages"), Some("app.pages"));
     first.append(Some("Search"), Some("win.search"));
     first.append(Some("Export…"), Some("win.export"));
@@ -927,6 +1098,16 @@ fn clock(at: i64) -> String {
 
 fn full_time(at: i64) -> String {
     format(at, "%Y-%m-%d %H:%M")
+}
+
+/// When, for a list without day headings.
+pub fn day_and_time(at: i64) -> String {
+    match day_label(at).as_str() {
+        "Today" => clock(at),
+        "Yesterday" => "Yesterday".into(),
+        _ if format(at, "%Y") == format(now(), "%Y") => format(at, "%-d %b"),
+        _ => format(at, "%-d %b %Y"),
+    }
 }
 
 fn day_label(at: i64) -> String {

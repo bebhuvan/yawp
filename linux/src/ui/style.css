@@ -346,9 +346,30 @@ window.indicator { background: none; }
 .indicator .label.bad { min-width: 0; }
 .indicator .note { color: #aaa393; font-weight: 500; }
 
+/* ── A page being written ──────────────────────────────────── */
+
+.page { padding: 12px 24px 0; }
+entry.page-title {
+  min-height: 52px;
+  padding: 0;
+  font-size: 34px;
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+entry.page-title > text > placeholder { color: @yawp_dim; opacity: 1; }
 textview.page-editor {
   font-size: 18px;
   line-height: 1.55;
   letter-spacing: -0.012em;
   background: transparent;
 }
+textview.page-editor > text { background: transparent; }
+.page-hint { font-size: 18px; line-height: 1.55; letter-spacing: -0.012em; color: @yawp_dim; }
+.strip > clamp { padding: 0 24px; }
+.strip { background-color: @yawp_heard; color: @yawp_heard_ink; font-size: 15px; }
+headerbar button.speak { -gtk-icon-size: 22px; }
+.page-name { font-size: 17.5px; font-weight: 600; letter-spacing: -0.012em; }
+.page-start { font-size: 15px; color: @yawp_dim; }

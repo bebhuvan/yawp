@@ -18,7 +18,7 @@
 @define-color dialog_bg_color #1c1a14;
 @define-color popover_bg_color #1f1d16;
 
-.desk.listening .voice, .desk.writing .voice { color: @yawp_sun; }
+.desk.listening .voice, .desk.writing .voice, .strip .voice { color: @yawp_sun; }
 button.record.live { background: @yawp_sun; color: @yawp_on_sun; }
 
 /* Ink on ink would lose its edge. */

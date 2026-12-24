@@ -4,7 +4,8 @@
 //! subdirectories on disk — zero database, zero lock-in.
 
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -21,7 +22,16 @@ pub struct Page {
     pub title: String,
     /// Last-modified time in seconds since 1970.
     pub modified: i64,
+    /// The first line of its text, without Markdown's marks.
+    pub preview: String,
 }
+
+/// The name of a page nobody has named yet.
+pub const UNTITLED: &str = "Untitled";
+/// How much of a page is read to find its first line.
+const PREVIEW_BYTES: u64 = 2048;
+/// A file name may have 255 bytes; this leaves room for a number and `.saving`.
+const TITLE_BYTES: usize = 200;
 
 /// Default folder for long-form pages: `~/Documents/yawp`.
 ///
@@ -107,9 +117,96 @@ fn page_from_file(path: &Path, folder: Option<String>) -> Option<Page> {
     Some(Page {
         path: path.to_owned(),
         folder,
+        preview: preview(&beginning(path), &title),
         title,
         modified,
     })
+}
+
+/// The start of a file for its preview. One that cannot be read has none; it
+/// is still listed, and opening it says why.
+fn beginning(path: &Path) -> String {
+    let mut bytes = Vec::new();
+    match fs::File::open(path).and_then(|file| file.take(PREVIEW_BYTES).read_to_end(&mut bytes)) {
+        Ok(_) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+/// The first line that says something: not the properties Obsidian keeps at the
+/// top, nor a heading that repeats the title.
+fn preview(text: &str, title: &str) -> String {
+    let body = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map_or(text, |(_, body)| body);
+    body.lines()
+        .map(|line| {
+            line.trim_start_matches(['#', '>', '-', '*', ' ', '\t'])
+                .trim()
+        })
+        .find(|line| !line.is_empty() && *line != title)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// `typed` as a page's name: what a file name cannot hold is left out or
+/// replaced. `None` when nothing is left.
+pub fn file_title(typed: &str) -> Option<String> {
+    let mut title: String = typed
+        .chars()
+        .map(|c| if "/\\".contains(c) { '-' } else { c })
+        .filter(|c| !c.is_control())
+        .collect();
+    while title.len() > TITLE_BYTES {
+        title.pop();
+    }
+    let title = title.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    let title = title.trim_end();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// Whether `title` is one yawp gave: "Untitled", "Untitled 2" and so on.
+pub fn is_untitled(title: &str) -> bool {
+    title.strip_prefix(UNTITLED).is_some_and(|rest| {
+        rest.is_empty()
+            || rest
+                .strip_prefix(' ')
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// A path in `dir` for a page called `title`, with a number after it if that
+/// name is taken, so a page never opens or replaces another.
+pub fn free_path(dir: &Path, title: &str) -> PathBuf {
+    let first = dir.join(format!("{title}.md"));
+    if !first.exists() {
+        return first;
+    }
+    let mut n = 2;
+    loop {
+        let path = dir.join(format!("{title} {n}.md"));
+        if !path.exists() {
+            return path;
+        }
+        n += 1;
+    }
+}
+
+/// Gives the page at `path` the name `title` and returns where it is now. A page
+/// not written yet only changes the name it will have.
+///
+/// # Errors
+/// When the file cannot be renamed.
+pub fn rename(path: &Path, title: &str) -> io::Result<PathBuf> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("the page has no folder"))?;
+    let renamed = free_path(dir, title);
+    if path.exists() {
+        fs::rename(path, &renamed)?;
+    }
+    Ok(renamed)
 }
 
 /// Builds a safe path for a page under `root`, refusing path traversal.
@@ -322,6 +419,47 @@ mod tests {
         let dir = env::temp_dir().join(format!("yawp-pages-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_page_is_shown_by_its_first_words() {
+        assert_eq!(
+            preview("# Plan\n\nFirst *words*.\nMore", "Plan"),
+            "First *words*."
+        );
+        assert_eq!(preview("---\ntags: a\n---\n\n## Why\n", "Plan"), "Why");
+        assert_eq!(preview("- one\n- two", "Plan"), "one");
+        assert_eq!(preview("# Plan\n\n", "Plan"), "");
+    }
+
+    #[test]
+    fn any_title_becomes_a_file_name() {
+        assert_eq!(file_title(" 9/11 notes ").as_deref(), Some("9-11 notes"));
+        assert_eq!(file_title("../up").as_deref(), Some("-up"));
+        assert_eq!(file_title(".hidden").as_deref(), Some("hidden"));
+        assert_eq!(file_title(" . "), None);
+        // Cut between letters, which take three bytes each here.
+        assert_eq!(file_title(&"य".repeat(200)).map(|t| t.len()), Some(198));
+        assert!(is_untitled("Untitled") && is_untitled("Untitled 12"));
+        assert!(!is_untitled("Untitled thoughts") && !is_untitled("Untitled "));
+    }
+
+    #[test]
+    fn naming_a_page_never_replaces_another() -> io::Result<()> {
+        let root = temp("rename");
+        let first = free_path(&root, UNTITLED);
+        write(&first, "one")?;
+        let second = free_path(&root, UNTITLED);
+        assert_eq!(second, root.join("Untitled 2.md"));
+        // Not written yet: only the name changes.
+        assert_eq!(rename(&second, "Plan")?, root.join("Plan.md"));
+        assert!(!root.join("Plan.md").exists());
+        write(&root.join("Plan.md"), "two")?;
+        assert_eq!(rename(&first, "Plan")?, root.join("Plan 2.md"));
+        assert_eq!(read(&root.join("Plan.md"))?, "two");
+        assert_eq!(read(&root.join("Plan 2.md"))?, "one");
+        assert!(!first.exists());
+        fs::remove_dir_all(root)
     }
 
     #[test]
