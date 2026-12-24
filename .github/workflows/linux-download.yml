@@ -29,7 +29,8 @@ jobs:
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          rustup toolchain install
+          # Debian's rustup installs what rust-toolchain.toml pins when asked to show it; newer ones do not.
+          rustup show active-toolchain || rustup toolchain install
           scripts/fetch sherpa-onnx-lib
           scripts/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -891,8 +891,8 @@ right with search, stars and the menu, as on the phone.
 - **Site.** Still one page of plain files with no scripts. It opens like the app while it listens: yellow by day, the
   line yellow by night. The big squiggle is an SVG path from `squiggle.rs`, fed an invented sentence, and is written
   once when the page opens unless the visitor has asked for less motion. The typeface is the apps' Albert Sans, so
-  Newsreader is gone. The pictures are the real apps with invented history; the phone's words are a public-domain
-  LibriSpeech recording. `preview.png` is what a shared link shows.
+  Newsreader is gone. The pictures are the real apps with invented history; the phone's words are a line
+  of Hawthorne's, from the test recording that comes with the model. `preview.png` is what a shared link shows.
 - **Trying the download.** Tests that build and run on the same machine cannot see a missing library. `scripts/try-download`
   follows the README on a machine that has never had yawp, using only the packages listed there, and a release is not
   drafted unless it passes on Debian and Arch. The first rehearsal found `bzip2` missing from the list. It fetches a

@@ -21,7 +21,7 @@ XDG_RUNTIME_DIR=$(mktemp -d)
 export XDG_RUNTIME_DIR WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman GSK_RENDERER=cairo
 echo 'output HEADLESS-1 resolution 1000x900' >sway.conf
 dbus-run-session -- sway -c "$PWD/sway.conf" >sway.log 2>&1 &
-trap 'kill %1 2>/dev/null || true' EXIT
+trap 'pkill -f "sway -c $PWD/sway.conf" || true' EXIT
 
 # Waits up to 20 seconds for a command to succeed.
 soon() {
