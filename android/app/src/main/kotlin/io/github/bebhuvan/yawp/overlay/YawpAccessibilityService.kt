@@ -493,9 +493,10 @@ class YawpAccessibilityService :
                     }
                     when (insertTextIntoFocusedField(outcome.typingText, targetField)) {
                         InjectionResult.INSERTED -> {
-                            capsuleDoneMode.value = true
                             performHaptic(confirm = true)
-                            showTransientNotice("Typed", delayMs = 1100L)
+                            capsuleNotice.value = null
+                            capsuleDoneMode.value = false
+                            syncOverlayVisibility()
                         }
 
                         InjectionResult.COPIED_ONLY -> {
@@ -584,32 +585,33 @@ class YawpAccessibilityService :
 
         // Attempt 1: direct ACTION_SET_TEXT with cursor-aware splicing (does not touch clipboard).
         runCatching { node.refresh() }
-        val existing = node.text?.toString().orEmpty()
-        val isHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.isShowingHintText else false
-        val splice = TextInjectionHelper.splice(
-            existing = existing,
-            isHintText = isHint,
-            selectionStart = node.textSelectionStart,
-            selectionEnd = node.textSelectionEnd,
-            insert = text,
-        )
-        val setArgs = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, splice.text)
-        }
-        val setOk = runCatching {
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
-        }.getOrDefault(false)
-
-        if (setOk) {
-            val selArgs = Bundle().apply {
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, splice.cursor)
-                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, splice.cursor)
+        val actionIds = runCatching { node.actionList.map { it.id } }.getOrDefault(emptyList())
+        if (shouldTrySetText(actionIds, AccessibilityNodeInfo.ACTION_SET_TEXT)) {
+            val existing = node.text?.toString().orEmpty()
+            val isHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.isShowingHintText else false
+            val splice = TextInjectionHelper.splice(
+                existing = existing,
+                isHintText = isHint,
+                selectionStart = node.textSelectionStart,
+                selectionEnd = node.textSelectionEnd,
+                insert = text,
+            )
+            val setArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, splice.text)
             }
-            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
-            runCatching { node.refresh() }
-            val updated = node.text?.toString().orEmpty()
-            val trimmedTarget = text.trim()
-            if (trimmedTarget.isEmpty() || updated.contains(trimmedTarget)) {
+            val setOk = runCatching {
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+            }.getOrDefault(false)
+
+            if (setOk) {
+                val selArgs = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, splice.cursor)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, splice.cursor)
+                }
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
+                // Trust setOk == true: WebViews and Compose fields often apply ACTION_SET_TEXT
+                // asynchronously, so a synchronous node.refresh() read-back sees stale text and
+                // falling through to ACTION_PASTE duplicates the entire dictation.
                 return InjectionResult.INSERTED
             }
         }

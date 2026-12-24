@@ -115,4 +115,13 @@ class TextInjectionHelperTest {
         assertFalse(sameField(chat, FieldIdentity("mail.app", windowId = 5, viewId = 11)))
         assertFalse(sameField(null, chat))
     }
+
+    @Test
+    fun onlyTriesSetTextWhenNodeAdvertisesItOrListsNoActions() {
+        val setText = 0x200000
+        val paste = 0x8000
+        assertTrue(shouldTrySetText(emptyList(), setText))
+        assertTrue(shouldTrySetText(listOf(paste, setText), setText))
+        assertFalse(shouldTrySetText(listOf(paste), setText))
+    }
 }

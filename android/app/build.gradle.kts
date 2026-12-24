@@ -113,7 +113,8 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            // AGP 9 aligns uncompressed 16 KB ELF libraries natively, saving disk space on install.
+            useLegacyPackaging = false
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1,DEPENDENCIES}"

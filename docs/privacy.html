@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Privacy Policy — yawp</title>
+<meta name="description" content="yawp recognises your speech locally on your device. No account, no tracking, no telemetry.">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://bebhuvan.github.io/yawp/privacy.html">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="albert-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="wordmark" aria-label="yawp"><a href="index.html">y<span>a</span>wp</a></p>
+<nav><a href="index.html">Home</a> <a href="https://github.com/bebhuvan/yawp">GitHub</a></nav>
+</header>
+<main>
+<section>
+<h1>Privacy Policy</h1>
+<p><strong>Effective date:</strong> December 24, 2026</p>
+<p>yawp is a local, on-device voice typing and voice note application. We do not operate servers that collect your speech, transcripts, usage analytics, or personal data.</p>
+
+<h2>Speech and Audio</h2>
+<p>All speech recognition runs locally on your device using downloaded on-device models. Your audio is never uploaded or sent to any server.</p>
+<p>While a recording is in progress, yawp writes a temporary audio copy in private app storage so an unexpected crash does not lose your recording. Once transcription succeeds and is saved, that temporary audio is deleted immediately. If a recording fails to transcribe, the audio stays in private app storage under <em>Unfinished recordings</em> until you retry or delete it.</p>
+
+<h2>History, Notes, and Private Fields</h2>
+<p>Dictation history, Pages, and settings are stored only on your device in private app storage (or, for Pages, in a folder you explicitly choose). You can choose how long to keep history—including keeping nothing—and delete all history at any time from Settings.</p>
+<p>When you dictate with the yawp keyboard into password fields or fields that request no personalized learning (such as private browsing), yawp types the words and keeps them nowhere: not in history, not as audio, and never sent to Auto-clean.</p>
+
+<h2>Network Usage</h2>
+<p>yawp uses the internet only in two user-initiated situations:</p>
+<ul>
+<li><strong>Downloading speech models</strong> that you explicitly choose to install (verified by SHA-256 checksum).</li>
+<li><strong>Optional AI Polish and Auto-clean</strong>, which are off by default. Only if you enter your own API endpoint and key does yawp send dictated <em>text</em> (never audio) directly from your device to the provider you chose, subject to that provider's privacy policy.</li>
+</ul>
+
+<h2>Accessibility Service Disclosure (Android)</h2>
+<p>On Android, yawp offers an optional <em>Floating Mic</em> feature powered by Android's <code>AccessibilityService</code> API. This service exists solely to enable hands-free voice text input across apps by showing a floating voice-input button above the keyboard and inserting your dictated words at the cursor in the focused text field.</p>
+<p>The Accessibility Service never reads, stores, logs, or transmits other content from your screen, and explicitly refuses to operate in password fields. All speech recognition runs locally on your device. Enabling the Floating Mic is optional and can be turned off at any time in Android's Accessibility settings.</p>
+
+<h2>No Tracking or Third-Party SDKs</h2>
+<p>yawp contains no advertisements, no analytics SDKs, no crash-reporting telemetry, and no user accounts.</p>
+
+<h2>Contact</h2>
+<p>Questions about this policy can be raised on the project repository at <a href="https://github.com/bebhuvan/yawp">github.com/bebhuvan/yawp</a>.</p>
+</section>
+</main>
+</body>
+</html>

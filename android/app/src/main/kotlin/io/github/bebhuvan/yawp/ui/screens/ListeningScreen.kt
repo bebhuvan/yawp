@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.ui.screens
 
+import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -77,16 +78,21 @@ fun ListeningScreen(
     level: Float,
     onDone: () -> Unit,
     onDiscard: () -> Unit,
+    startedAtElapsedMs: Long? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
     var quiet by remember { mutableStateOf(false) }
-    var elapsedSeconds by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(writing) {
+    var elapsedSeconds by remember(startedAtElapsedMs) {
+        mutableLongStateOf(
+            startedAtElapsedMs?.let { ((SystemClock.elapsedRealtime() - it) / 1000L).coerceAtLeast(0L) } ?: 0L,
+        )
+    }
+    LaunchedEffect(writing, startedAtElapsedMs) {
         if (writing) return@LaunchedEffect
-        val start = System.currentTimeMillis() - elapsedSeconds * 1000L
+        val start = startedAtElapsedMs ?: (SystemClock.elapsedRealtime() - elapsedSeconds * 1000L)
         while (true) {
-            elapsedSeconds = (System.currentTimeMillis() - start) / 1000L
+            elapsedSeconds = ((SystemClock.elapsedRealtime() - start) / 1000L).coerceAtLeast(0L)
             delay(250)
         }
     }

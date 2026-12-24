@@ -111,6 +111,7 @@ data class YawpUiState(
     val installErrors: Map<String, String> = emptyMap(),
     val unfinished: List<UnfinishedRecording> = emptyList(),
     val recordingIsNote: Boolean = false,
+    val recordingStartedAtMs: Long? = null,
     val speeds: List<DictationSpeed> = emptyList(),
 ) {
     /** Recording has stopped. A note is still a note, so its page stays up until it is written. */
@@ -208,34 +209,38 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     init {
-        yawpRoot.mkdirs()
-        modelsDir.mkdirs()
-        defaultPagesDir.mkdirs()
-        val settingsResult = settingsStore.load()
-        val historyWarning = orWarn("Couldn't read your history", null) { historyStore.open().warning }
-        orWarn("Couldn't clear out old history", 0) {
-            historyStore.prune(settingsResult.settings.keep, System.currentTimeMillis() / 1000L)
-        }
-        val historyNewest = historyStore.itemsNewestFirst()
+        // Load settings, history, and model inventory off the main thread so startup never
+        // blocks UI rendering or triggers ANRs on large histories.
+        settingsExecutor.execute {
+            yawpRoot.mkdirs()
+            modelsDir.mkdirs()
+            defaultPagesDir.mkdirs()
+            val settingsResult = settingsStore.load()
+            val historyWarning = orWarn("Couldn't read your history", null) { historyStore.open().warning }
+            orWarn("Couldn't clear out old history", 0) {
+                historyStore.prune(settingsResult.settings.keep, System.currentTimeMillis() / 1000L)
+            }
+            val historyNewest = historyStore.itemsNewestFirst()
 
-        _state.update {
-            it.copy(
-                settings = settingsResult.settings,
-                history = historyNewest,
-                lastDictationText = historyNewest.firstOrNull()?.text,
-                unfinished = unfinishedStore.list(),
-                speeds = orWarn("Couldn't read the speed timings", emptyList()) { speedLog.read() },
-            )
-        }
-        refreshModelInventory()
-        settingsResult.warning?.let { _toasts.trySend(it) }
-        historyWarning?.let { _toasts.trySend(it) }
+            _state.update {
+                it.copy(
+                    settings = settingsResult.settings,
+                    history = historyNewest,
+                    lastDictationText = historyNewest.firstOrNull()?.text,
+                    unfinished = unfinishedStore.list(),
+                    speeds = orWarn("Couldn't read the speed timings", emptyList()) { speedLog.read() },
+                )
+            }
+            refreshModelInventory()
+            settingsResult.warning?.let { _toasts.trySend(it) }
+            historyWarning?.let { _toasts.trySend(it) }
 
-        worker.execute {
-            configureEngine(settingsResult.settings)
-            // Copying a long recording takes seconds, too long for the main thread. No dictation
-            // can start before this is done, so a spool found here is never one still in use.
-            recoverInterruptedRecordings()
+            worker.execute {
+                configureEngine(settingsResult.settings)
+                // Copying a long recording takes seconds, too long for the main thread. No dictation
+                // can start before this is done, so a spool found here is never one still in use.
+                recoverInterruptedRecordings()
+            }
         }
     }
 
@@ -283,9 +288,19 @@ class YawpEngineCoordinator(private val context: Context) {
     ): Long? {
         val token = gate.begin()
         if (token == SessionGate.NONE) return null
+        if (isNote) {
+            // Start while the Activity is in the foreground so Android 14+ allows microphone FGS
+            // and long voice notes continue cleanly if the screen locks or the user switches apps.
+            RecordingForegroundService.start(context)
+        }
         _state.update {
             if (it.status is EngineStatus.Ready) {
-                it.copy(status = EngineStatus.Starting, livePreview = "", recordingIsNote = isNote)
+                it.copy(
+                    status = EngineStatus.Starting,
+                    livePreview = "",
+                    recordingIsNote = isNote,
+                    recordingStartedAtMs = null,
+                )
             } else {
                 it
             }
@@ -367,6 +382,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     level = 0f,
                     livePreview = "",
                     recordingIsNote = isNote,
+                    recordingStartedAtMs = SystemClock.elapsedRealtime(),
                 )
             }
         }.onFailure { err ->
@@ -381,10 +397,15 @@ class YawpEngineCoordinator(private val context: Context) {
     /** A dictation that never got going is over; the engine is as it was before it. */
     private fun endStart(token: Long) {
         gate.end(token)
+        RecordingForegroundService.stop(context)
         _state.update {
             // Another status means the engine is busy with something else and will say so itself.
             if (it.status is EngineStatus.Starting) {
-                it.copy(status = readyOrUnavailableStatus(), recordingIsNote = false)
+                it.copy(
+                    status = readyOrUnavailableStatus(),
+                    recordingIsNote = false,
+                    recordingStartedAtMs = null,
+                )
             } else {
                 it
             }
@@ -627,12 +648,14 @@ class YawpEngineCoordinator(private val context: Context) {
     /** The next dictation may begin; always after the caller has had its news of this one. */
     private fun endSession(session: ActiveSession) {
         gate.end(session.token)
+        RecordingForegroundService.stop(context)
         _state.update {
             it.copy(
                 status = readyOrUnavailableStatus(),
                 level = 0f,
                 livePreview = "",
                 recordingIsNote = false,
+                recordingStartedAtMs = null,
             )
         }
         applyPendingReloadIfIdle()
@@ -758,11 +781,13 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     fun deleteUnfinished(recording: UnfinishedRecording) {
-        runCatching {
-            unfinishedStore.remove(recording.file)
-            _state.update { it.copy(unfinished = unfinishedStore.list()) }
-        }.onFailure { e ->
-            _toasts.trySend("Could not delete recording: ${e.message}")
+        settingsExecutor.execute {
+            runCatching {
+                unfinishedStore.remove(recording.file)
+                _state.update { it.copy(unfinished = unfinishedStore.list()) }
+            }.onFailure { e ->
+                _toasts.trySend("Could not delete recording: ${e.message}")
+            }
         }
     }
 
@@ -810,37 +835,50 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     fun setStarred(id: Long, starred: Boolean) {
-        runCatching {
-            if (historyStore.setStarred(id, starred)) {
-                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+        settingsExecutor.execute {
+            runCatching {
+                if (historyStore.setStarred(id, starred)) {
+                    _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                }
+            }.onFailure { e ->
+                _toasts.trySend("Couldn't update history: ${e.message}")
             }
-        }.onFailure { e ->
-            _toasts.trySend("Couldn't update history: ${e.message}")
         }
     }
 
-    fun removeHistory(id: Long): Dictation? = orWarn("Couldn't delete that dictation", null) {
-        val removed = historyStore.remove(id)
-        if (removed != null) {
-            _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+    fun removeHistory(id: Long): Dictation? {
+        val target = _state.value.history.firstOrNull { it.id == id } ?: return null
+        _state.update { it.copy(history = it.history.filterNot { item -> item.id == id }) }
+        settingsExecutor.execute {
+            runCatching {
+                historyStore.remove(id)
+                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+            }.onFailure { e ->
+                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                _toasts.trySend("Couldn't delete that dictation: ${e.message}")
+            }
         }
-        removed
+        return target
     }
 
     fun restoreHistory(item: Dictation) {
-        orWarn("Couldn't bring that dictation back", Unit) {
-            historyStore.restore(item)
-            _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+        settingsExecutor.execute {
+            orWarn("Couldn't bring that dictation back", Unit) {
+                historyStore.restore(item)
+                _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+            }
         }
     }
 
     fun clearHistory() {
-        runCatching {
-            historyStore.clear()
-            _state.update { it.copy(history = emptyList()) }
-            _toasts.trySend("History deleted")
-        }.onFailure { e ->
-            _toasts.trySend("Couldn't clear history: ${e.message}")
+        settingsExecutor.execute {
+            runCatching {
+                historyStore.clear()
+                _state.update { it.copy(history = emptyList()) }
+                _toasts.trySend("History deleted")
+            }.onFailure { e ->
+                _toasts.trySend("Couldn't clear history: ${e.message}")
+            }
         }
     }
 

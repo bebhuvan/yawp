@@ -2,9 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Used only while actively recording from the opt-in floating mic capsule on Android 14+. -->
+    <!-- Used while actively recording voice notes (and the floating mic in full builds) on Android 14+. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Holds a partial wake lock only while an in-app voice note is recording with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Used to download the models a user picks (checked by SHA-256) and, only if the user sets up
          an AI provider, to send it dictated text for Auto-clean or Polish. Audio is never sent. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -59,6 +61,11 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <service
+            android:name=".engine.RecordingForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:name=".tile.QuickNoteTileService"

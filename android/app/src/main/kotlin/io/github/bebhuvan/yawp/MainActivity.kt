@@ -155,9 +155,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Out of sight the microphone would stay on unseen, and Android soon feeds it silence.
-        // A changed language or display recreates the screen; nobody has left then.
-        if (!isChangingConfigurations) appDictation.finish((application as YawpApplication).coordinator)
+        // In-app voice notes run under RecordingForegroundService so locking the screen or
+        // switching apps keeps recording cleanly with an ongoing microphone notification.
     }
 
     companion object {
@@ -511,6 +510,7 @@ private fun YawpRoot(
                 writing = state.status is EngineStatus.Transcribing,
                 livePreview = state.livePreview,
                 level = state.level,
+                startedAtElapsedMs = state.recordingStartedAtMs,
                 onDone = ::toggleNoteRecording,
                 onDiscard = { coordinator.cancelDictation() },
             )

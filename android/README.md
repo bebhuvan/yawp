@@ -65,8 +65,10 @@ Resource limits are enforced in `gradle.properties` (`-Xmx2g`, `org.gradle.worke
 
 ### Release builds
 
-`./gradlew assembleRelease --max-workers=2` makes an APK for 64-bit ARM phones only (`arm64-v8a`);
-32-bit phones cannot install it. It is unsigned, and so not installable, until you create
+- APK (direct install / GitHub Releases): `./gradlew assembleRelease --max-workers=2`
+- App Bundle (Google Play Store): `./gradlew bundleRelease --max-workers=2`
+
+Release builds target 64-bit ARM phones (`arm64-v8a`); 32-bit phones cannot install them. They are unsigned until you create
 `android/keystore.properties`, which git ignores:
 
 ```properties

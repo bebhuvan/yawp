@@ -54,3 +54,12 @@ internal data class FieldIdentity(val packageName: String?, val windowId: Int, v
 
 /** Text goes only into the field it was dictated for; an unknown one is treated as another. */
 internal fun sameField(started: FieldIdentity?, now: FieldIdentity): Boolean = started == now
+
+/**
+ * Only try ACTION_SET_TEXT when the node explicitly advertises it (or reports no action list at
+ * all). Once ACTION_SET_TEXT returns true we must trust it instead of falling through to
+ * ACTION_PASTE, because async editors (WebViews, Compose, chat apps) update their accessibility
+ * text a frame later and a synchronous read-back check causes every dictation to be inserted twice.
+ */
+internal fun shouldTrySetText(supportedActionIds: Collection<Int>, setTextActionId: Int): Boolean =
+    supportedActionIds.isEmpty() || setTextActionId in supportedActionIds

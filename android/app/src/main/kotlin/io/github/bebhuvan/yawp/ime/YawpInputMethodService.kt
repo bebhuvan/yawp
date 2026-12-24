@@ -13,6 +13,7 @@ import android.text.InputType
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.background
@@ -197,9 +198,19 @@ class YawpInputMethodService :
     private fun finishOwnDictation() {
         val token = ownDictation.value ?: return
         ownDictation.value = null
+        setKeepScreenOn(false)
         tapStartedThisGesture = false
         returnAfterCommit = false
         coordinator.stopDictation(token)
+    }
+
+    private fun setKeepScreenOn(keepOn: Boolean) {
+        val imeWindow = window?.window ?: return
+        if (keepOn) {
+            imeWindow.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            imeWindow.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     override fun onFinishInput() {
@@ -358,6 +369,7 @@ class YawpInputMethodService :
                 override fun onLivePreview(token: Long, previewText: String) {
                     // After Cancel a preview may still be on its way; it must not come back.
                     if (sessionId != inputSessionId || ownDictation.value != token) return
+                    if (!shouldUpdateComposingPreview(previewText)) return
                     val ic = currentInputConnection ?: return
                     val info = currentInputEditorInfo
                     if (canUseComposingText(info)) {
@@ -372,6 +384,7 @@ class YawpInputMethodService :
                 override fun onFinished(token: Long, outcome: DictationOutcome) {
                     if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
+                    setKeepScreenOn(false)
                     tapStartedThisGesture = false
                     val shouldReturn = returnAfterCommit ||
                         (coordinator.state.value.settings.autoReturnKeyboard && !imePinnedOpen.value)
@@ -421,6 +434,7 @@ class YawpInputMethodService :
                 override fun onCancelled(token: Long) {
                     if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
+                    setKeepScreenOn(false)
                     if (sessionId == inputSessionId) {
                         val shouldReturn = returnAfterCommit
                         tapStartedThisGesture = false
@@ -434,6 +448,7 @@ class YawpInputMethodService :
                 override fun onFailed(token: Long, reason: String) {
                     if (!concernsSurface(ownDictation.value, token)) return
                     ownDictation.value = null
+                    setKeepScreenOn(false)
                     if (sessionId == inputSessionId) {
                         tapStartedThisGesture = false
                         returnAfterCommit = false
@@ -448,6 +463,7 @@ class YawpInputMethodService :
             return
         }
         ownDictation.value = token
+        setKeepScreenOn(true)
         tapStartedThisGesture = !autoStarted
         performHaptic(confirm = false)
     }
@@ -460,6 +476,7 @@ class YawpInputMethodService :
         cancelPendingAutoReturn()
         val shouldReturn = coordinator.state.value.settings.autoReturnKeyboard && !imePinnedOpen.value
         ownDictation.value = null
+        setKeepScreenOn(false)
         tapStartedThisGesture = false
         returnAfterCommit = false
         clearComposingPreview()

@@ -27,4 +27,11 @@ class ImeFieldsTest {
         assertFalse(canUndoCommit("Hello there. ", null))
         assertFalse(canUndoCommit("", ""))
     }
+
+    @Test
+    fun longLivePreviewsStopRewritingComposingSpan() {
+        assertTrue(shouldUpdateComposingPreview("short message"))
+        assertTrue(shouldUpdateComposingPreview("a".repeat(MAX_COMPOSING_PREVIEW_CHARS)))
+        assertFalse(shouldUpdateComposingPreview("a".repeat(MAX_COMPOSING_PREVIEW_CHARS + 1)))
+    }
 }

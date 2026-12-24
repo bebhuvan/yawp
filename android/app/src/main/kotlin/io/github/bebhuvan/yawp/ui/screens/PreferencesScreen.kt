@@ -89,6 +89,7 @@ fun PreferencesScreen(
     val colors = LocalYawpColors.current
     val settings = state.settings
     var confirmClear by remember { mutableStateOf(false) }
+    var accessibilityDisclosureOpen by remember { mutableStateOf(false) }
     var exportOpen by remember { mutableStateOf(false) }
     var testFieldVisible by remember { mutableStateOf(false) }
     var testDraft by remember { mutableStateOf("") }
@@ -205,15 +206,18 @@ fun PreferencesScreen(
                 detailColor = if (settings.floatingCapsule && !isAccessibilityEnabled) colors.warn else null,
                 checked = settings.floatingCapsule,
                 onCheckedChange = { on ->
-                    onUpdateSettings { it.copy(floatingCapsule = on) }
-                    if (on && !isAccessibilityEnabled) onOpenAccessibilitySettings()
+                    if (on && !isAccessibilityEnabled) {
+                        accessibilityDisclosureOpen = true
+                    } else {
+                        onUpdateSettings { it.copy(floatingCapsule = on) }
+                    }
                 },
             )
             if (settings.floatingCapsule && !isAccessibilityEnabled) {
                 YawpLinkRow(
                     title = "Allow Accessibility access",
                     value = "Turn on \"yawp Floating Mic\" in Android's Accessibility settings",
-                    onClick = onOpenAccessibilitySettings,
+                    onClick = { accessibilityDisclosureOpen = true },
                 )
                 YawpLinkRow(
                     title = "Greyed out there?",
@@ -345,6 +349,26 @@ fun PreferencesScreen(
                 onExport(state.history, format)
             },
             onDismiss = { exportOpen = false },
+        )
+    }
+
+    if (accessibilityDisclosureOpen) {
+        YawpConfirmDialog(
+            title = "Accessibility access for Floating Mic",
+            body = "yawp uses Android's AccessibilityService API to show a floating hands-free voice " +
+                "typing button over your keyboard and insert your dictated words at the cursor in the " +
+                "focused text field.\n\n" +
+                "Speech is recognised on this phone. yawp never reads, stores, or shares other content " +
+                "on your screen, and refuses to operate in password fields. You can turn this off at " +
+                "any time in Android's Accessibility settings.",
+            confirmLabel = "Continue to Settings",
+            destructive = false,
+            onConfirm = {
+                accessibilityDisclosureOpen = false
+                onUpdateSettings { it.copy(floatingCapsule = true) }
+                onOpenAccessibilitySettings()
+            },
+            onDismiss = { accessibilityDisclosureOpen = false },
         )
     }
 

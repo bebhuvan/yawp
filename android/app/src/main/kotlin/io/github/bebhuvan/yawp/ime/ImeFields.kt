@@ -30,3 +30,13 @@ internal fun isPrivateField(inputType: Int, imeOptions: Int): Boolean =
  */
 internal fun canUndoCommit(committed: String, beforeCursor: CharSequence?): Boolean =
     committed.isNotEmpty() && beforeCursor?.toString() == committed
+
+/**
+ * Maximum composing preview length pushed into a target app's InputConnection. Longer dictations
+ * keep streaming in yawp's own preview strip and commit whole on stop, preventing WebViews and
+ * rich-text editors from flickering or dropping multi-thousand-character composing spans.
+ */
+internal const val MAX_COMPOSING_PREVIEW_CHARS = 400
+
+internal fun shouldUpdateComposingPreview(previewText: String): Boolean =
+    previewText.length <= MAX_COMPOSING_PREVIEW_CHARS
