@@ -67,8 +67,12 @@ pub enum Event {
     /// No usable model: not installed, or it failed to load.
     Unavailable(String),
     Recording,
-    /// Loudness of the latest audio, 0 to 1.
-    Level(f32),
+    /// The name of the microphone being recorded from.
+    Microphone(String),
+    /// Loudness of the latest audio, 0 to 1, or `None` for digital silence: a
+    /// live microphone always hears some noise, so nothing at all means it is
+    /// muted or, with Bluetooth earbuds, still starting.
+    Level(Option<f32>),
     Transcribing,
     /// The oldest dictation being transcribed has its words, or has failed;
     /// `Finished` or `Failed` follows.
@@ -610,6 +614,7 @@ fn carry_out(
             );
             match stream {
                 Ok(stream) => {
+                    name_microphone(stream.name.clone(), events);
                     *microphone = Some(OpenMic {
                         number,
                         _microphone: stream,
@@ -646,6 +651,22 @@ fn carry_out(
             Ok(Done::Now("cancelled"))
         }
         Step::Nothing => Ok(Done::Now("cancelled")),
+    }
+}
+
+/// Tells the app which microphone is open. Asking for the default one's name
+/// runs a program, so it is done aside: nobody waits for it to record or stop.
+fn name_microphone(name: Option<String>, events: &async_channel::Sender<Event>) {
+    let events = events.clone();
+    let asked = thread::Builder::new()
+        .name("microphone name".into())
+        .spawn(move || {
+            if let Some(name) = name.or_else(capture::default_name) {
+                emit(&events, Event::Microphone(name));
+            }
+        });
+    if let Err(e) = asked {
+        eprintln!("yawp: the microphone's name: {e}");
     }
 }
 
@@ -731,14 +752,16 @@ fn deliver(
     typed.map(|()| "typed").map_err(Failure::Quiet)
 }
 
-/// Root-mean-square loudness, scaled so ordinary speech fills most of 0 to 1.
-fn loudness(samples: &[f32]) -> f32 {
-    if samples.is_empty() {
-        return 0.0;
+/// Loudness for the voice line on a decibel scale, as on the phone
+/// (`loudnessFromRms`; DECISIONS.md D41, D61): -55 dBFS, a quiet room, is 0 and
+/// -15 dBFS is 1. `None` is digital silence.
+fn loudness(samples: &[f32]) -> Option<f32> {
+    if samples.iter().all(|s| *s == 0.0) {
+        return None;
     }
     #[expect(clippy::cast_precision_loss, reason = "audio pieces are short")]
     let mean = samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32;
-    (mean.sqrt() * 8.0).min(1.0)
+    Some(((20.0 * mean.sqrt().log10() + 55.0) / 40.0).clamp(0.0, 1.0))
 }
 
 struct Loaded {
@@ -1340,12 +1363,14 @@ mod tests {
     }
 
     #[test]
-    fn loudness_is_zero_for_silence_and_capped_at_one() {
-        assert!(loudness(&[]).abs() < f32::EPSILON);
-        assert!(loudness(&[0.0; 160]).abs() < f32::EPSILON);
-        assert!((loudness(&[1.0; 160]) - 1.0).abs() < f32::EPSILON);
-        let speech = loudness(&[0.05; 160]);
-        assert!(speech > 0.3 && speech < 0.5);
+    fn quiet_speech_is_seen_and_room_noise_is_not() {
+        assert_eq!(loudness(&[]), None);
+        assert_eq!(loudness(&[0.0; 160]), None);
+        assert_eq!(loudness(&[1.0; 160]), Some(1.0));
+        // A laptop's microphone in a quiet room measured about -57 dBFS.
+        assert_eq!(loudness(&[0.0014; 160]), Some(0.0));
+        // Speech at -36 dBFS, a quiet microphone, reached 0.13 on the old scale.
+        assert!(loudness(&[0.016; 160]).is_some_and(|level| level > 0.45 && level < 0.5));
     }
 
     /// A dictation whose microphone fails is kept, and trying it again gives

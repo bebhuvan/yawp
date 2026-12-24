@@ -93,6 +93,10 @@ pub struct App {
     notices: RefCell<Vec<String>>,
     /// Counts setting changes, so only the last of a quick run reloads the model.
     reconfigure: Cell<u64>,
+    /// The microphone being recorded from, once its name is known.
+    microphone: RefCell<Option<String>>,
+    /// The microphone gives sound. Bluetooth earbuds take a second or two to.
+    hearing: Cell<bool>,
     /// Dictations that have stopped and whose words are not there yet.
     writing: Cell<u32>,
     /// A failed dictation's kept audio, offered for a retry with its failure.
@@ -299,6 +303,8 @@ impl App {
             indicator: ui::indicator::Indicator::new(),
             notices: RefCell::new(notices),
             reconfigure: Cell::new(0),
+            microphone: RefCell::new(None),
+            hearing: Cell::new(false),
             writing: Cell::new(0),
             kept: RefCell::new(None),
             _hold: gtk.hold(),
@@ -526,6 +532,16 @@ impl App {
         self.status.borrow().clone()
     }
 
+    /// Whether the open microphone gives sound yet.
+    pub fn hearing(&self) -> bool {
+        self.hearing.get()
+    }
+
+    /// The microphone being recorded from, once its name is known.
+    pub fn microphone(&self) -> Option<String> {
+        self.microphone.borrow().clone()
+    }
+
     pub fn with_history<R>(&self, read: impl FnOnce(Option<&History>) -> R) -> R {
         read(self.history.borrow().as_ref())
     }
@@ -578,6 +594,27 @@ impl App {
         *self.status.borrow() == Status::Recording
     }
 
+    /// The microphone gave sound. Words said before the first of it were not
+    /// heard, so only then does the chirp say "go on".
+    fn heard(&self, level: f32, indicator: Option<&ui::indicator::Indicator>) {
+        let first = self.recording() && !self.hearing.replace(true);
+        if first {
+            self.cue(Cue::Start);
+        }
+        if let Some(indicator) = indicator {
+            if first {
+                indicator.listening();
+            }
+            indicator.level(level);
+        }
+        if let Some(window) = self.window.borrow().as_ref() {
+            if first {
+                window.refresh_status();
+            }
+            window.level(level);
+        }
+    }
+
     fn on_event(self: &Rc<Self>, event: Event) {
         let indicator = self
             .indicator
@@ -603,20 +640,21 @@ impl App {
             Event::Recording => {
                 let landing = self.pages.borrow().as_ref().and_then(|w| w.landing());
                 self.landings.borrow_mut().push_back(landing);
+                self.microphone.replace(None);
+                self.hearing.set(false);
                 self.set_status(Status::Recording);
-                self.cue(Cue::Start);
                 if let Some(indicator) = indicator {
-                    indicator.listening();
+                    indicator.waking();
                 }
             }
-            Event::Level(level) => {
-                if let Some(indicator) = indicator {
-                    indicator.level(level);
-                }
+            Event::Microphone(name) => {
+                self.microphone.replace(Some(name));
                 if let Some(window) = self.window.borrow().as_ref() {
-                    window.level(level);
+                    window.refresh_status();
                 }
             }
+            Event::Level(None) => {}
+            Event::Level(Some(level)) => self.heard(level, indicator),
             Event::Written => {
                 self.writing.set(self.writing.get().saturating_sub(1));
                 let landing = self.landings.borrow_mut().pop_front().flatten();

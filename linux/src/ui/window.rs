@@ -346,12 +346,30 @@ impl Inner {
                 ),
                 (self.total() == 0).then_some(("Set up a shortcut", "app.shortcut", false)),
             ),
-            Status::Recording => desk.show(
-                Mode::Listening,
-                LISTENING,
-                "Stop with your shortcut or the button.",
-                None,
-            ),
+            Status::Recording => {
+                let microphone = app.microphone();
+                if app.hearing() {
+                    let through = microphone
+                        .map_or_else(String::new, |name| format!("Hearing you through {name}. "));
+                    desk.show(
+                        Mode::Listening,
+                        LISTENING,
+                        &format!("{through}Stop with your shortcut or the button."),
+                        None,
+                    );
+                } else {
+                    let name = microphone.unwrap_or_else(|| "The microphone".into());
+                    desk.show(
+                        Mode::Resting,
+                        "Wait for it.",
+                        &format!(
+                            "{name} gives no sound yet. Earbuds take a moment; if this \
+                             stays, the microphone may be muted."
+                        ),
+                        None,
+                    );
+                }
+            }
             Status::Transcribing => desk.show(
                 Mode::Writing,
                 "Writing it down.",

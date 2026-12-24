@@ -943,3 +943,22 @@ On the phone, a page left while recording still gets the words at its end. The r
 Rejected: formatting toolbars, more spoken commands (hard to remember, and they fire when the words are meant),
 writing or continuing text with AI, and goals, templates or tags. The test for a new idea is whether it helps someone
 keep talking or fix what they just said.
+
+## D61. Earbuds as the microphone, and a line that says which one hears you (amends D31, D41)
+
+The owner dictated with Sony earbuds in and saw an almost flat line. yawp was recording from the laptop's own
+microphone, the system's default, and nothing said so. Three faults, found on that laptop (PipeWire, WirePlumber 0.5):
+
+- **Earbuds were never listed.** While they play music, Bluetooth earbuds have no microphone, only a stand-in without
+  the driver yawp asked for. Recording from the stand-in makes WirePlumber switch them to headset mode and back. It is
+  now listed. Choosing by name could also have opened the earbuds' speaker, which has the same name, and recorded the
+  music; only microphones are looked at now.
+- **The line used RMS x 8**, which leaves ordinary speech at a laptop's microphone in the bottom fifth. It now uses the
+  phone's scale, -55 to -15 dBFS (D41 waited for a real voice on the desktop). A quiet room measured -57 dBFS there and
+  -73 dBFS through the earbuds, so both rest flat.
+- **Nothing said which microphone was open.** The desk now names it. The earbuds gave 1.6 s of digital silence before
+  their first sound, and words said then are lost, so the pill and desk say "Wait for it" and the chirp waits for the
+  first sound. A muted microphone stays there, which is the truth.
+
+The default stays the system's. Rejected: choosing earbuds by itself whenever they are connected. They start late, and
+headset mode turns music into telephone sound, so it is for the user to choose.

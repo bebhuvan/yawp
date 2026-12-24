@@ -328,7 +328,7 @@ fn microphone_row(app: &Rc<App>, settings: &Settings) -> adw::ComboRow {
         .map_or(0, |i| i + 1);
     let row = adw::ComboRow::builder()
         .title("Microphone")
-        .subtitle("When it is not connected, yawp uses the system default")
+        .subtitle("If it is not connected, yawp uses the system default. Earbuds take a second or two to start, and music through them sounds worse while yawp listens")
         .model(&gtk::StringList::new(&labels))
         .selected(u32::try_from(selected).unwrap_or(0))
         .build();

@@ -49,6 +49,7 @@ impl Indicator {
             .build();
         for (name, text) in [
             ("listening", "Listening"),
+            ("waking", "Wait for it"),
             ("silence", "Still here"),
             ("writing", "Writing"),
             ("typed", "Typed"),
@@ -114,6 +115,11 @@ impl Indicator {
             fade,
             generation: Rc::new(Cell::new(0)),
         })
+    }
+
+    /// The microphone is open and gives no sound yet.
+    pub fn waking(&self) {
+        self.show("waking", Mode::Resting, None);
     }
 
     pub fn listening(&self) {

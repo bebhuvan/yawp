@@ -3,6 +3,7 @@
 
 use std::{
     fmt,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -10,13 +11,31 @@ use std::{
 };
 
 use cpal::{
-    BufferSize, DeviceDirection, ErrorKind, Stream, StreamConfig,
+    BufferSize, Device, DeviceDirection, ErrorKind, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use yawp_core::SAMPLE_RATE;
 
 /// The names of the microphones connected now, as the sound server gives them.
 pub fn microphones() -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for microphone in connected() {
+        if !names.contains(&microphone.name) {
+            names.push(microphone.name);
+        }
+    }
+    names
+}
+
+/// A recording device, told apart from everything else the sound server offers.
+struct Connected {
+    device: Device,
+    name: String,
+    /// A headset's stand-in; see [`kind`].
+    stand_in: bool,
+}
+
+fn connected() -> Vec<Connected> {
     let devices = match cpal::default_host().input_devices() {
         Ok(devices) => devices,
         Err(e) => {
@@ -24,16 +43,46 @@ pub fn microphones() -> Vec<String> {
             return Vec::new();
         }
     };
-    // The sound server also offers speakers' monitors and stand-ins such as
-    // "default_input"; only real recording devices have an input-only node
-    // with a driver behind it.
-    let mut names: Vec<String> = devices
-        .filter_map(|device| device.description().ok())
-        .filter(|d| d.direction() == DeviceDirection::Input && d.driver().is_some())
-        .map(|description| description.name().to_owned())
-        .collect();
-    names.dedup();
-    names
+    devices
+        .filter_map(|device| {
+            let about = device.description().ok()?;
+            let kind = kind(
+                about.direction(),
+                about.driver().is_some(),
+                device.id().ok()?.id(),
+            )?;
+            Some(Connected {
+                name: about.name().to_owned(),
+                stand_in: kind == Kind::StandIn,
+                device,
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    Driven,
+    StandIn,
+}
+
+/// Which kind of microphone a sound server node is, or `None` for anything
+/// else: a speaker (which can be "recorded" too, and earbuds have the same name
+/// as their microphone), another program's recording, or "`default_input`".
+///
+/// A real recording device only records and has a driver. Bluetooth earbuds that
+/// are playing music have no microphone yet, only a stand-in without a driver;
+/// recording from it is what makes `WirePlumber` switch them to headset mode.
+fn kind(direction: DeviceDirection, driver: bool, node: &str) -> Option<Kind> {
+    if direction != DeviceDirection::Input {
+        None
+    } else if driver {
+        Some(Kind::Driven)
+    } else if node.starts_with("bluez_input.") {
+        Some(Kind::StandIn)
+    } else {
+        None
+    }
 }
 
 /// An open microphone. Dropping it closes the device and waits for its thread.
@@ -41,6 +90,8 @@ pub struct Microphone {
     /// Taken only when dropping.
     stream: Option<Stream>,
     closing: Arc<AtomicBool>,
+    /// The name of the one that was chosen; `None` for the system's default.
+    pub name: Option<String>,
 }
 
 #[cfg(test)]
@@ -50,6 +101,7 @@ impl Microphone {
         Self {
             stream: None,
             closing: Arc::default(),
+            name: None,
         }
     }
 }
@@ -69,6 +121,27 @@ impl Drop for Microphone {
     }
 }
 
+/// The name of the system's default microphone. The audio library only knows it
+/// as "default", so `WirePlumber`'s own tool is asked; `None` without it.
+pub fn default_name() -> Option<String> {
+    let output = Command::new("wpctl")
+        .args(["inspect", "@DEFAULT_AUDIO_SOURCE@"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    described(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The description in what `wpctl inspect` prints.
+fn described(inspected: &str) -> Option<String> {
+    inspected.lines().find_map(|line| {
+        let (key, value) = line.split_once(" = ")?;
+        key.trim_start_matches([' ', '*'])
+            .eq("node.description")
+            .then(|| value.trim().trim_matches('"').to_owned())
+    })
+}
+
 /// Opens the microphone named `chosen`, or the default one when it is `None`
 /// or not connected (earbuds switched off, say: dictation still works). Every
 /// piece of audio goes to `sink` on the audio thread as it arrives; an error
@@ -82,16 +155,20 @@ pub fn start(
     let closed_by_us = Arc::clone(&closing);
     let host = cpal::default_host();
     let named = chosen.and_then(|name| {
-        let found = host.input_devices().ok()?.find(|device| {
-            device
-                .description()
-                .is_ok_and(|description| description.name() == name)
-        });
+        // Earbuds already in headset mode may show both; the stand-in is the
+        // one that keeps them there while it is being recorded.
+        let found = connected()
+            .into_iter()
+            .filter(|microphone| microphone.name == name)
+            .max_by_key(|microphone| microphone.stand_in);
         if found.is_none() {
             eprintln!("yawp: microphone '{name}' is not connected; using the default");
         }
         found
     });
+    let (named, name) = named
+        .map(|microphone| (microphone.device, microphone.name))
+        .unzip();
     let device = named
         .or_else(|| host.default_input_device())
         .ok_or_else(|| cpal::Error::from(ErrorKind::DeviceNotAvailable))?;
@@ -117,11 +194,77 @@ pub fn start(
     Ok(Microphone {
         stream: Some(stream),
         closing,
+        name,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    use cpal::DeviceDirection::{Duplex, Input};
+
+    use super::{Kind, described, kind};
+
+    #[test]
+    fn the_default_microphone_is_named_as_the_sound_server_describes_it() {
+        let inspected = "id 65, type PipeWire:Interface:Node\n    api.alsa.path = \"hw:0,6\"\n  \
+                         * node.description = \"Digital Microphone\"\n  * node.name = \"alsa\"\n";
+        assert_eq!(described(inspected).as_deref(), Some("Digital Microphone"));
+        assert_eq!(described("Translate ID error"), None);
+    }
+
+    /// Node names and drivers as `PipeWire` 1.6 gave them with earbuds connected.
+    #[test]
+    fn earbuds_are_microphones_and_their_speakers_are_not() {
+        let earbuds = "bluez_input.00:11:22:33:44:55";
+        assert_eq!(kind(Input, false, earbuds), Some(Kind::StandIn));
+        assert_eq!(
+            kind(Input, true, "bluez_input.00_11_22_33_44_55.0"),
+            Some(Kind::Driven)
+        );
+        assert_eq!(kind(Duplex, true, "bluez_output.00_11_22_33_44_55.1"), None);
+        assert_eq!(kind(Input, true, "alsa_input.pci-0"), Some(Kind::Driven));
+        assert_eq!(kind(Input, false, "input_default"), None);
+        assert_eq!(kind(Input, false, "another-program"), None);
+    }
+
+    /// Prints how soon the microphone in `YAWP_TEST_MIC` (or the default) is
+    /// heard and how loud it is. Keeps no audio.
+    #[test]
+    #[ignore = "needs a microphone"]
+    fn measures_a_microphone() -> Result<(), Box<dyn std::error::Error>> {
+        let name = std::env::var("YAWP_TEST_MIC").ok();
+        let (heard, pieces) = std::sync::mpsc::channel();
+        let began = std::time::Instant::now();
+        let microphone = super::start(
+            name.as_deref(),
+            move |piece| {
+                #[expect(clippy::cast_precision_loss, reason = "audio pieces are short")]
+                let mean = piece.iter().map(|s| s * s).sum::<f32>() / piece.len().max(1) as f32;
+                let _ = heard.send((began.elapsed(), mean.sqrt()));
+            },
+            |why| eprintln!("failed: {why}"),
+        )?;
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        drop(microphone);
+        let all: Vec<_> = pieces.iter().collect();
+        let mut levels: Vec<f32> = all.iter().map(|(_, l)| *l).filter(|l| *l > 0.0).collect();
+        levels.sort_by(f32::total_cmp);
+        let decibels = |part: usize| {
+            levels
+                .get(levels.len() * part / 100)
+                .map(|l| 20.0 * l.log10())
+        };
+        eprintln!(
+            "first piece {:?}, first sound {:?}, dBFS at 10/50/90%: {:?} {:?} {:?}",
+            all.first().map(|(at, _)| at),
+            all.iter().find(|(_, l)| *l > 0.0).map(|(at, _)| at),
+            decibels(10),
+            decibels(50),
+            decibels(90),
+        );
+        Ok(())
+    }
+
     /// Lists this machine's microphones without opening any. Needs a sound
     /// server, so it runs only on request: `cargo test -- --ignored microphones`.
     #[test]

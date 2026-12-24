@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Linux: Bluetooth earbuds can be chosen as the microphone. They were missing from the list, and choosing them by name
+  recorded what they were playing.
+- Linux: while it listens, yawp names the microphone it hears you through. It says "Wait for it", and holds the chirp,
+  until the microphone gives sound: earbuds take a second or two.
+- Linux: the line moves with quiet microphones too. Loudness is now measured in decibels, as on the phone.
 - Pages: words you speak go where the cursor is, or replace the text you selected. At the end of a page they are
   still a new paragraph.
 - Pages: Undo takes back the last thing you said, and brings back what it replaced.
