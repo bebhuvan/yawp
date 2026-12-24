@@ -61,7 +61,7 @@ Install what it runs on, then download `yawp-…-linux-x86_64.tar.gz` from
 
 ```bash
 # Arch
-sudo pacman -S --needed pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
+sudo pacman -S --needed pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
 # Debian 13
 sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl bzip2
 ```
@@ -75,7 +75,7 @@ yawp-*-linux-x86_64/install
 
 ```bash
 # Arch
-sudo pacman -S --needed base-devel git curl rustup clang pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
+sudo pacman -S --needed base-devel git curl rustup clang pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
 # Debian 13
 sudo apt install build-essential git curl bzip2 ca-certificates pkg-config rustup clang libclang-dev \
   libpipewire-0.3-dev libasound2-dev libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype wl-clipboard

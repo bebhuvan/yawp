@@ -895,6 +895,6 @@ right with search, stars and the menu, as on the phone.
   of Hawthorne's, from the test recording that comes with the model. `preview.png` is what a shared link shows.
 - **Trying the download.** Tests that build and run on the same machine cannot see a missing library. `scripts/try-download`
   follows the README on a machine that has never had yawp, using only the packages listed there, and a release is not
-  drafted unless it passes on Debian and Arch. The first rehearsal found `bzip2` missing from the list. It fetches a
+  drafted unless it passes on Debian and Arch. The first tries found `bzip2` and `alsa-lib` missing from the lists. It fetches a
   speech model, so it runs only for a release or when asked, not on every push. Not covered: a real microphone, typing
   into another window, and desktops other than Sway.
