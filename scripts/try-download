@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Installs a finished Linux download the way README.md says, then transcribes a recording and
+# opens the window on a desktop nobody sees. For a fresh machine: it installs into your home and
+# fetches a speech model (.github/workflows/linux-download.yml).
+#   scripts/try-download DIR    DIR holds yawp-…-linux-x86_64.tar.gz and its .sha256
+set -euo pipefail
+[[ ! -e $HOME/.local/bin/yawp ]] || { echo "yawp is already installed here; use a fresh system" >&2; exit 1; }
+cd "$1"
+sha256sum --check ./*.sha256
+tar -xzf yawp-*-linux-x86_64.tar.gz
+unpacked=(yawp-*-linux-x86_64/)
+"${unpacked[0]}install"
+export PATH="$HOME/.local/bin:$PATH"
+
+yawp fetch parakeet-110m
+text=$(yawp transcribe --model parakeet-110m "$HOME/.local/share/yawp/models/parakeet-110m/test_wavs/0.wav")
+echo "$text"
+grep -qi "turning away her eyes" <<<"$text"
+
+XDG_RUNTIME_DIR=$(mktemp -d)
+export XDG_RUNTIME_DIR WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman GSK_RENDERER=cairo
+echo 'output HEADLESS-1 resolution 1000x900' >sway.conf
+dbus-run-session -- sway -c "$PWD/sway.conf" >sway.log 2>&1 &
+trap 'kill %1 2>/dev/null || true' EXIT
+
+# Waits up to 20 seconds for a command to succeed.
+soon() {
+	for _ in $(seq 40); do
+		if "$@"; then return; fi
+		sleep 0.5
+	done
+	echo "gave up waiting for: $*" >&2
+	cat sway.log yawp.log >&2 || true
+	exit 1
+}
+display_up() { compgen -G "$XDG_RUNTIME_DIR/wayland-?" >/dev/null; }
+window_up() { swaymsg -t get_tree | jq -e '.. | select(.app_id? == "io.github.bebhuvan.Yawp")' >/dev/null; }
+
+soon display_up
+WAYLAND_DISPLAY=$(basename "$(compgen -G "$XDG_RUNTIME_DIR/wayland-?")")
+SWAYSOCK=$(compgen -G "$XDG_RUNTIME_DIR/sway-ipc.*")
+export WAYLAND_DISPLAY SWAYSOCK
+dbus-run-session -- yawp >yawp.log 2>&1 &
+soon window_up
+sleep 3
+grim window.png
+yawp-ctl show
+cat yawp.log
+echo "installed, transcribed and opened"

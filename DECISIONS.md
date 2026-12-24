@@ -885,3 +885,16 @@ microphones. Rejected: the round record dot, which looked like an eye on yellow,
 
 The owner also found Pages awkwardly placed on the desktop, where it floated beside the name. It now stands at the
 right with search, stars and the menu, as on the phone.
+
+## D57. The website takes the new design, and the download is tried on fresh systems (amends D54, D55)
+
+- **Site.** Still one page of plain files with no scripts. It opens like the app while it listens: yellow by day, the
+  line yellow by night. The big squiggle is an SVG path from `squiggle.rs`, fed an invented sentence, and is written
+  once when the page opens unless the visitor has asked for less motion. The typeface is the apps' Albert Sans, so
+  Newsreader is gone. The pictures are the real apps with invented history; the phone's words are a public-domain
+  LibriSpeech recording. `preview.png` is what a shared link shows.
+- **Trying the download.** Tests that build and run on the same machine cannot see a missing library. `scripts/try-download`
+  follows the README on a machine that has never had yawp, using only the packages listed there, and a release is not
+  drafted unless it passes on Debian and Arch. The first rehearsal found `bzip2` missing from the list. It fetches a
+  speech model, so it runs only for a release or when asked, not on every push. Not covered: a real microphone, typing
+  into another window, and desktops other than Sway.

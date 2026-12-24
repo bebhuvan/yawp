@@ -1,0 +1,79 @@
+# Builds the Linux download, then installs it the way a stranger would, on a fresh Debian and a
+# fresh Arch. release.yml runs this before it drafts anything. To run it alone, push to a branch
+# named try-download. It fetches a speech model, so it is not part of the checks on every push.
+name: linux-download
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches: [try-download]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 # 2026-11-24
+    steps:
+      - name: Build tools and system libraries
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            ca-certificates curl git bzip2 build-essential pkg-config clang libclang-dev \
+            rustup jq libpipewire-0.3-dev libasound2-dev \
+            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          rustup toolchain install
+          scripts/fetch sherpa-onnx-lib
+          scripts/package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-download
+          path: target/package
+
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The newest images on purpose: that is what people have. The first list is what
+          # README.md tells them to install; the second is only what the test needs.
+          - system: debian
+            image: debian:trixie-slim
+            install: >-
+              apt-get update && apt-get install --yes --no-install-recommends
+              pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl bzip2
+              ca-certificates sway grim jq dbus-daemon
+          - system: arch
+            image: archlinux:latest
+            install: >-
+              pacman -Syu --noconfirm --needed
+              pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
+              sway grim jq
+    container: ${{ matrix.image }}
+    steps:
+      - run: ${{ matrix.install }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-download
+          path: download
+      - run: |
+          useradd --create-home stranger
+          chown -R stranger download
+          su stranger -c 'scripts/try-download download'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window-on-${{ matrix.system }}
+          path: download/window.png

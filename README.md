@@ -11,7 +11,7 @@ typed into whatever window has focus. For Linux and Android, free and open sourc
 - **Yours to clean up.** Spoken commands ("new paragraph", "scratch that"), filler-word removal and
   replacements work offline. Tidying by an AI model of your choice is there if you want it.
 
-![yawp on Linux while it listens: a small pill at the top of the screen, and the history below](docs/app-light.webp)
+![The yawp window while it listens: a line that loops as you speak, and the history below](docs/app-light.webp)
 
 ## Privacy, exactly
 
@@ -63,7 +63,7 @@ Install what it runs on, then download `yawp-…-linux-x86_64.tar.gz` from
 # Arch
 sudo pacman -S --needed pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
 # Debian 13
-sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl
+sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl bzip2
 ```
 
 ```bash
@@ -239,8 +239,10 @@ needs.
 
 1. Set the same version in `Cargo.toml` and `android/app/build.gradle.kts` (raise `versionCode` too), and
    date the entry in `CHANGELOG.md`.
-2. Push a tag such as `v1.0.0`. CI builds the Linux archive and puts it in a draft release.
-3. Build and sign the Android app on your own computer ([android/README.md](android/README.md)), add it to
+2. Push to a branch named `try-download`. CI builds the Linux archive, installs it on a fresh Debian and a
+   fresh Arch, transcribes a recording and opens the window. Look at the pictures it leaves.
+3. Push a tag such as `v1.0.0`. CI does the same again and puts the archive in a draft release.
+4. Build and sign the Android app on your own computer ([android/README.md](android/README.md)), add it to
    the draft, and publish.
 
 The site, <https://bebhuvan.github.io/yawp/>, is the plain files in `docs/`, served by GitHub Pages from `main`.
