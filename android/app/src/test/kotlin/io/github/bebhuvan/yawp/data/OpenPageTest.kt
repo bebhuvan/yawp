@@ -95,4 +95,57 @@ class OpenPageTest {
         assertEquals("Body", previewOf("---\ntags: x\n---\nBody", "T"))
         assertEquals("", previewOf("", "T"))
     }
+
+    @Test
+    fun aPageKeepsItsWordsWhenItMoves() {
+        val page = OpenPage(repo, null, "Book")
+        page.save("Plan", "One")
+        assertEquals("One", File(temp.root, "Book/Plan.md").readText())
+        repo.create(null, "Plan")
+        page.move(null)
+        assertEquals("Plan 2", page.entry?.title)
+        // The name it was given on the way is no wish to be asked for again.
+        page.save("Plan", "One, two")
+        page.move("Trip")
+        assertEquals("One, two", File(temp.root, "Trip/${page.entry?.title}.md").readText())
+
+        val draft = OpenPage(repo, null)
+        draft.move("Trip")
+        draft.save("", "Later")
+        assertEquals("Later", File(temp.root, "Trip/Untitled.md").readText())
+    }
+
+    @Test
+    fun foldersAreMadeRenamedAndDeletedWithoutLosingAPage() {
+        assertEquals("Trip-2026", repo.createFolder(" Trip/2026 "))
+        assertThrows(IOException::class.java) { repo.createFolder("trip-2026") }
+        assertThrows(IOException::class.java) { repo.createFolder(" .. ") }
+        File(temp.root, ".obsidian").mkdir()
+        repo.createFolder("book")
+        assertEquals(listOf("book", "Trip-2026"), repo.folders())
+        assertThrows(IOException::class.java) { repo.renameFolder("book", "Trip-2026") }
+        assertEquals("Novel", repo.renameFolder("book", "Novel"))
+
+        repo.write(repo.create(null, "Plan"), "outside")
+        repo.write(repo.create("Novel", "Plan"), "inside")
+        val cover = File(temp.root, "Novel/cover.png").also { it.createNewFile() }
+        assertThrows(IOException::class.java) { repo.deleteFolder("Novel") }
+        assertEquals("inside", File(temp.root, "Novel/Plan.md").readText())
+        cover.delete()
+        repo.deleteFolder("Novel")
+        assertEquals(listOf("Trip-2026"), repo.folders())
+        assertEquals("outside", File(temp.root, "Plan.md").readText())
+        assertEquals("inside", File(temp.root, "Plan 2.md").readText())
+    }
+
+    @Test
+    fun somethingSaidBecomesAPageOfTheSameTime() {
+        assertEquals("Buy eggs, milk and-or bread today", PageName.fromWords("\nBuy eggs, milk and/or bread today, please."))
+        assertEquals("Untitled", PageName.fromWords("..."))
+        repo.fromDictation("Shopping", "Buy eggs.", 1_700_000_000)
+        val page = repo.list().single()
+        assertEquals("Shopping", page.folder)
+        assertEquals(1_700_000_000, page.modifiedEpochSeconds)
+        assertEquals("Buy eggs.\n", repo.read(page))
+    }
 }

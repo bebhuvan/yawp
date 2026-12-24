@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -133,7 +134,6 @@ fun PagesScreen(
     } else {
         PageEditorView(
             pages = pages,
-            folder = page.entry?.folder,
             state = state,
             presets = state.settings.presets,
             hasMicPermission = hasMicPermission,
@@ -183,14 +183,15 @@ private fun PagesLibraryView(
 ) {
     val colors = LocalYawpColors.current
     val pages = state.pages
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    val folders = state.folders
+    val shown = state.shownFolder
+    var naming by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var deletingFolder by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<PageEntry?>(null) }
 
-    val folders = remember(pages) {
-        pages.mapNotNull { it.folder }.distinct().sorted()
-    }
-    val visiblePages = remember(pages, selectedFolder) {
-        if (selectedFolder == null) pages else pages.filter { it.folder == selectedFolder }
+    val visiblePages = remember(pages, shown) {
+        if (shown == null) pages else pages.filter { it.folder == shown }
     }
 
     Column(
@@ -234,34 +235,39 @@ private fun PagesLibraryView(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (folders.isNotEmpty()) {
-                            Spacer(Modifier.height(12.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                            ) {
-                                FolderChip(
-                                    label = "All",
-                                    selected = selectedFolder == null,
-                                    onClick = { selectedFolder = null },
-                                )
-                                for (folder in folders) {
-                                    FolderChip(
-                                        label = folder,
-                                        selected = selectedFolder == folder,
-                                        onClick = { selectedFolder = folder },
-                                    )
-                                }
-                            }
-                        }
                         YawpTextButton(
                             text = "Where pages are kept",
                             onClick = onOpenPolishSettings,
                             color = colors.dim,
                             fontSize = 13.5.sp,
                         )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                        ) {
+                            if (folders.isNotEmpty()) {
+                                FolderChip("All", selected = shown == null, onClick = { state.shownFolder = null })
+                            }
+                            for (folder in folders) {
+                                FolderChip(folder, selected = shown == folder, onClick = { state.shownFolder = folder })
+                            }
+                            FolderChip("New folder…", selected = false, onClick = { naming = true })
+                        }
+                        if (shown != null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                YawpTextButton("Rename folder", { renaming = true }, color = colors.dim, fontSize = 13.5.sp)
+                                YawpTextButton(
+                                    "Delete folder",
+                                    { deletingFolder = true },
+                                    color = colors.dim,
+                                    fontSize = 13.5.sp,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -269,7 +275,7 @@ private fun PagesLibraryView(
                     item(key = "empty_pages") {
                         Column(modifier = Modifier.padding(top = 36.dp)) {
                             Text(
-                                text = "No pages yet.",
+                                text = if (shown == null) "No pages yet." else "Nothing in here yet.",
                                 fontSize = 28.sp,
                                 fontWeight = FontWeight.Medium,
                                 letterSpacing = (-0.04).em,
@@ -277,7 +283,11 @@ private fun PagesLibraryView(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "A page is for something longer: a post, an essay, a chapter. Start one, or open today's journal, and talk. Kept as plain Markdown files.",
+                                text = if (shown == null) {
+                                    "A page is for something longer: a post, an essay, a chapter. Start one, or open today's journal, and talk. Kept as plain Markdown files."
+                                } else {
+                                    "A new page started here is kept in this folder. You can also move one in."
+                                },
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp,
                                 color = colors.dim,
@@ -330,6 +340,21 @@ private fun PagesLibraryView(
                                         ),
                                     )
                                 }
+                                Box {
+                                    var moving by remember { mutableStateOf(false) }
+                                    YawpToolIconButton(
+                                        iconRes = R.drawable.ic_folder,
+                                        description = "Move ${page.title} to a folder",
+                                        onClick = { moving = true },
+                                    )
+                                    FolderMenu(
+                                        expanded = moving,
+                                        pages = state,
+                                        current = page.folder,
+                                        onDismiss = { moving = false },
+                                        onChoose = { state.move(page, it) },
+                                    )
+                                }
                                 YawpToolIconButton(
                                     iconRes = R.drawable.ic_delete,
                                     description = "Delete ${page.title}",
@@ -342,6 +367,44 @@ private fun PagesLibraryView(
                 }
             }
         }
+    }
+
+    if (naming) {
+        FolderNameDialog(
+            heading = "New folder",
+            name = "",
+            action = "Create",
+            onDone = { name ->
+                naming = false
+                state.createFolder(name) { state.shownFolder = it }
+            },
+            onDismiss = { naming = false },
+        )
+    }
+    if (renaming && shown != null) {
+        FolderNameDialog(
+            heading = "Rename folder",
+            name = shown,
+            action = "Rename",
+            onDone = { name ->
+                renaming = false
+                state.renameFolder(shown, name)
+            },
+            onDismiss = { renaming = false },
+        )
+    }
+    if (deletingFolder && shown != null) {
+        YawpConfirmDialog(
+            title = "Delete the folder “$shown”?",
+            body = "Its pages are kept, without a folder.",
+            confirmLabel = "Delete folder",
+            destructive = true,
+            onConfirm = {
+                deletingFolder = false
+                state.deleteFolder(shown)
+            },
+            onDismiss = { deletingFolder = false },
+        )
     }
 
     val toDelete = pendingDelete
@@ -363,7 +426,6 @@ private fun PagesLibraryView(
 @Composable
 private fun PageEditorView(
     pages: PagesState,
-    folder: String?,
     state: YawpUiState,
     presets: List<TransformPreset>,
     hasMicPermission: Boolean,
@@ -414,14 +476,28 @@ private fun PageEditorView(
                 onClick = onBack,
             )
             Spacer(Modifier.width(6.dp))
-            Text(
-                text = folder.orEmpty(),
-                fontSize = 13.5.sp,
-                color = colors.dim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                var moving by remember { mutableStateOf(false) }
+                Text(
+                    text = pages.folder ?: "Add to a folder",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(YawpPillShape)
+                        .clickable(onClickLabel = "Move to a folder", role = Role.Button) { moving = true }
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                )
+                FolderMenu(
+                    expanded = moving,
+                    pages = pages,
+                    current = pages.folder,
+                    onDismiss = { moving = false },
+                    onChoose = pages::moveOpen,
+                )
+            }
             YawpToolIconButton(
                 iconRes = if (isRecording) R.drawable.ic_stop else R.drawable.ic_speak,
                 description = if (isRecording) "Stop and add the words" else "Speak at the cursor or over the selection",

@@ -31,7 +31,40 @@ interface PagesRepository {
     fun rename(page: PageEntry, title: String): PageEntry
     fun todayJournal(dateIso: String): PageEntry = createOrOpen("Journal", dateIso)
     fun delete(page: PageEntry)
+
+    /** The folders, empty ones too, by name. */
+    fun folders(): List<String>
+
+    /** Makes an empty folder and returns its name; fails if it is taken. */
+    fun createFolder(typed: String): String
+
+    /** Renames [folder] with all that is in it and returns its new name; fails if it is taken. */
+    fun renameFolder(folder: String, typed: String): String
+
+    /** Deletes [folder] and keeps its pages, without one. Fails if anything but pages is in it. */
+    fun deleteFolder(folder: String)
+
+    /** [page] in [folder], or out of any, with a number after its name if that is taken there. */
+    fun move(page: PageEntry, folder: String?): PageEntry
+
+    /** Makes a page in [folder] of something said [at] a time, which it keeps where storage allows. */
+    fun fromDictation(folder: String, text: String, at: Long): PageEntry {
+        val page = create(folder, PageName.fromWords(text))
+        write(page, appendParagraph("", text))
+        return page
+    }
 }
+
+/** A folder's name as typed, refusing one that is among [taken]. */
+private fun newFolderName(typed: String, taken: Collection<String>): String {
+    val name = PageName.fromTyped(typed) ?: throw IOException("it needs a name")
+    if (taken.any { it.equals(name, ignoreCase = true) }) throw IOException("“$name” is already there")
+    return name
+}
+
+private fun isPageFile(name: String) = !name.startsWith(".") && name.endsWith(".md", ignoreCase = true)
+
+private fun notAPage(name: String) = IOException("it also holds “$name”, which is not a page")
 
 /** [text] with [paragraph] as a new Markdown paragraph at its end. */
 fun appendParagraph(text: String, paragraph: String): String =
@@ -63,6 +96,15 @@ object PageName {
             name = name.dropLast(if (name.last().isLowSurrogate()) 2 else 1)
         }
         return name.trimStart { it == '.' || it.isWhitespace() }.trimEnd().ifEmpty { null }
+    }
+
+    private const val WORDS = 6
+
+    /** A name for a page made from [text]: its first words. */
+    fun fromWords(text: String): String {
+        val line = text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        val words = line.trim().split(Regex("\\s+")).take(WORDS).joinToString(" ")
+        return fromTyped(words.trimEnd('.', ',', ';', ':', '!', '?')) ?: UNTITLED
     }
 
     /** Whether yawp gave the name: "Untitled", "Untitled 2" and so on. */
@@ -143,6 +185,53 @@ class FilePagesRepository(private val root: File) : PagesRepository {
         val renamed = File(dir, "$name.md")
         if (!file.renameTo(renamed)) throw IOException("Could not rename ${page.title}")
         return page.copy(id = renamed.absolutePath, title = name)
+    }
+
+    override fun folders(): List<String> {
+        if (!root.exists()) return emptyList()
+        val entries = root.listFiles() ?: throw IOException("Cannot read the folder ${root.name}")
+        return entries.filter { it.isDirectory && !it.name.startsWith(".") }
+            .map { it.name }
+            .sortedBy { it.lowercase() }
+    }
+
+    override fun createFolder(typed: String): String {
+        val name = newFolderName(typed, root.list().orEmpty().asList())
+        if (!File(root, name).mkdirs()) throw IOException("Could not make $name")
+        return name
+    }
+
+    override fun renameFolder(folder: String, typed: String): String {
+        val name = newFolderName(typed, root.list().orEmpty().filter { it != folder })
+        val dir = File(root, PageNameValidator.cleanSegment(folder))
+        if (!dir.renameTo(File(root, name))) throw IOException("Could not rename $folder")
+        return name
+    }
+
+    override fun deleteFolder(folder: String) {
+        val dir = File(root, PageNameValidator.cleanSegment(folder))
+        val files = dir.listFiles() ?: throw IOException("Cannot read the folder $folder")
+        files.firstOrNull { !it.isFile || !isPageFile(it.name) }?.let { throw notAPage(it.name) }
+        files.mapNotNull { pageFromFile(it, folder) }.forEach { move(it, null) }
+        // Only ever an empty one: anything that came meanwhile stays.
+        if (!dir.delete()) throw IOException("Could not delete $folder")
+    }
+
+    override fun move(page: PageEntry, folder: String?): PageEntry {
+        if (page.folder == folder) return page
+        val dir = if (folder != null) File(root, PageNameValidator.cleanSegment(folder)) else root
+        val name = PageName.free(page.title, dir.list().orEmpty().asList())
+        val moved = File(dir, "$name.md")
+        dir.mkdirs()
+        if (!File(page.id).renameTo(moved)) throw IOException("Could not move ${page.title}")
+        return page.copy(id = moved.absolutePath, folder = folder, title = name)
+    }
+
+    override fun fromDictation(folder: String, text: String, at: Long): PageEntry {
+        val page = super.fromDictation(folder, text, at)
+        // So it stays where it was on Home. One that keeps today's time is no loss.
+        File(page.id).setLastModified(at * 1000L)
+        return page
     }
 
     override fun createOrOpen(folder: String?, title: String): PageEntry {
@@ -302,6 +391,54 @@ class SafPagesRepository(
             throw IOException("Could not delete ${page.title}")
         }
     }
+
+    override fun folders(): List<String> = listChildren(rootDocId)
+        .filter { it.isDirectory && !it.name.startsWith(".") }
+        .map { it.name }
+        .sortedBy { it.lowercase() }
+
+    override fun createFolder(typed: String): String {
+        val name = newFolderName(typed, listChildren(rootDocId).map { it.name })
+        findOrCreateDir(rootDocId, name)
+        return name
+    }
+
+    override fun renameFolder(folder: String, typed: String): String {
+        val name = newFolderName(typed, listChildren(rootDocId).map { it.name }.filter { it != folder })
+        val dirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, findDir(folder))
+        DocumentsContract.renameDocument(resolver, dirUri, name) ?: throw IOException("Could not rename $folder")
+        return name
+    }
+
+    override fun deleteFolder(folder: String) {
+        val dir = findDir(folder)
+        val files = listChildren(dir)
+        files.firstOrNull { it.isDirectory || !isPageFile(it.name) }?.let { throw notAPage(it.name) }
+        for (file in files) {
+            move(PageEntry(file.docId, folder, file.name.dropLast(3), file.lastModifiedMs / 1000L), null)
+        }
+        // Android would delete whatever is still inside with it.
+        if (listChildren(dir).isNotEmpty()) throw IOException("$folder is not empty")
+        val dirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, dir)
+        if (!DocumentsContract.deleteDocument(resolver, dirUri)) throw IOException("Could not delete $folder")
+    }
+
+    override fun move(page: PageEntry, folder: String?): PageEntry {
+        if (page.folder == folder) return page
+        val from = if (page.folder != null) findDir(page.folder) else rootDocId
+        val to = if (folder != null) findOrCreateDir(rootDocId, folder) else rootDocId
+        val name = PageName.free(page.title, listChildren(to).map { it.name })
+        // Named first, as moving onto a taken name fails or picks a name of its own.
+        val named = if (name == page.title) page else rename(page, name)
+        fun uri(id: String) = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+        val moved = DocumentsContract.moveDocument(resolver, uri(named.id), uri(from), uri(to))
+            ?: throw IOException("Could not move ${page.title}")
+        return named.copy(id = DocumentsContract.getDocumentId(moved), folder = folder)
+    }
+
+    private fun findDir(name: String): String =
+        listChildren(rootDocId).firstOrNull { it.isDirectory && it.name == name }?.docId
+            ?: throw IOException("The folder $name is gone")
 
     private fun findOrCreateDir(parentDocId: String, name: String): String {
         val existing = listChildren(parentDocId).firstOrNull {

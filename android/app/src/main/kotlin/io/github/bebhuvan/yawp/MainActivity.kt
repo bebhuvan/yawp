@@ -417,6 +417,18 @@ private fun YawpRoot(
                         showToast("Copied")
                     },
                     onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
+                    onFileAway = { item, folder ->
+                        pages.fileAway(item, folder) { undo ->
+                            showToast(
+                                message = "Now a page in “$folder”",
+                                actionLabel = "Undo",
+                                onAction = {
+                                    undo()
+                                    activeToast = null
+                                },
+                            )
+                        }
+                    },
                     onDeleteDictation = { item ->
                         val removed = coordinator.removeHistory(item.id)
                         if (removed != null) {
@@ -549,7 +561,7 @@ private fun YawpRoot(
                     .padding(
                         bottom = when {
                             currentRoute != YawpRoute.DESK -> 20.dp
-                            state.history.isEmpty() ->
+                            state.history.isEmpty() && pages.pages.isEmpty() ->
                                 minOf(345.dp, LocalConfiguration.current.screenHeightDp.dp * 0.54f)
                             else -> 170.dp
                         },

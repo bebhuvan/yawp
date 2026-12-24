@@ -1000,7 +1000,8 @@ could not make, rename or empty one.
 - **Writing comes first.** A new page has no folder unless it is started while looking at one. It can be moved from the
   list or while open; a taken name gets a number, as in D62.
 - **A dictation moved to a folder becomes a page** named after its first six words, and leaves history, because words live
-  in one place. The file keeps the time it was said, so it stays where it was on Home. Undo brings it back, unless
+  in one place. The file keeps the time it was said, so it stays where it was on Home (except in a folder chosen through
+  Android's picker, which does not let an app set that). Undo brings it back, unless
   the page was written in since. Giving history entries a folder of their own was rejected: "folder" would then mean
   two things, one of them invisible outside yawp.
 - **Deleting a folder never deletes writing.** Its pages move out. If it holds anything that is not a page, nothing is

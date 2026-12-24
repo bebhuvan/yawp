@@ -7,15 +7,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.data.OpenPage
 import io.github.bebhuvan.yawp.data.PageChange
 import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.PageName
+import io.github.bebhuvan.yawp.data.PagesRepository
 import io.github.bebhuvan.yawp.data.SpokenTarget
 import io.github.bebhuvan.yawp.data.TransformPreset
+import io.github.bebhuvan.yawp.data.appendParagraph
 import io.github.bebhuvan.yawp.data.previewOf
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
+import java.io.IOException
 import java.time.LocalDate
 
 /**
@@ -26,6 +30,12 @@ import java.time.LocalDate
 class PagesState(private val coordinator: YawpEngineCoordinator) {
     var pages by mutableStateOf<List<PageEntry>>(emptyList())
         private set
+
+    var folders by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** The folder the list of pages is showing; all of them when null. */
+    var shownFolder by mutableStateOf<String?>(null)
 
     /** The words of each page as last read, by [wordsKey]. */
     private val words = mutableStateMapOf<String, String>()
@@ -39,6 +49,10 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
     var isNew = false
         private set
     var title by mutableStateOf("")
+
+    /** The open page's folder. */
+    var folder by mutableStateOf<String?>(null)
+        private set
     var text by mutableStateOf(TextFieldValue(""))
         private set
     var lastChange by mutableStateOf<PageChange?>(null)
@@ -50,11 +64,14 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
     private var listProblem: String? = null
 
     fun refresh() {
-        coordinator.pageIo({ coordinator.pagesRepository().list() }) { result ->
-            result.onSuccess {
-                pages = it
+        coordinator.pageIo({ coordinator.pagesRepository().run { list() to folders() } }) { result ->
+            result.onSuccess { (found, dirs) ->
+                pages = found
+                folders = dirs
+                // It may have been renamed or deleted in another app.
+                if (shownFolder !in dirs) shownFolder = null
                 listProblem = null
-                val current = it.mapTo(HashSet(), ::wordsKey)
+                val current = found.mapTo(HashSet(), ::wordsKey)
                 words.keys.retainAll(current)
             }.onFailure {
                 // The list is read often; the same trouble is told once.
@@ -80,7 +97,11 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
 
     private fun wordsKey(page: PageEntry) = "${page.modifiedEpochSeconds} ${page.id}"
 
-    fun startNew() = present(OpenPage(coordinator.pagesRepository(), null), "", home = false)
+    /** A page nobody has named yet, in the folder being looked at. */
+    fun startNew() {
+        present(OpenPage(coordinator.pagesRepository(), null, shownFolder), "", home = false)
+        folder = shownFolder
+    }
 
     fun openToday() {
         val today = LocalDate.now().toString()
@@ -104,6 +125,7 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
         open = page
         fromHome = home
         isNew = page.entry == null
+        folder = page.entry?.folder
         title = page.entry?.title?.takeUnless(PageName::isUntitled).orEmpty()
         text = TextFieldValue(content, TextRange(content.length))
         lastChange = null
@@ -145,6 +167,67 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
         save()
         open = null
         refresh()
+    }
+
+    /** Runs a change to the folders, tells what went wrong, and shows them as they now are. */
+    private fun <T> change(problem: String, action: PagesRepository.() -> T, onDone: (T) -> Unit) {
+        coordinator.pageIo({ coordinator.pagesRepository().action() }) { result ->
+            result.onSuccess(onDone).onFailure { coordinator.emitToast("$problem: ${it.message}") }
+            refresh()
+        }
+    }
+
+    fun createFolder(name: String, onDone: (String) -> Unit) =
+        change("Couldn't make the folder", { createFolder(name) }) { made ->
+            folders = (folders + made).sortedBy { it.lowercase() }
+            onDone(made)
+        }
+
+    fun renameFolder(from: String, name: String) =
+        change("Couldn't rename the folder", { renameFolder(from, name) }) { now ->
+            folders = folders.map { if (it == from) now else it }
+            if (shownFolder == from) shownFolder = now
+        }
+
+    fun deleteFolder(name: String) = change("Couldn't delete the folder", { deleteFolder(name) }) {}
+
+    fun move(page: PageEntry, target: String?) =
+        change("Couldn't move the page", { move(page, target) }) {}
+
+    /** Moves the open page, with what is on the screen kept first. */
+    fun moveOpen(target: String?) {
+        val page = open ?: return
+        save()
+        coordinator.pageIo({ page.move(target) }) { result ->
+            result.onSuccess {
+                if (open !== page) return@onSuccess
+                folder = target
+                page.entry?.title?.takeUnless(PageName::isUntitled)?.let { title = it }
+            }.onFailure { coordinator.emitToast("Couldn't move the page: ${it.message}") }
+        }
+    }
+
+    /**
+     * Makes a dictation a page in [target], and no longer history. [onDone] gets what undoes it,
+     * unless the page is written in meanwhile.
+     */
+    fun fileAway(item: Dictation, target: String, onDone: (undo: () -> Unit) -> Unit) {
+        val repo = coordinator.pagesRepository()
+        change("Couldn't move it to “$target”", { fromDictation(target, item.text, item.at) }) { page ->
+            coordinator.removeHistory(item.id)
+            onDone {
+                coordinator.pageIo({
+                    if (repo.read(page) != appendParagraph("", item.text)) {
+                        throw IOException("the page has changed since")
+                    }
+                    repo.delete(page)
+                }) { result ->
+                    result.onSuccess { coordinator.restoreHistory(item) }
+                        .onFailure { coordinator.emitToast("Couldn't undo: ${it.message}") }
+                    refresh()
+                }
+            }
+        }
     }
 
     fun delete(page: PageEntry) {

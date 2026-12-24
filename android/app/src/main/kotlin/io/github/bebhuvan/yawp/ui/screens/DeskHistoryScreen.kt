@@ -154,6 +154,7 @@ fun DeskHistoryScreen(
     onOpenSettings: () -> Unit,
     onCopyDictation: (Dictation) -> Unit,
     onToggleStar: (Dictation) -> Unit,
+    onFileAway: (Dictation, String) -> Unit,
     onDeleteDictation: (Dictation) -> Unit,
     onExport: (List<Dictation>, ExportFormat) -> Unit,
     onRetryUnfinished: (UnfinishedRecording) -> Unit,
@@ -180,7 +181,7 @@ fun DeskHistoryScreen(
     val selectedPages = when {
         starredOnly -> emptyList()
         query.isEmpty -> pages.pages
-        else -> pages.pages.filter { query.matches("${it.title}\n${pages.wordsOf(it)}") }
+        else -> pages.pages.filter { query.matches("${it.title}\n${it.folder.orEmpty()}\n${pages.wordsOf(it)}") }
     }
     val found = selected.size + selectedPages.size
     val showDesk = query.isEmpty && !starredOnly
@@ -391,6 +392,8 @@ fun DeskHistoryScreen(
                                     query = query,
                                     onCopy = { onCopyDictation(row.dictation) },
                                     onToggleStar = { onToggleStar(row.dictation) },
+                                    pages = pages,
+                                    onFileAway = { folder -> onFileAway(row.dictation, folder) },
                                     onDelete = { onDeleteDictation(row.dictation) },
                                 )
                             }
@@ -844,6 +847,8 @@ private fun DictationRow(
     query: HistoryQuery,
     onCopy: () -> Unit,
     onToggleStar: () -> Unit,
+    pages: PagesState,
+    onFileAway: (String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val colors = LocalYawpColors.current
@@ -914,6 +919,22 @@ private fun DictationRow(
                     text = if (item.starred) "Unstar" else "Star",
                     onClick = { actionsOpen = false; onToggleStar() },
                 )
+                Box {
+                    var moving by remember { mutableStateOf(false) }
+                    YawpTextButton(text = "Folder", onClick = { moving = true })
+                    FolderMenu(
+                        expanded = moving,
+                        pages = pages,
+                        current = null,
+                        onDismiss = { moving = false },
+                        onChoose = { folder ->
+                            if (folder != null) {
+                                actionsOpen = false
+                                onFileAway(folder)
+                            }
+                        },
+                    )
+                }
                 YawpTextButton(
                     text = "Delete",
                     color = colors.warn,

@@ -7,7 +7,12 @@ import java.io.IOException
  * late words follow one another. A new page has no file until it has words or a name, so one opened
  * by mistake leaves nothing behind.
  */
-class OpenPage(private val repo: PagesRepository, @Volatile private var file: PageEntry?) {
+class OpenPage(
+    private val repo: PagesRepository,
+    @Volatile private var file: PageEntry?,
+    /** Where a page that has no file yet will be kept. */
+    private var folder: String? = null,
+) {
     /** The page as it is kept now; null while it is still only on the screen. */
     val entry: PageEntry? get() = file
 
@@ -37,7 +42,7 @@ class OpenPage(private val repo: PagesRepository, @Volatile private var file: Pa
         var page = file
         if (page == null) {
             if (name == null && text.isBlank()) return
-            page = repo.create(null, name ?: PageName.UNTITLED)
+            page = repo.create(folder, name ?: PageName.UNTITLED)
         } else if (name != null && name != asked && name != page.title) {
             page = repo.rename(page, name)
         }
@@ -60,9 +65,19 @@ class OpenPage(private val repo: PagesRepository, @Volatile private var file: Pa
         known = text
     }
 
+    /** Moves the page to [target], or out of any folder. */
+    fun move(target: String?) {
+        folder = target
+        file?.let {
+            val moved = repo.move(it, target)
+            file = moved
+            if (moved.title != it.title) asked = moved.title
+        }
+    }
+
     /** Adds words that arrived after the page was closed. Fails if it was deleted meanwhile. */
     fun append(words: String): PageEntry {
-        val page = file ?: repo.create(null, PageName.UNTITLED).also { file = it }
+        val page = file ?: repo.create(folder, PageName.UNTITLED).also { file = it }
         val text = appendParagraph(repo.read(page), words)
         repo.write(page, text)
         known = text
