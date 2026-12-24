@@ -51,7 +51,7 @@ jobs:
             image: debian:trixie-slim
             install: >-
               apt-get update && apt-get install --yes --no-install-recommends
-              pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl bzip2
+              pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2
               ca-certificates sway grim jq dbus-daemon
           - system: arch
             image: archlinux:latest

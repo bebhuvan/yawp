@@ -26,8 +26,8 @@ kaldi-native-io, kaldi-hmm-gmm and simple-sentencepiece (all Apache-2.0),
 [kissfft](https://github.com/mborgerding/kissfft) (BSD-3-Clause),
 [utf8proc](https://github.com/JuliaStrings/utf8proc) (MIT and the Unicode licence) and
 [Eigen](https://gitlab.com/libeigen/eigen) (MPL-2.0, unchanged). Their full texts are in [licenses/](licenses). The Linux
-archive carries them in `THIRD-PARTY-LICENSES.txt`, together with those of every Rust library, and the Android
-app among its assets.
+archive carries them in `THIRD-PARTY-LICENSES.txt`, together with the licence texts published with each Rust
+library (seven publish none; the file names them and their licence), and the Android app among its assets.
 
 ## Linux app
 

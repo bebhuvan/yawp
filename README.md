@@ -63,7 +63,7 @@ Install what it runs on, then download `yawp-…-linux-x86_64.tar.gz` from
 # Arch
 sudo pacman -S --needed pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
 # Debian 13
-sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 curl bzip2
+sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2
 ```
 
 ```bash

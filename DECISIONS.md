@@ -163,6 +163,8 @@ quiet machine for publication.
 
 ## D17. What three other dictation apps taught us (code read 2026-12-13, not run)
 
+*The yawp column shows its first day. Since D33 it pastes through the clipboard too, and it has grown since.*
+
 Read-only study of Handy (cjpais/Handy 0.10.3), Hex (anomalyco/hex) and Muesli (Muesli-HQ).
 Their numbers come from their own repos and issues and were not reproduced here.
 
@@ -895,6 +897,7 @@ right with search, stars and the menu, as on the phone.
   of Hawthorne's, from the test recording that comes with the model. `preview.png` is what a shared link shows.
 - **Trying the download.** Tests that build and run on the same machine cannot see a missing library. `scripts/try-download`
   follows the README on a machine that has never had yawp, using only the packages listed there, and a release is not
-  drafted unless it passes on Debian and Arch. The first tries found `bzip2` and `alsa-lib` missing from the lists. It fetches a
-  speech model, so it runs only for a release or when asked, not on every push. Not covered: a real microphone, typing
-  into another window, and desktops other than Sway.
+  drafted unless it passes on Debian and Arch. The first tries found that the release build could not install Rust, and
+  that the lists lacked `bzip2`, `alsa-lib` and the packages that draw icons; the last showed only in the picture it
+  leaves, so look at it. It fetches a speech model, so it runs only for a release or when asked, not on every push. Not
+  covered: a real microphone, typing into another window, and desktops other than Sway.
