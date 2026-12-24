@@ -802,16 +802,21 @@ fn configure(
     if let Some(l) = loaded.as_mut()
         && l.config.model == config.model
         && l.config.threads == config.threads
-        && l.engine.already_listens_for(&config.vocabulary)
+        && l.engine.update_vocabulary(&config.vocabulary)
     {
-        if l.config != config {
+        if (l.config.pause_seconds - config.pause_seconds).abs() > f32::EPSILON {
             match detector(&config) {
                 Ok(detector) => {
                     l.detector = detector;
                     l.config = config;
                 }
-                Err(message) => eprintln!("yawp: {message}; keeping the previous pause"),
+                Err(message) => {
+                    eprintln!("yawp: {message}; keeping the previous pause");
+                    l.config.vocabulary = config.vocabulary;
+                }
             }
+        } else {
+            l.config = config;
         }
         return;
     }

@@ -1,5 +1,7 @@
 package io.github.bebhuvan.yawp.engine
 
+import android.content.ComponentCallbacks2
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -62,5 +64,11 @@ class EngineGuardsTest {
         val half = start.size / 2
         assertTrue(zeroCrossings(start, half, start.size) > zeroCrossings(start, 0, half))
         assertTrue(zeroCrossings(stop, half, stop.size) < zeroCrossings(stop, 0, half))
+    }
+
+    @Test
+    fun trimMemoryReleasesIdleEngineOnBackgroundLevelWithoutUnloadingOnUiHidden() {
+        assertFalse(YawpEngineCoordinator.shouldReleaseIdleEngineOnTrim(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertTrue(YawpEngineCoordinator.shouldReleaseIdleEngineOnTrim(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
     }
 }

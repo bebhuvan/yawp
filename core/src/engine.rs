@@ -103,11 +103,13 @@ impl Engine {
         })
     }
 
-    /// Whether loading again with `vocabulary` would change nothing.
-    #[must_use]
-    pub fn already_listens_for(&self, vocabulary: &[String]) -> bool {
-        let wanted = self.tokens.as_deref().and_then(|t| hotwords(vocabulary, t));
-        wanted == self.hotwords
+    /// Updates the personal vocabulary in place when the recognizer's decoding
+    /// mode does not need to change (for example, editing an already non-empty
+    /// vocabulary on a transducer, or any change on a model family that ignores
+    /// hotwords). Returns `false` when the recognizer must be reloaded to switch
+    /// between greedy decoding and `modified_beam_search`.
+    pub fn update_vocabulary(&mut self, vocabulary: &[String]) -> bool {
+        update_hotwords(&mut self.hotwords, vocabulary, self.tokens.as_deref())
     }
 
     /// Transcribes 16 kHz mono samples in `[-1, 1]`.
@@ -164,6 +166,24 @@ fn listen_for(
     config.model_config.modeling_unit = Some("bpe".into());
     config.model_config.bpe_vocab = Some(pieces.to_string_lossy().into_owned());
     Ok(Some(hotwords))
+}
+
+/// Updates `current` in place and returns `true` when both the existing and new
+/// vocabularies use the same decoding mode (both `None`, or both `Some`), or
+/// leaves `current` unchanged and returns `false` when a recognizer reload is
+/// required to toggle `modified_beam_search`.
+fn update_hotwords(
+    current: &mut Option<String>,
+    vocabulary: &[String],
+    tokens: Option<&str>,
+) -> bool {
+    let wanted = tokens.and_then(|t| hotwords(vocabulary, t));
+    if current.is_some() == wanted.is_some() {
+        *current = wanted;
+        true
+    } else {
+        false
+    }
 }
 
 /// Joins the terms the model can spell with `/`. A term holding a letter the
@@ -227,7 +247,7 @@ fn build_config(dir: &Path, threads: u16) -> Result<OfflineRecognizerConfig, Eng
     let mut config = OfflineRecognizerConfig::default();
     let model = &mut config.model_config;
     model.num_threads = i32::from(threads);
-    if kind != "qwen3_asr" {
+    if !matches!(kind, "qwen3_asr" | "whisper") {
         model.tokens = Some(first_file(dir, &["tokens.txt"])?);
     }
 
@@ -259,22 +279,12 @@ fn build_config(dir: &Path, threads: u16) -> Result<OfflineRecognizerConfig, Eng
             };
         }
         "cohere" | "cohere_transcribe" => {
-            model.cohere_transcribe = OfflineCohereTranscribeModelConfig {
-                encoder: Some(first_file(dir, &["encoder.int8.onnx", "encoder.onnx"])?),
-                decoder: Some(first_file(dir, &["decoder.int8.onnx", "decoder.onnx"])?),
-                language: optional_text(dir, "language"),
-                use_punct: true,
-                use_itn: true,
-            };
+            model.cohere_transcribe = cohere_config(dir)?;
         }
         "whisper" => {
-            model.whisper = OfflineWhisperModelConfig {
-                encoder: Some(first_file(dir, &["encoder.int8.onnx", "encoder.onnx"])?),
-                decoder: Some(first_file(dir, &["decoder.int8.onnx", "decoder.onnx"])?),
-                language: optional_text(dir, "language"),
-                task: Some("transcribe".into()),
-                ..OfflineWhisperModelConfig::default()
-            };
+            let (tokens, whisper) = whisper_config(dir)?;
+            model.tokens = Some(tokens);
+            model.whisper = whisper;
         }
         "moonshine" => {
             model.moonshine = moonshine_config(dir)?;
@@ -306,6 +316,57 @@ fn build_config(dir: &Path, threads: u16) -> Result<OfflineRecognizerConfig, Eng
     }
 
     Ok(config)
+}
+
+fn cohere_config(dir: &Path) -> Result<OfflineCohereTranscribeModelConfig, EngineError> {
+    let lang = optional_text(dir, "language").unwrap_or_else(|| "en".into());
+    Ok(OfflineCohereTranscribeModelConfig {
+        encoder: Some(first_file(
+            dir,
+            &[
+                "encoder.int8.onnx",
+                "cohere-encoder.int8.onnx",
+                "encoder.onnx",
+                "cohere-encoder.onnx",
+            ],
+        )?),
+        decoder: Some(first_file(
+            dir,
+            &[
+                "decoder.int8.onnx",
+                "cohere-decoder.int8.onnx",
+                "decoder.onnx",
+                "cohere-decoder.onnx",
+            ],
+        )?),
+        language: Some(lang),
+        use_punct: true,
+        use_itn: true,
+    })
+}
+
+fn whisper_config(dir: &Path) -> Result<(String, OfflineWhisperModelConfig), EngineError> {
+    let tokens = first_file_or_suffixed(dir, &[("tokens.txt", "-tokens.txt")])?;
+    let whisper = OfflineWhisperModelConfig {
+        encoder: Some(first_file_or_suffixed(
+            dir,
+            &[
+                ("encoder.int8.onnx", "-encoder.int8.onnx"),
+                ("encoder.onnx", "-encoder.onnx"),
+            ],
+        )?),
+        decoder: Some(first_file_or_suffixed(
+            dir,
+            &[
+                ("decoder.int8.onnx", "-decoder.int8.onnx"),
+                ("decoder.onnx", "-decoder.onnx"),
+            ],
+        )?),
+        language: optional_text(dir, "language"),
+        task: Some("transcribe".into()),
+        ..OfflineWhisperModelConfig::default()
+    };
+    Ok((tokens, whisper))
 }
 
 fn moonshine_config(dir: &Path) -> Result<OfflineMoonshineModelConfig, EngineError> {
@@ -354,6 +415,41 @@ fn first_file(dir: &Path, candidates: &[&str]) -> Result<String, EngineError> {
     }
     let first = candidates.first().copied().unwrap_or("");
     Err(EngineError::MissingFile(dir.join(first)))
+}
+
+/// Like [`first_file`], where each `(exact, suffix)` pair checks the exact name
+/// first and then any regular file in `dir` named `*<suffix>` (sorted by name
+/// so directory order never changes which file wins).
+fn first_file_or_suffixed(dir: &Path, candidates: &[(&str, &str)]) -> Result<String, EngineError> {
+    let mut names: Option<Vec<String>> = None;
+    for &(exact, suffix) in candidates {
+        let path = dir.join(exact);
+        if path.is_file() {
+            return Ok(path.to_string_lossy().into_owned());
+        }
+        let entries = names.get_or_insert_with(|| sorted_file_names(dir));
+        if let Some(found) = entries
+            .iter()
+            .find(|name| name.len() > suffix.len() && name.ends_with(suffix))
+        {
+            return Ok(dir.join(found).to_string_lossy().into_owned());
+        }
+    }
+    let first = candidates.first().map_or("", |(exact, _)| *exact);
+    Err(EngineError::MissingFile(dir.join(first)))
+}
+
+fn sorted_file_names(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
 }
 
 fn optional_text(dir: &Path, name: &str) -> Option<String> {
@@ -490,18 +586,74 @@ mod tests {
     }
 
     #[test]
-    fn loads_cohere_whisper_moonshine_v2_and_sense_voice() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn loads_cohere_and_prefixed_whisper() -> Result<(), Box<dyn std::error::Error>> {
         let cohere = temp_dir("cohere")?;
         touch(&cohere, "kind", "cohere_transcribe\n")?;
         touch(&cohere, "tokens.txt", "a 0\n")?;
-        touch(&cohere, "encoder.int8.onnx", "")?;
-        touch(&cohere, "decoder.int8.onnx", "")?;
+        touch(&cohere, "cohere-encoder.int8.onnx", "")?;
+        touch(&cohere, "cohere-decoder.int8.onnx", "")?;
         let cfg = build_config(&cohere, 4)?;
         assert!(cfg.model_config.cohere_transcribe.use_punct);
         assert!(cfg.model_config.cohere_transcribe.use_itn);
+        assert_eq!(
+            cfg.model_config.cohere_transcribe.language.as_deref(),
+            Some("en")
+        );
+        assert!(
+            cfg.model_config
+                .cohere_transcribe
+                .encoder
+                .as_deref()
+                .is_some_and(|p| p.ends_with("cohere-encoder.int8.onnx"))
+        );
+        assert!(
+            cfg.model_config
+                .cohere_transcribe
+                .decoder
+                .as_deref()
+                .is_some_and(|p| p.ends_with("cohere-decoder.int8.onnx"))
+        );
+        touch(&cohere, "language", "auto\n")?;
+        let cfg_auto = build_config(&cohere, 4)?;
+        assert_eq!(
+            cfg_auto.model_config.cohere_transcribe.language.as_deref(),
+            Some("auto")
+        );
         fs::remove_dir_all(&cohere)?;
 
+        let whisper = temp_dir("whisper-prefixed")?;
+        touch(&whisper, "kind", "whisper\n")?;
+        touch(&whisper, "turbo-tokens.txt", "a 0\n")?;
+        touch(&whisper, "turbo-encoder.onnx", "")?;
+        touch(&whisper, "turbo-encoder.int8.onnx", "")?;
+        touch(&whisper, "turbo-decoder.int8.onnx", "")?;
+        let cfg = build_config(&whisper, 4)?;
+        assert!(
+            cfg.model_config
+                .tokens
+                .as_deref()
+                .is_some_and(|p| p.ends_with("turbo-tokens.txt"))
+        );
+        assert!(
+            cfg.model_config
+                .whisper
+                .encoder
+                .as_deref()
+                .is_some_and(|p| p.ends_with("turbo-encoder.int8.onnx"))
+        );
+        assert!(
+            cfg.model_config
+                .whisper
+                .decoder
+                .as_deref()
+                .is_some_and(|p| p.ends_with("turbo-decoder.int8.onnx"))
+        );
+        fs::remove_dir_all(&whisper)?;
+        Ok(())
+    }
+
+    #[test]
+    fn loads_moonshine_v2_sense_voice_and_qwen3_asr() -> Result<(), Box<dyn std::error::Error>> {
         let moon = temp_dir("moonshine-v2")?;
         touch(&moon, "kind", "moonshine\n")?;
         touch(&moon, "tokens.txt", "a 0\n")?;
@@ -556,6 +708,46 @@ mod tests {
         assert!(cfg.model_config.qwen3_asr.tokenizer.is_some());
         fs::remove_dir_all(&qwen)?;
         Ok(())
+    }
+
+    #[test]
+    fn vocabulary_updates_in_place_when_decoding_mode_is_unchanged() {
+        let vec_of = |items: &[&str]| -> Vec<String> { items.iter().map(|&s| s.into()).collect() };
+
+        // Non-transducers never use hotwords: any vocabulary change is a no-op without reload.
+        let mut non_transducer = None;
+        assert!(update_hotwords(
+            &mut non_transducer,
+            &vec_of(&["Bhuvan"]),
+            None
+        ));
+        assert_eq!(non_transducer, None);
+
+        // Greedy transducer (`None`): stays greedy for empty/unspellable, requires reload to enable beam.
+        let mut current = None;
+        assert!(update_hotwords(
+            &mut current,
+            &vec_of(&["भुवन"]),
+            Some(TOKENS)
+        ));
+        assert_eq!(current, None);
+        assert!(!update_hotwords(
+            &mut current,
+            &vec_of(&["Bhuvan"]),
+            Some(TOKENS)
+        ));
+        assert_eq!(current, None);
+
+        // Beam transducer (`Some`): updates hotwords in place for non-empty edits, reloads to return to greedy.
+        let mut active = Some("Bhuvan".to_owned());
+        assert!(update_hotwords(
+            &mut active,
+            &vec_of(&["Bhuvan", "Bhuvan Ban"]),
+            Some(TOKENS),
+        ));
+        assert_eq!(active.as_deref(), Some("Bhuvan/Bhuvan Ban"));
+        assert!(!update_hotwords(&mut active, &[], Some(TOKENS)));
+        assert_eq!(active.as_deref(), Some("Bhuvan/Bhuvan Ban"));
     }
 
     #[test]

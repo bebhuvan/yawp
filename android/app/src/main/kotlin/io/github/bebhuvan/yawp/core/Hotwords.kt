@@ -33,6 +33,16 @@ object Hotwords {
     }
 
     /**
+     * Returns the updated hotwords string when [vocabulary] can be applied in place without
+     * changing the recognizer's decoding mode (both empty, or both non-empty), or `null` when
+     * the recognizer must be reloaded to switch between greedy decoding and beam search.
+     */
+    fun updateInPlace(currentHotwords: String, vocabulary: List<String>, loadedTokens: String): String? {
+        val wanted = if (loadedTokens.isEmpty()) "" else from(vocabulary, loadedTokens)
+        return if (currentHotwords.isEmpty() == wanted.isEmpty()) wanted else null
+    }
+
+    /**
      * The model's word pieces in the form the engine splits hotwords with. SentencePiece scores
      * a BPE piece by its rank, and `tokens.txt` lists pieces in rank order.
      */

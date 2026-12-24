@@ -1134,7 +1134,7 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
+        if (shouldReleaseIdleEngineOnTrim(level)) {
             worker.execute {
                 if (activeSession == null && recognizer != null) {
                     releaseEngine()
@@ -1312,18 +1312,21 @@ class YawpEngineCoordinator(private val context: Context) {
         if (recognizer != null &&
             vad != null &&
             loadedModelName == config.model &&
-            loadedThreads == config.threads &&
-            hotwords == Hotwords.from(config.vocabulary, loadedTokens)
+            loadedThreads == config.threads
         ) {
-            if (loadedPauseSeconds != config.pauseSeconds) {
-                runCatching {
-                    val newVad = loadVad(config.pauseSeconds)
-                    vad?.release()
-                    vad = newVad
-                    loadedPauseSeconds = config.pauseSeconds
+            val updatedHotwords = Hotwords.updateInPlace(hotwords, config.vocabulary, loadedTokens)
+            if (updatedHotwords != null) {
+                hotwords = updatedHotwords
+                if (loadedPauseSeconds != config.pauseSeconds) {
+                    runCatching {
+                        val newVad = loadVad(config.pauseSeconds)
+                        vad?.release()
+                        vad = newVad
+                        loadedPauseSeconds = config.pauseSeconds
+                    }
                 }
+                return
             }
-            return
         }
 
         // Release old native recognizer BEFORE allocating the next so both never sit in RAM.
@@ -1449,5 +1452,13 @@ class YawpEngineCoordinator(private val context: Context) {
         private const val RETRY_BLOCK_SAMPLES = WavCodec.SAMPLE_RATE / 10
 
         const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 3600 // 60 minutes
+
+        /**
+         * Android 14+ (API 34+) no longer delivers `TRIM_MEMORY_COMPLETE`, only `TRIM_MEMORY_UI_HIDDEN`
+         * and `TRIM_MEMORY_BACKGROUND`. Unload only once the whole process enters the background LRU list,
+         * never on `TRIM_MEMORY_UI_HIDDEN` when the companion app hides while the IME is in use.
+         */
+        internal fun shouldReleaseIdleEngineOnTrim(level: Int): Boolean =
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
     }
 }

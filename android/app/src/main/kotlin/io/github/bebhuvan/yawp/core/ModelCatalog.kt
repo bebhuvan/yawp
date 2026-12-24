@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.core
 
 import java.io.File
+import java.util.Locale
 
 /**
  * Curated models pinned by SHA-256 from `assets.tsv` plus multi-family custom model
@@ -87,7 +88,7 @@ sealed interface ResolvedModelSpec {
     data class CohereTranscribe(
         val encoder: String,
         val decoder: String,
-        val language: String?,
+        val language: String,
         override val tokensPath: String,
         override val threads: Int,
     ) : ResolvedModelSpec {
@@ -157,7 +158,7 @@ object ModelCatalog {
         CuratedModel(
             name = "parakeet-110m",
             title = "Parakeet Fast",
-            summary = "English · fastest and smallest · 2.8 % word errors",
+            summary = "English · fastest and smallest · 2.7 % word errors",
             isRecommended = true,
         ),
         CuratedModel(
@@ -190,8 +191,8 @@ object ModelCatalog {
         PinnedAsset(
             name = "parakeet-v3",
             kind = "parakeet",
-            sha256 = "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-            bytes = 487_211_443L,
+            sha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+            bytes = 488_251_891L,
             url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
         ),
         PinnedAsset(
@@ -254,8 +255,13 @@ object ModelCatalog {
     fun estimateOnnxBytes(dir: File): Long {
         if (!dir.isDirectory) return 0L
         return dir.walkTopDown()
-            .filter { it.isFile && it.name.endsWith(".onnx", ignoreCase = true) }
+            .filter { it.isFile && isModelWeightFile(it.name) }
             .sumOf { it.length() }
+    }
+
+    private fun isModelWeightFile(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return lower.endsWith(".onnx") || lower.endsWith(".onnx.data") || lower.endsWith(".ort")
     }
 
     fun resolveSpec(dir: File, threads: Int): ResolvedModelSpec {
@@ -302,20 +308,41 @@ object ModelCatalog {
 
             ModelFamily.COHERE_TRANSCRIBE -> {
                 val tokens = firstFile(dir, "tokens.txt")
+                val language = optionalText(dir, "language") ?: "en"
                 ResolvedModelSpec.CohereTranscribe(
-                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
-                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
-                    language = optionalText(dir, "language"),
+                    encoder = firstFile(
+                        dir,
+                        "encoder.int8.onnx",
+                        "cohere-encoder.int8.onnx",
+                        "encoder.onnx",
+                        "cohere-encoder.onnx",
+                    ),
+                    decoder = firstFile(
+                        dir,
+                        "decoder.int8.onnx",
+                        "cohere-decoder.int8.onnx",
+                        "decoder.onnx",
+                        "cohere-decoder.onnx",
+                    ),
+                    language = language,
                     tokensPath = tokens,
                     threads = threads,
                 )
             }
 
             ModelFamily.WHISPER -> {
-                val tokens = firstFile(dir, "tokens.txt")
+                val tokens = firstFileOrSuffixed(dir, "tokens.txt" to "-tokens.txt")
                 ResolvedModelSpec.Whisper(
-                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
-                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    encoder = firstFileOrSuffixed(
+                        dir,
+                        "encoder.int8.onnx" to "-encoder.int8.onnx",
+                        "encoder.onnx" to "-encoder.onnx",
+                    ),
+                    decoder = firstFileOrSuffixed(
+                        dir,
+                        "decoder.int8.onnx" to "-decoder.int8.onnx",
+                        "decoder.onnx" to "-decoder.onnx",
+                    ),
                     language = optionalText(dir, "language"),
                     tokensPath = tokens,
                     threads = threads,
@@ -324,8 +351,13 @@ object ModelCatalog {
 
             ModelFamily.MOONSHINE -> {
                 val tokens = firstFile(dir, "tokens.txt")
-                val encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx")
-                val merged = optionalFile(dir, "merged_decoder.int8.onnx", "merged_decoder.onnx")
+                val encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx", "encoder_model.ort")
+                val merged = optionalFile(
+                    dir,
+                    "merged_decoder.int8.onnx",
+                    "merged_decoder.onnx",
+                    "decoder_model_merged.ort",
+                )
                 if (merged != null) {
                     ResolvedModelSpec.Moonshine(
                         preprocessor = null,
@@ -381,6 +413,22 @@ object ModelCatalog {
             if (file.isFile) return file.absolutePath
         }
         throw ModelResolveException.MissingFile(File(dir, candidates.firstOrNull().orEmpty()))
+    }
+
+    private fun firstFileOrSuffixed(dir: File, vararg candidates: Pair<String, String>): String {
+        var sortedFiles: List<File>? = null
+        for ((exact, suffix) in candidates) {
+            val file = File(dir, exact)
+            if (file.isFile) return file.absolutePath
+            val entries = sortedFiles ?: dir.listFiles()
+                ?.filter { it.isFile }
+                ?.sortedBy { it.name }
+                .orEmpty()
+                .also { sortedFiles = it }
+            val matched = entries.firstOrNull { it.name.length > suffix.length && it.name.endsWith(suffix) }
+            if (matched != null) return matched.absolutePath
+        }
+        throw ModelResolveException.MissingFile(File(dir, candidates.firstOrNull()?.first.orEmpty()))
     }
 
     private fun optionalFile(dir: File, vararg candidates: String): String? {

@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.core
 
+import io.github.bebhuvan.yawp.engine.SherpaConfigBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -36,6 +37,22 @@ class ModelCatalogAndConfigTest {
         val vad = ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)
         assertNotNull(vad)
         assertEquals("vad", vad!!.kind)
+
+        val v3 = ModelCatalog.asset("parakeet-v3")!!
+        assertEquals("a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1", v3.sha256)
+        assertEquals(488_251_891L, v3.bytes)
+        assertTrue(ModelCatalog.findCurated("parakeet-110m")!!.summary.contains("2.7 %"))
+    }
+
+    @Test
+    fun estimateOnnxBytesIncludesExternalWeightsAndOrtGraphs() {
+        val dir = temp.newFolder("weights")
+        File(dir, "encoder.onnx").writeBytes(ByteArray(12))
+        File(dir, "encoder.onnx.data").writeBytes(ByteArray(100))
+        File(dir, "decoder_model_merged.ort").writeBytes(ByteArray(50))
+        File(dir, "tokens.txt").writeBytes(ByteArray(30))
+        File(dir, "kind").writeText("moonshine\n")
+        assertEquals(162L, ModelCatalog.estimateOnnxBytes(dir))
     }
 
     @Test
@@ -84,10 +101,20 @@ class ModelCatalogAndConfigTest {
             "cohere",
             "kind" to "cohere_transcribe\n",
             "tokens.txt" to "a 0\n",
-            "encoder.int8.onnx" to "",
-            "decoder.int8.onnx" to "",
+            "cohere-encoder.int8.onnx" to "",
+            "cohere-decoder.int8.onnx" to "",
         )
-        assertTrue(ModelCatalog.resolveSpec(cohere, 4) is ResolvedModelSpec.CohereTranscribe)
+        val cohereSpec = ModelCatalog.resolveSpec(cohere, 4) as ResolvedModelSpec.CohereTranscribe
+        assertEquals("en", cohereSpec.language)
+        assertTrue(cohereSpec.encoder.endsWith("cohere-encoder.int8.onnx"))
+        assertTrue(cohereSpec.decoder.endsWith("cohere-decoder.int8.onnx"))
+        assertEquals(
+            "en",
+            SherpaConfigBuilder.buildRecognizerConfig(cohereSpec).modelConfig.cohereTranscribe.language,
+        )
+        File(cohere, "language").writeText("auto\n")
+        val cohereAuto = ModelCatalog.resolveSpec(cohere, 4) as ResolvedModelSpec.CohereTranscribe
+        assertEquals("auto", cohereAuto.language)
 
         val whisper = makeModelDir(
             "whisper",
@@ -100,6 +127,19 @@ class ModelCatalogAndConfigTest {
         val whisperSpec = ModelCatalog.resolveSpec(whisper, 4) as ResolvedModelSpec.Whisper
         assertEquals("en", whisperSpec.language)
 
+        val whisperPrefixed = makeModelDir(
+            "whisper-turbo",
+            "kind" to "whisper\n",
+            "turbo-tokens.txt" to "a 0\n",
+            "turbo-encoder.onnx" to "",
+            "turbo-encoder.int8.onnx" to "",
+            "turbo-decoder.int8.onnx" to "",
+        )
+        val turboSpec = ModelCatalog.resolveSpec(whisperPrefixed, 4) as ResolvedModelSpec.Whisper
+        assertTrue(turboSpec.tokensPath.endsWith("turbo-tokens.txt"))
+        assertTrue(turboSpec.encoder.endsWith("turbo-encoder.int8.onnx"))
+        assertTrue(turboSpec.decoder.endsWith("turbo-decoder.int8.onnx"))
+
         val moonV2 = makeModelDir(
             "moon-v2",
             "kind" to "moonshine\n",
@@ -110,6 +150,18 @@ class ModelCatalogAndConfigTest {
         val v2Spec = ModelCatalog.resolveSpec(moonV2, 4) as ResolvedModelSpec.Moonshine
         assertNotNull(v2Spec.mergedDecoder)
         assertNull(v2Spec.preprocessor)
+
+        val moonOrt = makeModelDir(
+            "moon-v2-ort",
+            "kind" to "moonshine\n",
+            "tokens.txt" to "a 0\n",
+            "encoder_model.ort" to "",
+            "decoder_model_merged.ort" to "",
+        )
+        val ortSpec = ModelCatalog.resolveSpec(moonOrt, 4) as ResolvedModelSpec.Moonshine
+        assertTrue(ortSpec.encoder.endsWith("encoder_model.ort"))
+        assertTrue(ortSpec.mergedDecoder!!.endsWith("decoder_model_merged.ort"))
+        assertNull(ortSpec.preprocessor)
 
         val moonV1 = makeModelDir(
             "moon-v1",

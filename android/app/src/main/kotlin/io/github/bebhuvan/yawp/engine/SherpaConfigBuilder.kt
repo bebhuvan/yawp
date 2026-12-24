@@ -60,7 +60,7 @@ object SherpaConfigBuilder {
                 modelConfig.cohereTranscribe = OfflineCohereTranscribeModelConfig(
                     encoder = spec.encoder,
                     decoder = spec.decoder,
-                    language = spec.language.orEmpty(),
+                    language = spec.language,
                     usePunct = true,
                     useItn = true,
                 )
