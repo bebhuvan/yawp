@@ -141,7 +141,7 @@ fun PreferencesScreen(
                 title = "Words",
                 value = run {
                     val vocab = settings.vocabulary.size
-                    val taught = settings.replacements.size
+                    val taught = settings.looseReplacements().size
                     when {
                         vocab == 0 && taught == 0 -> "None yet. Teach yawp names and terms it mishears"
                         vocab > 0 && taught > 0 -> "${Formatters.plural(vocab, "name")}, ${Formatters.plural(taught, "replacement")}"

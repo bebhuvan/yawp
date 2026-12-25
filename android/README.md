@@ -10,6 +10,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
 
 - `core/` — Pure JVM-testable domain logic mirroring `yawp-core`:
   - `TextProcessor.kt` (`forTyping` preserving newlines, `applySpokenCommands` for `new paragraph`/`new line`/`scratch that` + optional filler stripping, `replaceWords` with Indic virama/nukta/ZWJ preservation)
+  - `Corrections.kt` (finds a corrected name in a page, to offer it for the vocabulary; D85)
   - `HistoryModels.kt` (`Dictation`, `HistoryQuery` + highlight ranges, `ExportFormat` + RFC 4180 CSV formula guard)
   - `ModelCatalog.kt` (SHA-256 pinned curated catalog from `assets.tsv`, custom model discovery & family detection)
   - `ChunkedAudioBuffer.kt` (1-second fixed chunks instead of a growing array)

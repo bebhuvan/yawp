@@ -6,6 +6,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashSet,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
     thread,
@@ -14,6 +15,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib, pango};
+use yawp_core::{Correction, Passage, corrections};
 
 use super::{
     MIC_ICON, STOP_ICON, folders,
@@ -31,6 +33,9 @@ pub const EDITOR: &str = "page";
 
 /// How long typing pauses before the page is written to disk.
 const SAVE_AFTER: Duration = Duration::from_millis(400);
+
+/// How long typing pauses before a corrected name is taken as finished.
+const CORRECTED_AFTER: Duration = Duration::from_millis(1500);
 
 /// Where an open page is kept. Shared with the words still being spoken for it,
 /// so they follow it when it is renamed. `None` once it is deleted.
@@ -53,6 +58,11 @@ pub struct Pages {
     edits: Cell<u64>,
     /// The last spoken passage or Polish, until the page is edited again.
     last_change: RefCell<Option<Change>>,
+    /// The page as it was when words were last spoken into it, to see what is corrected.
+    /// Kept until something other than typing changes the page.
+    spoken: RefCell<Option<Passage>>,
+    /// Corrections offered since yawp started. Each is offered once.
+    offered: RefCell<HashSet<(String, String)>>,
     /// Set while yawp itself changes the text, which it saves its own way.
     own_edit: Cell<bool>,
     /// Guards async Polish completion against page switches and concurrent edits.
@@ -218,6 +228,8 @@ impl Pages {
             unsaved: Cell::new(false),
             edits: Cell::new(0),
             last_change: RefCell::new(None),
+            spoken: RefCell::new(None),
+            offered: RefCell::default(),
             own_edit: Cell::new(false),
             polish_guard: PolishGuard::default(),
         });
@@ -555,6 +567,8 @@ impl Pages {
         };
         self.commit_title();
         self.flush();
+        // Going back right after correcting a name counts too.
+        self.offer_corrections();
         // A page with only a name is kept too, if it was the user who named it.
         let path = self.path().unwrap_or(path);
         if !path.exists()
@@ -613,6 +627,7 @@ impl Pages {
         self.on_disk.set(pages::modified(path));
         self.unsaved.set(false);
         self.forget_change();
+        self.spoken.replace(None);
         self.own_edit.set(true);
         self.editor.buffer.set_text(content);
         self.own_edit.set(false);
@@ -676,9 +691,21 @@ impl Pages {
         };
         let offset = |iter: &gtk::TextIter| usize::try_from(iter.offset()).unwrap_or(0);
         let edit = pages::place(&self.text(), offset(&start), offset(&end), note);
+        // Corrections to what was said before are looked for now, or never.
+        self.offer_corrections();
         // GTK counts characters in `i32`, so offsets within the buffer always fit.
         let at = |offset: usize| i32::try_from(offset).unwrap_or(i32::MAX);
         let (replaced, saved) = self.replace(at(edit.start), at(edit.end), &edit.insert);
+        let spoken = at(edit.start + edit.insert.chars().count());
+        let (from, to) = (
+            buffer.iter_at_offset(at(edit.start)),
+            buffer.iter_at_offset(spoken),
+        );
+        self.spoken.replace(Some(Passage {
+            before: buffer.text(&buffer.start_iter(), &from, false).into(),
+            spoken: edit.insert.clone(),
+            after: buffer.text(&to, &buffer.end_iter(), false).into(),
+        }));
         buffer.place_cursor(&buffer.iter_at_offset(at(edit.caret)));
         self.show_cursor();
         self.offer_undo(Change::Spoken {
@@ -732,6 +759,7 @@ impl Pages {
         let mut end = buffer.iter_at_offset(end);
         let replaced = buffer.text(&start, &end, false).into();
         self.polish_guard.on_buffer_changed();
+        self.spoken.replace(None);
         self.own_edit.set(true);
         buffer.begin_user_action();
         buffer.delete(&mut start, &mut end);
@@ -795,6 +823,7 @@ impl Pages {
             // Reverting now would also throw away what was typed since.
             this.forget_change();
             this.save_soon();
+            this.look_for_corrections_soon();
         });
 
         let weak = Rc::downgrade(this);
@@ -922,6 +951,46 @@ impl Pages {
     fn forget_change(&self) {
         self.last_change.replace(None);
         self.editor.revert.set_visible(false);
+    }
+
+    /// Looks for corrected names once typing pauses, so half a word is not offered.
+    fn look_for_corrections_soon(self: &Rc<Self>) {
+        if self.spoken.borrow().is_none() {
+            return;
+        }
+        // `save_soon` has just counted this edit.
+        let turn = self.edits.get();
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(CORRECTED_AFTER, move || {
+            if let Some(this) = weak.upgrade()
+                && this.edits.get() == turn
+            {
+                this.offer_corrections();
+            }
+        });
+    }
+
+    /// Offers to remember a name that was corrected in the words last spoken, if there is
+    /// one that is neither known nor offered before. The next is offered after the next edit.
+    fn offer_corrections(&self) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let found = match self.spoken.borrow().as_ref() {
+            Some(passage) => corrections(passage, &self.text()),
+            None => return,
+        };
+        let settings = app.settings();
+        let new = found.into_iter().find(|Correction { heard, word }| {
+            !settings.writes(word, heard)
+                && self
+                    .offered
+                    .borrow_mut()
+                    .insert((heard.to_lowercase(), word.clone()))
+        });
+        if let Some(correction) = new {
+            app.offer_to_remember(correction);
+        }
     }
 
     /// Writes the page once typing pauses: a write waits for the disk, which

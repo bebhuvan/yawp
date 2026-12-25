@@ -204,7 +204,7 @@ object TextProcessor {
         return out.toString()
     }
 
-    private fun splitWhitespace(text: String): List<String> {
+    internal fun splitWhitespace(text: String): List<String> {
         val result = ArrayList<String>()
         var start = -1
         for (i in text.indices) {
@@ -223,10 +223,12 @@ object TextProcessor {
         return result
     }
 
-    private fun fold(word: String): String {
+    private fun fold(word: String): String = trimmed(word).lowercase(Locale.ROOT)
+
+    /** [word] without the punctuation around it. */
+    internal fun trimmed(word: String): String {
         val start = trimStartIndex(word)
-        val end = trimEndIndex(word, start)
-        return word.substring(start, end).lowercase(Locale.ROOT)
+        return word.substring(start, trimEndIndex(word, start))
     }
 
     private fun leadingEdge(word: String): String = word.substring(0, trimStartIndex(word))

@@ -18,6 +18,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use yawp_core::Correction;
 use yawp_ctl::Command;
 
 use crate::{
@@ -100,6 +101,9 @@ pub struct App {
     kept: RefCell<Option<PathBuf>>,
     _hold: gio::ApplicationHoldGuard,
 }
+
+/// How long an offer stays: it comes while the user is typing.
+const OFFER_SECONDS: u32 = 10;
 
 /// Problems kept for a closed window, newest last.
 const MAX_NOTICES: usize = 5;
@@ -513,6 +517,22 @@ impl App {
             notices.remove(0);
         }
         notices.push(message.to_owned());
+    }
+
+    /// Asks whether a name corrected by hand should be right from now on.
+    pub fn offer_to_remember(self: &Rc<Self>, Correction { heard, word }: Correction) {
+        let toast = plain_toast(&format!("Always write “{word}” for “{heard}”?"));
+        toast.set_button_label(Some("Remember"));
+        toast.set_timeout(OFFER_SECONDS);
+        let weak = Rc::downgrade(self);
+        toast.connect_button_clicked(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.update_settings(|s| s.remember(&word, std::slice::from_ref(&heard)));
+                app.toast(&format!("“{word}” is in Preferences › Words now"));
+            }
+        });
+        // With no window there is nobody to ask.
+        self.show_toast(toast);
     }
 
     pub fn settings(&self) -> Settings {

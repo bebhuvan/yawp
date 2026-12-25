@@ -5,6 +5,7 @@
 //!
 //! Nothing here touches a microphone, a keyboard or a socket; the platform crates do.
 
+mod correction;
 mod engine;
 mod history;
 mod live;
@@ -13,6 +14,7 @@ mod seam;
 mod text;
 mod wav;
 
+pub use correction::{Correction, Passage, corrections};
 pub use engine::{Engine, EngineError, SAMPLE_RATE};
 pub use history::{Dictation, Format, Query, export};
 pub use live::{Live, PhraseDetector, PhraseRules};

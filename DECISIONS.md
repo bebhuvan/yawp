@@ -1311,3 +1311,26 @@ A review with fresh eyes read the changes since 1.1.0. It found nothing of high 
 
 Left as it is: with the same word several times around a join ("no, no. No it was"), the wrong pair may be compared, and
 the join then stays wrong. No word is lost.
+
+## D85. A word holds its mishearings, and yawp offers to remember a corrected name
+
+"Yawp" was heard as "EAP". To mend that, the user had to know of two lists: the vocabulary, which helps the model listen
+(D44), and the exact replacements, which put right what it still got wrong. Muesli (MIT) asks after a correction whether
+to remember it; the idea and its threshold for likeness come from there, the code does not.
+
+- **One entry holds a word and what it is heard as.** The settings file keeps its two lists: a mishearing is a
+  replacement that writes exactly a word of the vocabulary. So older entries join by themselves, nothing is converted,
+  and an older yawp can still read the file. Removing the word removes its mishearings.
+- **Only pages are watched, and only the words last spoken there.** yawp sees every edit in its own pages. Elsewhere it
+  would have to read other apps' text. The look comes 1.5 s after the typing stops, or when the page is left.
+- **It asks, once for each correction until yawp is restarted.** A rule made by itself would silently change every later
+  dictation.
+- **Only a name is offered:** one word with a capital or a digit, in place of one or two that are spelled alike
+  (Jaro-Winkler, 0.64 or more; "EAP" and "Yawp" have 0.72). About 170 very common words are never offered on either
+  side. A reworded sentence, "affect" for "effect", or a new capital at the start gives nothing.
+
+Costs: a name in lowercase, or in a script without capitals, is not offered and has to be added by hand. The first word
+in the vocabulary makes decoding slower (D44).
+
+Rejected: a new list in the settings file, which an older yawp would drop; and replacing by likeness alone, without a
+rule, as "yawn" is closer to "Yawp" (0.88) than "EAP" is.

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Linux and Android: a word in your vocabulary can say what it is misheard as, for example "Yawp", also heard as "EAP".
+  yawp listens for the word, and writes it wherever it still hears the other. The words and replacements you have stay;
+  a replacement that writes a word of your vocabulary is now shown with that word.
+- Linux and Android: when you correct a name in a page right after saying it, yawp offers to remember it. It adds
+  nothing unless you choose Remember.
+- Android: messages in a page show above the keyboard. They were hidden behind it.
+
 ## 1.1.1 (2026-12-25)
 
 Fixes for the first day of 1.1.0. The Android app goes over 1.1.0 and keeps everything in it.

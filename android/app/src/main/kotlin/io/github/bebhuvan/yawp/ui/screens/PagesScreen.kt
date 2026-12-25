@@ -112,6 +112,9 @@ fun PagesScreen(
     LaunchedEffect(page, pages.text.text) {
         delay(450)
         pages.save()
+        // Later still, so half a word is not taken for the corrected name.
+        delay(1_050)
+        pages.offerCorrection()
     }
     DisposableEffect(Unit) {
         onDispose { pages.save() }
@@ -672,7 +675,7 @@ private fun PageEditorView(
                 )
                 BasicTextField(
                     value = editorValue,
-                    onValueChange = { pages.edit(it) },
+                    onValueChange = { pages.type(it) },
                     onTextLayout = { layout = it },
                     cursorBrush = SolidColor(colors.ink),
                     textStyle = textStyle,

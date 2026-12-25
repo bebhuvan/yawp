@@ -187,6 +187,62 @@ impl Settings {
         save::replace(path, json.as_bytes())
     }
 
+    /// What is heard when the vocabulary's `word` is said, besides the word itself: the
+    /// replacements that write exactly it (DECISIONS.md D85).
+    pub fn heard_as<'a>(&'a self, word: &'a str) -> impl Iterator<Item = &'a str> {
+        self.replacements
+            .iter()
+            .filter(move |r| r.to == word)
+            .map(|r| r.from.as_str())
+    }
+
+    /// The replacements that belong to no word in the vocabulary.
+    pub fn loose_replacements(&self) -> impl Iterator<Item = &Replacement> {
+        self.replacements
+            .iter()
+            .filter(|r| !self.vocabulary.contains(&r.to))
+    }
+
+    /// Whether `heard` is already replaced by `word`.
+    pub fn writes(&self, word: &str, heard: &str) -> bool {
+        self.heard_as(word)
+            .any(|from| from.to_lowercase() == heard.to_lowercase())
+    }
+
+    /// Puts `word` in the vocabulary, and has it written wherever one of `heard` is heard.
+    /// A word that is there already keeps its spelling.
+    pub fn remember(&mut self, word: &str, heard: &[String]) {
+        let known = self
+            .vocabulary
+            .iter()
+            .find(|known| known.to_lowercase() == word.to_lowercase());
+        let word = if let Some(known) = known {
+            known.clone()
+        } else {
+            self.vocabulary.push(word.to_owned());
+            word.to_owned()
+        };
+        for from in heard.iter().filter(|from| **from != word) {
+            self.replace_with(from, &word);
+        }
+    }
+
+    /// Has `to` written wherever `from` is heard, instead of what was written before.
+    pub fn replace_with(&mut self, from: &str, to: &str) {
+        self.replacements
+            .retain(|r| r.from.to_lowercase() != from.to_lowercase());
+        self.replacements.push(Replacement {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        });
+    }
+
+    /// Takes `word` out of the vocabulary, with what it is heard as.
+    pub fn forget(&mut self, word: &str) {
+        self.vocabulary.retain(|known| known != word);
+        self.replacements.retain(|r| r.to != word);
+    }
+
     /// The first default clean-up model was withdrawn by its provider in 2026 and
     /// now answers every request with an error.
     fn replace_retired_model(&mut self) {
@@ -278,6 +334,64 @@ mod tests {
             );
         }
         fs::remove_file(path)
+    }
+
+    /// A settings file from before a word held its mishearings, in the format still used.
+    fn taught() -> serde_json::Result<Settings> {
+        serde_json::from_str(
+            r#"{"vocabulary": ["Bhuvan", "Yawp"], "replacements": [
+                {"from": "EAP", "to": "Yawp"}, {"from": "my address", "to": "12 Main Street"},
+                {"from": "yap", "to": "Yawp"}, {"from": "basically", "to": ""}]}"#,
+        )
+    }
+
+    #[test]
+    fn older_words_and_replacements_are_joined_when_they_belong_together() -> io::Result<()> {
+        let settings = taught()?;
+        assert_eq!(
+            settings.heard_as("Yawp").collect::<Vec<_>>(),
+            ["EAP", "yap"]
+        );
+        assert_eq!(settings.heard_as("Bhuvan").count(), 0);
+        let loose: Vec<_> = settings.loose_replacements().map(|r| &r.from).collect();
+        assert_eq!(loose, ["my address", "basically"]);
+        Ok(())
+    }
+
+    #[test]
+    fn remembering_a_word_adds_it_once_with_what_is_heard() -> io::Result<()> {
+        let mut settings = taught()?;
+        settings.remember("Karthik", &["car thick".into(), "Karthik".into()]);
+        assert_eq!(settings.vocabulary, ["Bhuvan", "Yawp", "Karthik"]);
+        assert_eq!(
+            settings.heard_as("Karthik").collect::<Vec<_>>(),
+            ["car thick"]
+        );
+        // Known in another case: it keeps its spelling, and gains the mishearing.
+        settings.remember("yawp", &["yop".into(), "eap".into()]);
+        assert_eq!(settings.vocabulary, ["Bhuvan", "Yawp", "Karthik"]);
+        assert_eq!(
+            settings.heard_as("Yawp").collect::<Vec<_>>(),
+            ["yap", "yop", "eap"]
+        );
+        // What is heard belongs to one word only.
+        settings.remember("Bhuvan", &["yop".into()]);
+        assert_eq!(
+            settings.heard_as("Yawp").collect::<Vec<_>>(),
+            ["yap", "eap"]
+        );
+        assert_eq!(settings.check(), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn forgetting_a_word_forgets_what_it_is_heard_as() -> io::Result<()> {
+        let mut settings = taught()?;
+        settings.forget("Yawp");
+        assert_eq!(settings.vocabulary, ["Bhuvan"]);
+        let left: Vec<_> = settings.replacements.iter().map(|r| &r.from).collect();
+        assert_eq!(left, ["my address", "basically"]);
+        Ok(())
     }
 
     #[test]

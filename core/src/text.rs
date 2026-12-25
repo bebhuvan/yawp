@@ -207,8 +207,13 @@ fn is_indic_word_mark(c: char) -> bool {
 }
 
 /// A word as compared: punctuation around it removed, lower case.
-fn fold(word: &str) -> String {
-    word.trim_matches(edge).to_lowercase()
+pub(crate) fn fold(word: &str) -> String {
+    trimmed(word).to_lowercase()
+}
+
+/// `word` without the punctuation around it.
+pub(crate) fn trimmed(word: &str) -> &str {
+    word.trim_matches(edge)
 }
 
 #[cfg(test)]

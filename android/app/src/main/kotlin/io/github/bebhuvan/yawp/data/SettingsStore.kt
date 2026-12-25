@@ -98,6 +98,41 @@ data class Settings(
         return null
     }
 
+    /**
+     * What is heard when the vocabulary's [word] is said, besides the word itself: the replacements
+     * that write exactly it (DECISIONS.md D85).
+     */
+    fun heardAs(word: String): List<String> = replacements.filter { it.to == word }.map { it.from }
+
+    /** The replacements that belong to no word in the vocabulary. */
+    fun looseReplacements(): List<WordReplacement> = replacements.filter { it.to !in vocabulary }
+
+    /** Whether [heard] is already replaced by [word]. */
+    fun writes(word: String, heard: String): Boolean = heardAs(word).any { it.equals(heard, ignoreCase = true) }
+
+    /**
+     * With [word] in the vocabulary, and written wherever one of [heard] is heard. A word that is
+     * there already keeps its spelling.
+     */
+    fun remember(word: String, heard: List<String> = emptyList()): Settings {
+        val known = vocabulary.find { it.equals(word, ignoreCase = true) }
+        val spelled = known ?: word
+        val added = if (known == null) copy(vocabulary = vocabulary + word) else this
+        return heard.filter { it != spelled }.fold(added) { settings, from -> settings.replaceWith(from, spelled) }
+    }
+
+    /** With [to] written wherever [from] is heard, instead of what was written before. */
+    fun replaceWith(from: String, to: String): Settings = copy(
+        replacements = replacements.filterNot { it.from.equals(from, ignoreCase = true) } + WordReplacement(from, to),
+    )
+
+    fun withoutReplacement(from: String): Settings =
+        copy(replacements = replacements.filterNot { it.from == from })
+
+    /** Without [word] in the vocabulary, and without what it is heard as. */
+    fun forget(word: String): Settings =
+        copy(vocabulary = vocabulary - word, replacements = replacements.filterNot { it.to == word })
+
     internal fun withoutRetiredModel(): Settings {
         val retired = transform.baseUrl.contains("openrouter.ai") &&
             transform.model == TextTransformer.RETIRED_MODEL

@@ -2,6 +2,7 @@ package io.github.bebhuvan.yawp.ui.screens
 
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
@@ -32,7 +33,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
-import io.github.bebhuvan.yawp.core.WordReplacement
 import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
@@ -41,43 +41,35 @@ import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 @Composable
 fun WordsScreen(
-    replacements: List<WordReplacement>,
-    vocabulary: List<String>,
+    settings: Settings,
     onBack: () -> Unit,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
+    val vocabulary = settings.vocabulary
+    val replacements = settings.looseReplacements()
     var vocabInput by remember { mutableStateOf("") }
+    var misheardInput by remember { mutableStateOf("") }
     var heardAs by remember { mutableStateOf("") }
     var writeInstead by remember { mutableStateOf("") }
 
+    val typedWords = separated(vocabInput)
+
     fun submitVocabulary() {
-        val added = vocabInput
-            .split(',', '\n')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-        if (added.isEmpty()) return
-        onUpdateSettings { settings ->
-            val existing = settings.vocabulary.toMutableList()
-            for (term in added) {
-                if (existing.none { it.equals(term, ignoreCase = true) }) {
-                    existing.add(term)
-                }
-            }
-            settings.copy(vocabulary = existing)
-        }
+        // With several words, it would be unclear whose mishearings these are.
+        val misheard = if (typedWords.size == 1) separated(misheardInput) else emptyList()
+        if (typedWords.isEmpty()) return
+        onUpdateSettings { typedWords.fold(it) { settings, word -> settings.remember(word, misheard) } }
         vocabInput = ""
+        misheardInput = ""
     }
 
     fun submit() {
         val from = heardAs.trim()
         val to = writeInstead.trim()
         if (from.isEmpty()) return
-        onUpdateSettings { settings ->
-            val filtered = settings.replacements.filterNot { it.from.equals(from, ignoreCase = true) }
-            settings.copy(replacements = filtered + WordReplacement(from, to))
-        }
+        onUpdateSettings { it.replaceWith(from, to) }
         heardAs = ""
         writeInstead = ""
     }
@@ -108,18 +100,27 @@ fun WordsScreen(
                     YawpSectionTitle("Personal vocabulary")
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Names, places and terms Parakeet listens for and Auto-clean spells right. Add one or separate with commas.",
+                        text = "Names, places and terms Parakeet listens for and Auto-clean spells right. If yawp still hears one as something else, say what: it then writes your word instead. Separate several with commas.",
                         fontSize = 13.5.sp,
                         lineHeight = 19.sp,
                         color = colors.dim,
                     )
                     Spacer(Modifier.height(10.dp))
                     HairlineField(
-                        label = "Names or terms",
+                        label = "Name or term",
                         value = vocabInput,
                         placeholder = "e.g. Bhuvan, Bengaluru, Sanskrit, Karthik",
                         onValueChange = { vocabInput = it },
                     )
+                    if (typedWords.size <= 1) {
+                        Spacer(Modifier.height(12.dp))
+                        HairlineField(
+                            label = "Also heard as (optional)",
+                            value = misheardInput,
+                            placeholder = "e.g. bhuvin, bhoo van",
+                            onValueChange = { misheardInput = it },
+                        )
+                    }
                     Spacer(Modifier.height(14.dp))
                     YawpInkButton(
                         text = "Add to vocabulary",
@@ -130,28 +131,17 @@ fun WordsScreen(
                 if (vocabulary.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     for (term in vocabulary.asReversed()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 24.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
-                        ) {
-                            Text(
-                                text = term,
-                                fontSize = 19.sp,
-                                color = colors.ink,
-                                modifier = Modifier.weight(1f),
-                            )
-                            YawpToolIconButton(
-                                iconRes = R.drawable.ic_delete,
-                                description = "Remove $term",
-                                onClick = {
-                                    onUpdateSettings { settings ->
-                                        settings.copy(
-                                            vocabulary = settings.vocabulary.filterNot { it == term },
-                                        )
-                                    }
-                                },
+                        WordRow(
+                            text = AnnotatedString(term),
+                            removes = term,
+                            onRemove = { onUpdateSettings { it.forget(term) } },
+                        )
+                        for (heard in settings.heardAs(term)) {
+                            WordRow(
+                                text = AnnotatedString("also heard as $heard"),
+                                removes = heard,
+                                onRemove = { onUpdateSettings { it.withoutReplacement(heard) } },
+                                mishearing = true,
                             )
                         }
                     }
@@ -196,45 +186,56 @@ fun WordsScreen(
                     )
                 } else {
                     for (rule in replacements.asReversed()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 24.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                        ) {
-                            Text(
-                                text = buildAnnotatedString {
-                                    withStyle(SpanStyle(color = colors.dim)) { append(rule.from) }
-                                    withStyle(SpanStyle(color = colors.dim)) { append("  →  ") }
-                                    if (rule.to.isEmpty()) {
-                                        withStyle(SpanStyle(color = colors.dim)) { append("left out") }
-                                    } else {
-                                        append(rule.to)
-                                    }
-                                },
-                                fontSize = 19.sp,
-                                color = colors.ink,
-                                modifier = Modifier.weight(1f),
-                            )
-                            YawpToolIconButton(
-                                iconRes = R.drawable.ic_delete,
-                                description = "Remove ${rule.from}",
-                                onClick = {
-                                    onUpdateSettings { settings ->
-                                        settings.copy(
-                                            replacements = settings.replacements.filterNot {
-                                                it.from == rule.from
-                                            },
-                                        )
-                                    }
-                                },
-                            )
-                        }
+                        WordRow(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = colors.dim)) { append("${rule.from}  →  ") }
+                                if (rule.to.isEmpty()) {
+                                    withStyle(SpanStyle(color = colors.dim)) { append("left out") }
+                                } else {
+                                    append(rule.to)
+                                }
+                            },
+                            removes = rule.from,
+                            onRemove = { onUpdateSettings { it.withoutReplacement(rule.from) } },
+                        )
                     }
                 }
                 Spacer(Modifier.height(28.dp))
             }
         }
+    }
+}
+
+/** What is between the commas of [text]. */
+private fun separated(text: String): List<String> =
+    text.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** One thing taught, with a bin that takes it out. A [mishearing] sits under its word. */
+@Composable
+private fun WordRow(
+    text: AnnotatedString,
+    removes: String,
+    onRemove: () -> Unit,
+    mishearing: Boolean = false,
+) {
+    val colors = LocalYawpColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = if (mishearing) 40.dp else 24.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+    ) {
+        Text(
+            text = text,
+            fontSize = if (mishearing) 15.sp else 19.sp,
+            color = if (mishearing) colors.dim else colors.ink,
+            modifier = Modifier.weight(1f),
+        )
+        YawpToolIconButton(
+            iconRes = R.drawable.ic_delete,
+            description = "Remove $removes",
+            onClick = onRemove,
+        )
     }
 }
 

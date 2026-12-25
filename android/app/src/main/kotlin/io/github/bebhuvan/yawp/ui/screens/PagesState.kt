@@ -8,7 +8,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
+import io.github.bebhuvan.yawp.core.Correction
+import io.github.bebhuvan.yawp.core.Corrections
 import io.github.bebhuvan.yawp.core.Dictation
+import io.github.bebhuvan.yawp.core.Passage
 import io.github.bebhuvan.yawp.data.JOURNAL
 import io.github.bebhuvan.yawp.data.OpenPage
 import io.github.bebhuvan.yawp.data.PageChange
@@ -65,6 +68,19 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
     var polishing by mutableStateOf(false)
         private set
     private var spokenTarget: SpokenTarget? = null
+
+    /**
+     * The page as it was when words were last spoken into it, to see what is corrected. Kept until
+     * something other than typing changes the page.
+     */
+    private var spoken: Passage? = null
+
+    /** Corrections offered since yawp started. Each is offered once. */
+    private val offered = HashSet<Pair<String, String>>()
+
+    /** A corrected name to ask about: whether it should be right from now on. */
+    var offer by mutableStateOf<Correction?>(null)
+        private set
     private var revision = 0L
     private var listProblem: String? = null
 
@@ -148,19 +164,39 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
         text = TextFieldValue(content, TextRange(content.length))
         lastChange = null
         spokenTarget = null
+        spoken = null
         polishing = false
     }
 
+    /** What the user types, or where they put the cursor. */
+    fun type(next: TextFieldValue) = edit(next, typed = true)
+
     /** Every change to the open page's text comes through here; [change] is what can be taken back after it. */
-    fun edit(next: TextFieldValue, change: PageChange? = null) {
+    private fun edit(next: TextFieldValue, change: PageChange? = null, typed: Boolean = false) {
         if (next.text != text.text) {
             revision += 1L
             spokenTarget = spokenTarget?.after(text.text, next.text)
             // Taking an older change back now would also throw away what was typed since.
             lastChange = change
+            if (!typed) spoken = null
         }
         text = next
     }
+
+    /**
+     * Offers to remember a name that was corrected in the words last spoken, if there is one that is
+     * neither known nor offered before. The next is offered after the next edit.
+     */
+    fun offerCorrection() {
+        val passage = spoken ?: return
+        val settings = coordinator.state.value.settings
+        offer = Corrections.find(passage, text.text).firstOrNull { (heard, word) ->
+            !settings.writes(word, heard) && offered.add(heard.lowercase() to word)
+        } ?: return
+    }
+
+    /** Answers [offer], once it is on the screen. */
+    fun takeOffer(): Correction? = offer.also { offer = null }
 
     /** Keeps the open page as it is on the screen. [onLost] is called if that could not be done. */
     fun save(onLost: () -> Unit = {}) {
@@ -183,6 +219,9 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
 
     fun close() {
         save()
+        // Going back right after correcting a name counts too.
+        offerCorrection()
+        spoken = null
         open = null
         refresh()
     }
@@ -295,6 +334,8 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
     }
 
     private fun speak(outcome: DictationOutcome) {
+        // Corrections to what was said before are looked for now, or never.
+        offerCorrection()
         // Into the text on the screen, so no typed edits are lost.
         val current = text.text
         val target = spokenTarget ?: SpokenTarget(current.length, current.length, "")
@@ -304,6 +345,7 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
             TextFieldValue(placed.applyTo(current), TextRange(placed.caret)),
             PageChange.Spoken(placed, current.substring(placed.start, placed.end)),
         )
+        spoken = Passage(current.substring(0, placed.start), placed.insert, current.substring(placed.end))
         save(onLost = { coordinator.keepInHistory(outcome) })
     }
 

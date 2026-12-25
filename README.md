@@ -188,9 +188,10 @@ Preferences:
   in `settings.json`, readable only by you; to keep it elsewhere, enter `$NAME` to use an environment
   variable (for the login service, set it in `~/.config/environment.d/`).
 - **Words**: your vocabulary, the names and terms Parakeet listens for and Auto-clean spells right
-  (Latin letters only: Parakeet cannot write other scripts); and replacements, what to write
-  instead of something the model gets wrong, such as
-  `bhuvan` → `Bhuvanesh`. Matched as whole words in any case (preserving Indic virama/nukta marks);
+  (Latin letters only: Parakeet cannot write other scripts), each with what it is misheard as, if
+  anything; and replacements, what to write instead of something else, such as
+  `my address` → `12 Main Street`. When you correct a name in a page right after saying it, yawp offers
+  to remember it here. Mishearings and replacements are matched as whole words in any case (preserving Indic virama/nukta marks);
   leave the right side empty to drop a word, such as `um`.
 
 | File | Holds |

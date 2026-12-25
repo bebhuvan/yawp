@@ -375,6 +375,20 @@ private fun YawpRoot(
         activeToast = ToastState(message, actionLabel, onAction)
     }
 
+    // A name corrected in a page: asked about wherever the user has gone since.
+    val offer = pages.offer
+    LaunchedEffect(offer) {
+        val (heard, word) = pages.takeOffer() ?: return@LaunchedEffect
+        showToast(
+            message = "Always write “$word” for “$heard”?",
+            actionLabel = "Remember",
+            onAction = {
+                coordinator.updateSettings { it.remember(word, listOf(heard)) }
+                showToast("“$word” is in Preferences › Words now")
+            },
+        )
+    }
+
     fun toggleNoteRecording() {
         if (!hasMicPermission) {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -540,8 +554,7 @@ private fun YawpRoot(
                 )
 
                 YawpRoute.WORDS -> WordsScreen(
-                    replacements = state.settings.replacements,
-                    vocabulary = state.settings.vocabulary,
+                    settings = state.settings,
                     onBack = ::popBack,
                     onUpdateSettings = coordinator::updateSettings,
                 )
@@ -596,6 +609,7 @@ private fun YawpRoot(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .systemBarsPadding()
+                    .then(aboveKeyboard)
                     .padding(horizontal = 20.dp)
                     .padding(
                         bottom = when {
