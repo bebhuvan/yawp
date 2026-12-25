@@ -109,8 +109,23 @@ const MAX_NOTICES: usize = 5;
 pub fn plain_toast(message: &str) -> adw::Toast {
     let toast = adw::Toast::new(message);
     toast.set_use_markup(false);
+    if message.chars().count() > TOAST_LINE {
+        // The reason comes last, and a toast's own title would cut it off.
+        let whole = gtk::Label::builder()
+            .label(message)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .xalign(0.0)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        toast.set_custom_title(Some(&whole));
+    }
     toast
 }
+
+/// The most characters sure to fit on one line of a toast.
+const TOAST_LINE: usize = 48;
 
 /// How long settings must stay unchanged before the model is reloaded for them:
 /// a spinner clicked five times reloads once.
@@ -175,6 +190,9 @@ pub fn run(show: bool) -> io::Result<()> {
         glib::timeout_add_seconds_local(60 * 60, move || match hourly.upgrade() {
             Some(app) => {
                 app.prune_history();
+                if let Some(window) = app.window.borrow().as_ref() {
+                    window.refresh_day();
+                }
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
@@ -413,7 +431,7 @@ impl App {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(dir) => Ok(PathBuf::from(dir)),
+            Some(dir) => crate::pages::root_from(dir),
             None => crate::pages::default_root(),
         }
     }
@@ -431,20 +449,39 @@ impl App {
             preferences.widget().set_visible_page_name(page);
         }
         let weak = Rc::downgrade(self);
+        let pages_dir = self.settings().pages_dir;
         preferences.widget().connect_closed(move |_| {
-            if let Some(app) = weak.upgrade() {
-                app.preferences.replace(None);
+            let Some(app) = weak.upgrade() else { return };
+            app.preferences.replace(None);
+            // Not at every key typed into its path, but once it is whole.
+            if app.settings().pages_dir != pages_dir
+                && let Some(window) = app.window.borrow().as_ref()
+            {
+                window.refresh_pages();
             }
         });
         preferences.widget().present(Some(&parent));
         self.preferences.replace(Some(preferences));
     }
 
+    /// Shows a toast on what the user is looking at: Preferences covers the
+    /// window, and with it the window's own toasts. `false` with no window.
+    fn show_toast(&self, toast: adw::Toast) -> bool {
+        if let Some(preferences) = self.preferences.borrow().as_ref() {
+            preferences.widget().add_toast(toast);
+            return true;
+        }
+        let window = self.window.borrow();
+        if let Some(window) = window.as_ref() {
+            window.toast(toast);
+        }
+        window.is_some()
+    }
+
     /// Tells the user something. With the window closed it is a desktop
     /// notification, and also kept for when the window next opens.
     pub fn toast(&self, message: &str) {
-        if let Some(window) = self.window.borrow().as_ref() {
-            window.toast(plain_toast(message));
+        if self.show_toast(plain_toast(message)) {
             return;
         }
         // Not logged: a clean-up provider's error can quote the user's words.
@@ -716,18 +753,16 @@ impl App {
     /// Shows a failure with a button that tries its kept recording again. With
     /// the window closed it waits as a notice; Preferences lists the recording.
     fn offer_retry(&self, message: &str, path: &Path) {
-        let window = self.window.borrow();
-        let Some(window) = window.as_ref() else {
-            drop(window);
+        if self.window.borrow().is_none() {
             self.toast(&format!("{message}. Try it again in Preferences."));
             return;
-        };
+        }
         let toast = plain_toast(message);
         toast.set_button_label(Some("Try again"));
         toast.set_action_name(Some("app.retry"));
         toast.set_action_target_value(Some(&path.to_string_lossy().to_variant()));
         toast.set_timeout(0);
-        window.toast(toast);
+        self.show_toast(toast);
     }
 
     /// Tries a kept recording again. Only files in yawp's own folder are taken,

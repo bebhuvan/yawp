@@ -203,6 +203,14 @@ impl History {
         save::remove_set_aside(&self.path)
     }
 
+    /// How many dictations [`Self::prune`] would forget.
+    pub fn expiring(&self, keep: Keep, now: i64) -> usize {
+        self.items
+            .iter()
+            .filter(|item| expired(item, keep, now))
+            .count()
+    }
+
     /// Forgets unstarred dictations older than `keep` allows; returns how many.
     ///
     /// # Errors
@@ -342,6 +350,10 @@ mod tests {
         history.add(0, 1.0, "m", "old but starred")?;
         history.add(9 * day, 1.0, "m", "recent")?;
         history.set_starred(old.id + 1, true)?;
+        // What the user is told before is what then happens.
+        assert_eq!(history.expiring(Keep::Week, 10 * day), 1);
+        assert_eq!(history.expiring(Keep::Forever, 10 * day), 0);
+        assert_eq!(history.expiring(Keep::Nothing, 10 * day), 2);
         assert_eq!(history.prune(Keep::Week, 10 * day)?, 1);
         assert_eq!(history.items().len(), 2);
         assert_eq!(history.prune(Keep::Forever, 1000 * day)?, 0);

@@ -40,6 +40,7 @@ import io.github.bebhuvan.yawp.data.Settings
 import io.github.bebhuvan.yawp.data.SpeedLog
 import io.github.bebhuvan.yawp.data.TextTransformer
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
+import io.github.bebhuvan.yawp.data.expiring
 import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
@@ -79,7 +80,7 @@ fun PreferencesScreen(
     onOpenPolish: () -> Unit,
     onOpenAbout: () -> Unit,
     onExport: (List<Dictation>, ExportFormat) -> Unit,
-    onCopyText: (String) -> Unit,
+    onCopySpeeds: (String) -> Unit,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     onClearHistory: () -> Unit,
     onRetryUnfinished: (UnfinishedRecording) -> Unit,
@@ -89,6 +90,7 @@ fun PreferencesScreen(
     val colors = LocalYawpColors.current
     val settings = state.settings
     var confirmClear by remember { mutableStateOf(false) }
+    var shorter by remember { mutableStateOf<ShorterHistory?>(null) }
     var accessibilityDisclosureOpen by remember { mutableStateOf(false) }
     var exportOpen by remember { mutableStateOf(false) }
     var testFieldVisible by remember { mutableStateOf(false) }
@@ -288,7 +290,14 @@ fun PreferencesScreen(
                 detail = "Starred ones are always kept",
                 options = Keep.entries.map { it to it.label },
                 selected = settings.keep,
-                onSelect = { keep -> onUpdateSettings { it.copy(keep = keep) } },
+                onSelect = { keep ->
+                    val count = expiring(state.history, keep, System.currentTimeMillis() / 1000L)
+                    if (keep != settings.keep && count > 0) {
+                        shorter = ShorterHistory(keep, count)
+                    } else {
+                        onUpdateSettings { it.copy(keep = keep) }
+                    }
+                },
             )
             YawpLinkRow(
                 title = "Export all",
@@ -324,7 +333,7 @@ fun PreferencesScreen(
                 value = SpeedLog.summary(state.speeds, settings.model)
                     ?: "Shown after your first dictation with this model",
                 chevron = false,
-                onClick = { if (state.speeds.isNotEmpty()) onCopyText(SpeedLog.table(state.speeds)) },
+                onClick = { if (state.speeds.isNotEmpty()) onCopySpeeds(SpeedLog.table(state.speeds)) },
             )
             YawpStepperRow(
                 title = "Processor threads",
@@ -372,6 +381,24 @@ fun PreferencesScreen(
         )
     }
 
+    shorter?.let { (keep, count) ->
+        YawpConfirmDialog(
+            title = "Delete ${Formatters.plural(count, "dictation")}?",
+            body = if (keep == Keep.NOTHING) {
+                "Without history, all but the starred ones are deleted for good."
+            } else {
+                "Everything older than ${keep.label.lowercase()} is deleted for good, except what you starred."
+            },
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = {
+                shorter = null
+                onUpdateSettings { it.copy(keep = keep) }
+            },
+            onDismiss = { shorter = null },
+        )
+    }
+
     if (confirmClear) {
         YawpConfirmDialog(
             title = "Delete all dictations?",
@@ -386,6 +413,9 @@ fun PreferencesScreen(
         )
     }
 }
+
+/** A time to keep dictations that would delete [count] at once, so it is asked about first (DECISIONS.md D75). */
+private data class ShorterHistory(val keep: Keep, val count: Int)
 
 /** The pause setting moves in tenths of a second and stays inside its range. */
 internal fun stepPause(current: Float, direction: Int): Float {

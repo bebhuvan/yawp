@@ -3,12 +3,14 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::Path,
     rc::{Rc, Weak},
 };
 
 use adw::prelude::*;
 use gtk::glib;
 
+use super::window::plural;
 use crate::{
     app::App,
     login, models, paths,
@@ -177,19 +179,35 @@ impl Preferences {
             delete.update_property(&[gtk::accessible::Property::Label("Delete the recording")]);
             let weak = Rc::downgrade(app);
             let path = recording.path;
-            delete.connect_clicked(move |_| {
-                let Some(app) = weak.upgrade() else { return };
-                if let Err(e) = crate::unfinished::remove(&path) {
-                    app.toast(&format!("The recording could not be deleted. {e}"));
-                }
-                app.refresh_preferences();
-            });
+            delete.connect_clicked(move |button| confirm_forget(button, &weak, &path));
             row.add_suffix(&again);
             row.add_suffix(&delete);
             self.unfinished.add(&row);
             self.unfinished_rows.borrow_mut().push(row);
         }
     }
+}
+
+/// Asks before deleting an unfinished recording: nothing else has its words.
+fn confirm_forget(button: &gtk::Button, app: &Weak<App>, path: &Path) {
+    let confirm = adw::AlertDialog::builder()
+        .heading("Delete this recording?")
+        .body("What you said in it was never written down, so it is gone for good.")
+        .close_response("cancel")
+        .default_response("cancel")
+        .build();
+    confirm.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+    confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    let app = app.clone();
+    let path = path.to_owned();
+    confirm.connect_response(Some("delete"), move |_, _| {
+        let Some(app) = app.upgrade() else { return };
+        if let Err(e) = crate::unfinished::remove(&path) {
+            app.toast(&format!("The recording could not be deleted. {e}"));
+        }
+        app.refresh_preferences();
+    });
+    confirm.present(Some(button));
 }
 
 fn general(app: &Rc<App>) -> adw::PreferencesPage {
@@ -349,14 +367,7 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
         .title("History")
         .description("Kept only on this computer, readable only by you")
         .build();
-    history.add(&choice_row(
-        app,
-        "Keep dictations",
-        "Starred dictations are always kept",
-        &Keep::ALL.map(|keep| (keep, keep.label())),
-        settings.keep,
-        |s, keep| s.keep = keep,
-    ));
+    history.add(&keep_row(app, settings.keep));
     let clear_button = gtk::Button::builder()
         .label("Delete all…")
         .valign(gtk::Align::Center)
@@ -391,6 +402,70 @@ fn history_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     });
     history.add(&clear);
     history
+}
+
+/// How long history lasts. A shorter time deletes what is older at once, so if
+/// there is any, yawp asks first (DECISIONS.md D75).
+fn keep_row(app: &Rc<App>, current: Keep) -> adw::ComboRow {
+    let labels = Keep::ALL.map(Keep::label);
+    let position = |keep: Keep| {
+        let at = Keep::ALL.iter().position(|other| *other == keep);
+        at.and_then(|i| u32::try_from(i).ok()).unwrap_or(0)
+    };
+    let row = adw::ComboRow::builder()
+        .title("Keep dictations")
+        .subtitle("Starred dictations are always kept")
+        .model(&gtk::StringList::new(&labels))
+        .selected(position(current))
+        .build();
+    let weak = Rc::downgrade(app);
+    row.connect_selected_notify(move |row| {
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| Keep::ALL.get(i).copied());
+        let (Some(app), Some(keep)) = (weak.upgrade(), chosen) else {
+            return;
+        };
+        // Also when the choice is put back below.
+        if keep == app.settings().keep {
+            return;
+        }
+        let count = app.with_history(|history| {
+            history.map_or(0, |history| history.expiring(keep, crate::app::now()))
+        });
+        if count == 0 {
+            app.update_settings(|s| s.keep = keep);
+            return;
+        }
+        let confirm = adw::AlertDialog::builder()
+            .heading(format!("Delete {}?", plural(count, "dictation")))
+            .body(match keep {
+                Keep::Nothing => {
+                    "Without history, all but the starred ones are deleted for good.".to_owned()
+                }
+                _ => format!(
+                    "Everything older than {} is deleted for good, except what you starred.",
+                    keep.label().to_lowercase()
+                ),
+            })
+            .close_response("cancel")
+            .default_response("cancel")
+            .build();
+        confirm.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+        confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        let weak = weak.clone();
+        let shown = row.clone();
+        confirm.connect_response(None, move |_, response| {
+            let Some(app) = weak.upgrade() else { return };
+            if response == "delete" {
+                app.update_settings(|s| s.keep = keep);
+            }
+            // What is really set, whether it was refused or could not be saved.
+            shown.set_selected(position(app.settings().keep));
+        });
+        confirm.present(Some(row));
+    });
+    row
 }
 
 /// A drop-down of fixed choices, saved to settings as soon as one is picked.

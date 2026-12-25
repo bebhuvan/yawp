@@ -35,16 +35,38 @@ const PREVIEW_BYTES: u64 = 2048;
 /// A file name may have 255 bytes; this leaves room for a number and `.saving`.
 const TITLE_BYTES: usize = 200;
 
+/// The pages folder as typed in Preferences. `~` is the home folder, as the
+/// description there writes it, and so is where a path without a start begins:
+/// taken literally, either would put pages in a folder nobody looks in.
+///
+/// # Errors
+/// When the path needs `HOME` and it is unset or not an absolute path.
+pub fn root_from(typed: &str) -> io::Result<PathBuf> {
+    let rest = match typed.strip_prefix('~') {
+        Some("") => "",
+        Some(rest) if rest.starts_with('/') => rest.trim_start_matches('/'),
+        _ => typed,
+    };
+    if Path::new(rest).is_absolute() {
+        Ok(PathBuf::from(rest))
+    } else {
+        Ok(home()?.join(rest))
+    }
+}
+
 /// Default folder for long-form pages: `~/Documents/yawp`.
 ///
 /// # Errors
 /// When `HOME` is unset or not an absolute path.
 pub fn default_root() -> io::Result<PathBuf> {
-    let home = env::var_os("HOME")
+    Ok(home()?.join("Documents").join("yawp"))
+}
+
+fn home() -> io::Result<PathBuf> {
+    env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
-    Ok(home.join("Documents").join("yawp"))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))
 }
 
 /// Lists all `.md` pages in `root` and its immediate non-hidden subdirectories,
@@ -580,6 +602,22 @@ mod tests {
         let dir = env::temp_dir().join(format!("yawp-pages-{}-{label}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn a_pages_folder_typed_from_home_is_found_there() -> io::Result<()> {
+        let home = home()?;
+        for (typed, meant) in [
+            ("~", home.clone()),
+            ("~/", home.clone()),
+            ("~/Documents/vault", home.join("Documents/vault")),
+            ("Documents/vault", home.join("Documents/vault")),
+            ("~notes", home.join("~notes")),
+            ("/srv/vault", PathBuf::from("/srv/vault")),
+        ] {
+            assert_eq!(root_from(typed)?, meant, "{typed}");
+        }
+        Ok(())
     }
 
     #[test]

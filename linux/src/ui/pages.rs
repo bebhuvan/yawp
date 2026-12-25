@@ -378,8 +378,16 @@ impl Pages {
         // After the click that asked for it, whose button this replaces.
         let weak = Rc::downgrade(self);
         glib::idle_add_local_once(move || {
-            if let Some(this) = weak.upgrade() {
-                this.refresh_library();
+            let Some(this) = weak.upgrade() else { return };
+            this.refresh_library();
+            // The keyboard goes on from the folder just chosen, whose button is new.
+            let mut button = this.library.folders.first_child();
+            while let Some(folder) = button {
+                if folder.has_css_class("shown") {
+                    folder.grab_focus();
+                    break;
+                }
+                button = folder.next_sibling();
             }
         });
     }

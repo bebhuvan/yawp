@@ -46,8 +46,12 @@ struct Inner {
     search: gtk::SearchEntry,
     starred_only: gtk::ToggleButton,
     results: gtk::Stack,
+    /// Shown when the search or the star filter finds nothing.
+    nothing: adw::StatusPage,
     more: gtk::Button,
     limit: Cell<usize>,
+    /// The date the list was filled, which its "Today" means.
+    filled_on: RefCell<String>,
     desk: Desk,
     /// The pages as last read from their folder, newest first.
     found: RefCell<Vec<Page>>,
@@ -107,10 +111,7 @@ impl Window {
         let listing = gtk::Box::new(gtk::Orientation::Vertical, 0);
         listing.append(&list);
         listing.append(&more);
-        let nothing = adw::StatusPage::builder()
-            .title("You never said that.")
-            .description("Try fewer or different words.")
-            .build();
+        let nothing = adw::StatusPage::new();
         nothing.add_css_class("compact");
         let empty = gtk::Label::builder()
             .label("What you say is kept here, to search, copy and export.")
@@ -165,8 +166,10 @@ impl Window {
             search,
             starred_only: top.starred_only,
             results,
+            nothing,
             more,
             limit: Cell::new(PAGE),
+            filled_on: RefCell::default(),
             desk,
             found: RefCell::default(),
             pages,
@@ -187,6 +190,13 @@ impl Window {
 
     pub fn refresh(&self) {
         self.inner.refresh();
+    }
+
+    /// Fills the list again if the day has changed since: "Today" is over.
+    pub fn refresh_day(&self) {
+        if self.inner.day_is_over() {
+            self.inner.refresh();
+        }
     }
 
     pub fn refresh_status(&self) {
@@ -267,7 +277,7 @@ impl Inner {
             let Some(inner) = weak.upgrade() else { return };
             if window.is_active() {
                 inner.pages.catch_up();
-                if inner.read_pages() {
+                if inner.read_pages() || inner.day_is_over() {
                     inner.refresh();
                 }
             } else {
@@ -370,10 +380,17 @@ impl Inner {
         })
     }
 
+    fn day_is_over(&self) -> bool {
+        *self.filled_on.borrow() != date(now())
+    }
+
+    /// Fills the list again, leaving the reader where they were.
     fn refresh(self: &Rc<Self>) {
+        let place = Place::of(&self.list, &self.window, &self.scrolled);
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
+        self.filled_on.replace(date(now()));
         let selected = self.selected();
         let pages = self.selected_pages();
         let count = selected.len() + pages.len();
@@ -404,8 +421,19 @@ impl Inner {
             (_, 0) => "nothing",
             _ => "list",
         };
+        let (title, hint) = if self.starred_only.is_active() && query.is_empty() {
+            (
+                "Nothing starred yet.",
+                "Point at anything you said, then press its star.",
+            )
+        } else {
+            ("You never said that.", "Try fewer or different words.")
+        };
+        self.nothing.set_title(title);
+        self.nothing.set_description(Some(hint));
         self.results.set_visible_child_name(page);
         self.refresh_status();
+        place.restore(&self.list, &self.scrolled);
     }
 
     /// The record button starts a note, and stops whatever is recording.
@@ -586,6 +614,7 @@ impl Inner {
         actions.append(&to_folder);
         actions.append(&delete);
         let row = gtk::ListBoxRow::new();
+        row.set_widget_name(&format!("said {}", item.id));
         let block = gtk::Box::new(gtk::Orientation::Horizontal, 20);
         block.add_css_class("dictation");
         block.append(&small(&clock(item.at), "time"));
@@ -880,6 +909,112 @@ impl Desk {
     }
 }
 
+/// Where the reader is in the list: how far down, and what the keyboard is on.
+/// Every change fills the list anew, and GTK then puts the keyboard on the first
+/// thing it finds and scrolls there, so the next click would meet another row.
+struct Place {
+    scroll: f64,
+    focus: Option<Focus>,
+}
+
+struct Focus {
+    /// The row's name, and its number in case it is gone.
+    name: String,
+    index: usize,
+    /// Which of the row's buttons, counted from the left.
+    button: Option<usize>,
+}
+
+impl Place {
+    fn of(
+        list: &gtk::ListBox,
+        window: &adw::ApplicationWindow,
+        scrolled: &gtk::ScrolledWindow,
+    ) -> Self {
+        let focused = GtkWindowExt::focus(window).filter(|widget| widget.is_ancestor(list));
+        let focus = focused.and_then(|widget| {
+            let row = widget
+                .ancestor(gtk::ListBoxRow::static_type())
+                .and_downcast::<gtk::ListBoxRow>()?;
+            let button = (widget != *row.upcast_ref::<gtk::Widget>())
+                .then(|| row_buttons(&row).iter().position(WidgetExt::is_focus))
+                .flatten();
+            Some(Focus {
+                name: row.widget_name().into(),
+                index: usize::try_from(row.index()).unwrap_or(0),
+                button,
+            })
+        });
+        if focus.is_some() {
+            GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
+        }
+        Self {
+            scroll: scrolled.vadjustment().value(),
+            focus,
+        }
+    }
+
+    fn restore(self, list: &gtk::ListBox, scrolled: &gtk::ScrolledWindow) {
+        let Some(focus) = self.focus else { return };
+        let rows: Vec<gtk::ListBoxRow> = children(list.upcast_ref())
+            .filter_map(|row| row.downcast().ok())
+            .collect();
+        let names: Vec<String> = rows.iter().map(|row| row.widget_name().into()).collect();
+        let Some(index) = resume_at(&names, &focus.name, focus.index) else {
+            return;
+        };
+        // New rows have no place yet, so scrolling to one would go to the top.
+        let viewport = scrolled.child().and_downcast::<gtk::Viewport>();
+        if let Some(viewport) = &viewport {
+            viewport.set_scroll_to_focus(false);
+        }
+        let row = rows[index].clone();
+        row.grab_focus();
+        let scrolled = scrolled.clone();
+        // The buttons take the keyboard only once the row, having it, shows them.
+        glib::idle_add_local_once(move || {
+            // Another row's button would do its work on the wrong dictation.
+            if row.widget_name() == focus.name
+                && let Some(button) = focus
+                    .button
+                    .and_then(|n| row_buttons(&row).into_iter().nth(n))
+            {
+                button.grab_focus();
+            }
+            scrolled.vadjustment().set_value(self.scroll);
+            if let Some(viewport) = viewport {
+                viewport.set_scroll_to_focus(true);
+            }
+        });
+    }
+}
+
+/// The row to go on from: the one called `name`, or if it is gone, the one now
+/// in its place. Days' headings, which have no name of their own, are passed over.
+fn resume_at(names: &[String], name: &str, index: usize) -> Option<usize> {
+    let is_entry = |at: &usize| names[*at].contains(' ');
+    names
+        .iter()
+        .position(|other| other == name && other.contains(' '))
+        .or_else(|| (index..names.len()).find(is_entry))
+        .or_else(|| (0..index.min(names.len())).rev().find(is_entry))
+}
+
+/// The buttons a row shows under the pointer, from left to right.
+fn row_buttons(row: &gtk::ListBoxRow) -> Vec<gtk::Widget> {
+    fn find(widget: &gtk::Widget) -> Option<gtk::Widget> {
+        if widget.has_css_class("actions") {
+            return Some(widget.clone());
+        }
+        children(widget).find_map(|child| find(&child))
+    }
+    find(row.upcast_ref()).map_or_else(Vec::new, |actions| children(&actions).collect())
+}
+
+fn children(widget: &gtk::Widget) -> impl Iterator<Item = gtk::Widget> + use<> {
+    std::iter::successors(widget.first_child(), WidgetExt::next_sibling)
+}
+
 /// What a page is called in lists: a journal entry by its day in words.
 fn page_name(page: &Page) -> String {
     pages::journal_day(page.folder.as_deref(), &page.title)
@@ -936,6 +1071,7 @@ pub fn page_row(page: &Page, when: &str, menu: Option<&gtk::MenuButton>) -> gtk:
     } else {
         block.append(&place);
     }
+    row.set_widget_name(&format!("page {}", page.path.display()));
     row.update_property(&[gtk::accessible::Property::Label(&format!("Page: {name}"))]);
     row
 }
@@ -1222,6 +1358,10 @@ fn clock(at: i64) -> String {
     format(at, "%H:%M")
 }
 
+fn date(at: i64) -> String {
+    format(at, "%Y-%m-%d")
+}
+
 fn full_time(at: i64) -> String {
     format(at, "%Y-%m-%d %H:%M")
 }
@@ -1237,11 +1377,10 @@ pub fn day_and_time(at: i64) -> String {
 }
 
 fn day_label(at: i64) -> String {
-    let day = |t: i64| format(t, "%Y-%m-%d");
     let today = now();
-    if day(at) == day(today) {
+    if date(at) == date(today) {
         "Today".into()
-    } else if day(at) == day(today - 24 * 60 * 60) {
+    } else if date(at) == date(today - 24 * 60 * 60) {
         "Yesterday".into()
     } else if format(at, "%Y") == format(today, "%Y") {
         format(at, "%A, %-d %B")
@@ -1278,7 +1417,7 @@ fn duration(seconds: f32) -> String {
     }
 }
 
-fn plural(count: usize, noun: &str) -> String {
+pub fn plural(count: usize, noun: &str) -> String {
     let number = group_digits(count);
     if count == 1 {
         format!("{number} {noun}")
@@ -1301,7 +1440,22 @@ fn group_digits(n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{duration, plural};
+    use super::{duration, plural, resume_at};
+
+    #[test]
+    fn the_keyboard_stays_where_it_was_when_the_list_is_filled_again() {
+        // A day's heading has GTK's own name for a row, without a space.
+        let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
+        let before = ["row", "said 9", "said 8", "row", "page /a b.md", "said 7"];
+        // Starred: the same row, though something new came in above it.
+        assert_eq!(resume_at(&names(&before), "said 8", 1), Some(2));
+        // Deleted: the row that moved up into its place, past a heading.
+        let after = names(&["row", "said 9", "row", "page /a b.md", "said 7"]);
+        assert_eq!(resume_at(&after, "said 8", 2), Some(3));
+        // The last one deleted: the one before it.
+        assert_eq!(resume_at(&names(&before[..5]), "said 7", 5), Some(4));
+        assert_eq!(resume_at(&[], "said 7", 0), None);
+    }
 
     #[test]
     fn durations_read_naturally() {

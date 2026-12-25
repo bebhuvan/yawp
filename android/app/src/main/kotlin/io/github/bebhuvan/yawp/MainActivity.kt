@@ -42,10 +42,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -58,13 +60,16 @@ import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.core.HistoryExporter
 import io.github.bebhuvan.yawp.data.Appearance
+import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.ime.YawpInputMethodService
 import io.github.bebhuvan.yawp.overlay.YawpAccessibilityService
+import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpToastPill
+import io.github.bebhuvan.yawp.ui.components.toastMillis
 import io.github.bebhuvan.yawp.ui.screens.AboutScreen
 import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
 import io.github.bebhuvan.yawp.ui.screens.ListeningScreen
@@ -90,7 +95,8 @@ private enum class YawpRoute {
     ABOUT,
 }
 
-private data class ToastState(
+/** Not a data class: the same words shown again are a new message, with their time from the start. */
+private class ToastState(
     val message: String,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
@@ -254,6 +260,8 @@ private fun YawpRoot(
         popBack()
     }
 
+    // Home leaves the screen when something opens over it, and is found again as it was.
+    val homeState = rememberSaveableStateHolder()
     val pages = remember { PagesState(coordinator) }
     var resumes by remember { mutableIntStateOf(0) }
     // Pages may be changed by a sync or another app, or the folder chosen anew.
@@ -292,6 +300,8 @@ private fun YawpRoot(
             coordinator.emitToast("Microphone permission is needed to dictate")
         }
     }
+
+    var forgetting by remember { mutableStateOf<UnfinishedRecording?>(null) }
 
     var pendingExport by remember { mutableStateOf<Pair<List<Dictation>, ExportFormat>?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
@@ -341,11 +351,14 @@ private fun YawpRoot(
             activeToast = ToastState(msg)
         }
     }
+    val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(activeToast) {
-        if (activeToast != null) {
-            delay(3000)
-            activeToast = null
-        }
+        val shown = activeToast ?: return@LaunchedEffect
+        val hasAction = shown.onAction != null
+        val millis = toastMillis(shown.message, hasAction)
+        // Longer still for someone who asked Android for more time to act.
+        delay(accessibility?.calculateRecommendedTimeoutMillis(millis, containsText = true, containsControls = hasAction) ?: millis)
+        activeToast = null
     }
 
     fun showToast(
@@ -398,57 +411,59 @@ private fun YawpRoot(
         val aboveKeyboard = if (currentRoute == YawpRoute.DESK) Modifier else Modifier.imePadding()
         Box(Modifier.fillMaxSize().windowInsetsPadding(room).then(aboveKeyboard)) {
             when (currentRoute) {
-                YawpRoute.DESK -> DeskHistoryScreen(
-                    state = state,
-                    pages = pages,
-                    hasMicPermission = hasMicPermission,
-                    isImeEnabled = imeStatus.first,
-                    isImeSelected = imeStatus.second,
-                    onToggleNote = ::toggleNoteRecording,
-                    onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                    onOpenImeSettings = onOpenImeSettings,
-                    onShowImePicker = onShowImePicker,
-                    onOpenPages = { navigate(YawpRoute.PAGES) },
-                    onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
-                    onOpenModels = { navigate(YawpRoute.MODELS) },
-                    onOpenSettings = { navigate(YawpRoute.PREFERENCES) },
-                    onCopyDictation = { item ->
-                        onCopyText(item.text)
-                        showToast("Copied")
-                    },
-                    onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
-                    onFileAway = { item, folder ->
-                        pages.fileAway(item, folder) { undo ->
-                            showToast(
-                                message = "Now a page in “$folder”",
-                                actionLabel = "Undo",
-                                onAction = {
-                                    undo()
-                                    activeToast = null
-                                },
-                            )
-                        }
-                    },
-                    onDeleteDictation = { item ->
-                        val removed = coordinator.removeHistory(item.id)
-                        if (removed != null) {
-                            showToast(
-                                message = "Dictation deleted",
-                                actionLabel = "Undo",
-                                onAction = {
-                                    coordinator.restoreHistory(removed)
-                                    activeToast = null
-                                },
-                            )
-                        }
-                    },
-                    onExport = { items, format ->
-                        pendingExport = items to format
-                        exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
-                    },
-                    onRetryUnfinished = { coordinator.retryUnfinished(it) },
-                    onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
-                )
+                YawpRoute.DESK -> homeState.SaveableStateProvider(YawpRoute.DESK.name) {
+                    DeskHistoryScreen(
+                        state = state,
+                        pages = pages,
+                        hasMicPermission = hasMicPermission,
+                        isImeEnabled = imeStatus.first,
+                        isImeSelected = imeStatus.second,
+                        onToggleNote = ::toggleNoteRecording,
+                        onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onOpenImeSettings = onOpenImeSettings,
+                        onShowImePicker = onShowImePicker,
+                        onOpenPages = { navigate(YawpRoute.PAGES) },
+                        onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
+                        onOpenModels = { navigate(YawpRoute.MODELS) },
+                        onOpenSettings = { navigate(YawpRoute.PREFERENCES) },
+                        onCopyDictation = { item ->
+                            onCopyText(item.text)
+                            showToast("Copied")
+                        },
+                        onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
+                        onFileAway = { item, folder ->
+                            pages.fileAway(item, folder) { undo ->
+                                showToast(
+                                    message = "Now a page in “$folder”",
+                                    actionLabel = "Undo",
+                                    onAction = {
+                                        undo()
+                                        activeToast = null
+                                    },
+                                )
+                            }
+                        },
+                        onDeleteDictation = { item ->
+                            val removed = coordinator.removeHistory(item.id)
+                            if (removed != null) {
+                                showToast(
+                                    message = "Dictation deleted",
+                                    actionLabel = "Undo",
+                                    onAction = {
+                                        coordinator.restoreHistory(removed)
+                                        activeToast = null
+                                    },
+                                )
+                            }
+                        },
+                        onExport = { items, format ->
+                            pendingExport = items to format
+                            exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
+                        },
+                        onRetryUnfinished = { coordinator.retryUnfinished(it) },
+                        onDeleteUnfinished = { forgetting = it },
+                    )
+                }
 
                 YawpRoute.PAGES -> PagesScreen(
                     state = state,
@@ -481,11 +496,14 @@ private fun YawpRoot(
                         pendingExport = items to format
                         exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
                     },
-                    onCopyText = onCopyText,
+                    onCopySpeeds = { table ->
+                        onCopyText(table)
+                        showToast("Speed table copied")
+                    },
                     onUpdateSettings = coordinator::updateSettings,
                     onClearHistory = coordinator::clearHistory,
                     onRetryUnfinished = coordinator::retryUnfinished,
-                    onDeleteUnfinished = coordinator::deleteUnfinished,
+                    onDeleteUnfinished = { forgetting = it },
                 )
 
                 YawpRoute.POLISH -> PolishScreen(
@@ -543,6 +561,21 @@ private fun YawpRoot(
                 startedAtElapsedMs = state.recordingStartedAtMs,
                 onDone = ::toggleNoteRecording,
                 onDiscard = { coordinator.cancelDictation() },
+            )
+        }
+
+        // Nothing else has its words, and there is no Undo (DECISIONS.md D75).
+        forgetting?.let { recording ->
+            YawpConfirmDialog(
+                title = "Delete this recording?",
+                body = "What you said in it was never written down, so it is gone for good.",
+                confirmLabel = "Delete",
+                destructive = true,
+                onConfirm = {
+                    forgetting = null
+                    coordinator.deleteUnfinished(recording)
+                },
+                onDismiss = { forgetting = null },
             )
         }
 

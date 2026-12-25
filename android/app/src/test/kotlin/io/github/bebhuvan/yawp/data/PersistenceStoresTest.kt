@@ -219,6 +219,9 @@ class PersistenceStoresTest {
         val starred = store.add(0, 1f, "m", "old but starred")
         store.add(9 * day, 1f, "m", "recent")
         store.setStarred(starred.id, true)
+        // What the user is told before is what then happens.
+        fun told(keep: Keep) = expiring(store.itemsNewestFirst(), keep, 10 * day)
+        assertEquals(listOf(1, 0, 2), listOf(Keep.WEEK, Keep.FOREVER, Keep.NOTHING).map(::told))
         assertEquals(1, store.prune(Keep.WEEK, 10 * day))
         assertEquals(2, store.itemsNewestFirst().size)
         assertEquals(0, store.prune(Keep.FOREVER, 1000 * day))
