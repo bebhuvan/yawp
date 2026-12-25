@@ -1137,3 +1137,29 @@ drop-down could empty years of history. Deleting an unfinished recording did the
 - Rejected: Undo for a shorter time as well. It would need the deleted text to be kept somewhere, when deleting it is
   the purpose of the setting. Also rejected: waiting until the next day to delete, which leaves the user unsure
   whether the setting worked.
+
+## D76. Review of the changes since 1.0.0: what was fixed, and what was left
+
+A second reviewer (Gemini Neon) read them all. Each finding was checked in the code before anything was
+changed. Fixed, with the reason where it is not obvious:
+
+- **Android: settings are read before anything can change them,** on the main thread. A change made while they were
+  still being read in the background was saved over them, on top of the defaults. They are one small file; history, which
+  can be large, is still read in the background.
+- **Android: the service that keeps a voice note recording is stopped only once it is in the foreground.** Android closes
+  an app that stops it sooner, which a very short note could do. One that is no longer wanted when it gets there ends
+  itself.
+- **Android: a change from another app is taken into the open page only when the page's file is that change's base.**
+  Otherwise both versions are kept (D62).
+- **Undo of "move to a folder" puts the dictation back in history before it deletes the page.** A failure in between
+  leaves it in both places, not in neither.
+- **A folder cannot be called Journal.** It would be taken for the journal, which cannot be renamed or deleted.
+- **HTTP 416 to a resumed download means that all of it is here.** The checksum decides whether it is right.
+
+Left as they are:
+
+- **Home's search on Linux reads every page at each key.** Reading 1,000 pages took 9 ms here, so a cache is not worth
+  keeping right.
+- **The voice note notification from Android 13.** It needs a permission yawp does not ask for. Android's own microphone
+  indicator shows either way.
+- **A dictation typed by shortcut with a page open reaches history a second later** (D62). It has been typed by then.
