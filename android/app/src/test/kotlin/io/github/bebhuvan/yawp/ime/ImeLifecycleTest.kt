@@ -7,12 +7,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ImeLifecycleTest {
+    /** A registry holds its owner only weakly; without this, a garbage collection can end the test early. */
+    private var owner: LifecycleOwner? = null
+
     private fun newRegistry(): LifecycleRegistry {
         val owner = object : LifecycleOwner {
             lateinit var registry: LifecycleRegistry
             override val lifecycle: Lifecycle get() = registry
         }
         owner.registry = LifecycleRegistry.createUnsafe(owner)
+        this.owner = owner
         return owner.registry
     }
 
