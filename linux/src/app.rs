@@ -413,7 +413,7 @@ impl App {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            Some(dir) => Ok(PathBuf::from(dir)),
+            Some(dir) => crate::pages::root_from(dir),
             None => crate::pages::default_root(),
         }
     }
@@ -431,9 +431,15 @@ impl App {
             preferences.widget().set_visible_page_name(page);
         }
         let weak = Rc::downgrade(self);
+        let pages_dir = self.settings().pages_dir;
         preferences.widget().connect_closed(move |_| {
-            if let Some(app) = weak.upgrade() {
-                app.preferences.replace(None);
+            let Some(app) = weak.upgrade() else { return };
+            app.preferences.replace(None);
+            // Not at every key typed into its path, but once it is whole.
+            if app.settings().pages_dir != pages_dir
+                && let Some(window) = app.window.borrow().as_ref()
+            {
+                window.refresh_pages();
             }
         });
         preferences.widget().present(Some(&parent));
