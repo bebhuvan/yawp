@@ -469,6 +469,11 @@ fn fetch_once(
             if let Some(mut stdout) = child.stdout.take() {
                 stdout.read_to_string(&mut answer)?;
             }
+            // Cut off after its last byte, so there is no rest to ask for. The checksum
+            // tells whether it is the right file.
+            if has_it_all(&answer) {
+                return Ok(());
+            }
             let kind = match status.code() {
                 Some(22) if !passes(&answer) => io::ErrorKind::PermissionDenied,
                 Some(23) => io::ErrorKind::StorageFull,
@@ -487,6 +492,11 @@ fn fetch_once(
         progress(fs::metadata(to).map_or(0, |meta| meta.len()));
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Whether an HTTP answer to asking for the rest of a file means that there is none.
+fn has_it_all(status: &str) -> bool {
+    status == "416"
 }
 
 /// Whether an HTTP answer means "not now" and not "no".
@@ -642,6 +652,12 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_download_cut_off_after_its_last_byte_is_whole() {
+        assert!(has_it_all("416"));
+        assert!(!has_it_all("404") && !has_it_all("503") && !has_it_all(""));
     }
 
     #[test]

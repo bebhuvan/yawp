@@ -109,12 +109,28 @@ pub struct Landing {
     selected: String,
     /// The title and all the text then.
     before: String,
+    /// Whether the page had a file then.
+    on_disk: bool,
 }
 
 impl Landing {
     /// The page's file, unless it was deleted meanwhile.
     pub fn path(&self) -> Option<PathBuf> {
         self.place.borrow().clone()
+    }
+
+    /// The file that `words` go to once the page is closed. `None` when it was
+    /// deleted meanwhile, by yawp or another program.
+    pub fn file(&self, words: &str) -> Option<PathBuf> {
+        let path = self.path()?;
+        if self.on_disk {
+            return path.exists().then_some(path);
+        }
+        // Left without a word or a name, it is only a folder; see `leave`.
+        if path.extension().is_none_or(|ext| ext != "md") {
+            return Some(pages::free_path(&path, &pages::title_from(words)));
+        }
+        Some(path)
     }
 }
 
@@ -550,13 +566,22 @@ impl Pages {
         {
             app.toast(&format!("Could not save page: {e}"));
         }
+        // The next new page gets the same name, and words still coming for this one must not
+        // end up there. So only its folder is kept.
+        if self.on_disk.get().is_none()
+            && !path.exists()
+            && pages::is_untitled(&stem(&path))
+            && let Some(dir) = path.parent()
+        {
+            self.set_path(dir.to_owned());
+        }
         self.current.replace(None);
         self.polish_guard.on_page_changed();
         self.forget_change();
     }
 
     /// The open page's file.
-    fn path(&self) -> Option<PathBuf> {
+    pub fn path(&self) -> Option<PathBuf> {
         self.current
             .borrow()
             .as_ref()
@@ -624,6 +649,7 @@ impl Pages {
             visit: self.polish_guard.page.get(),
             selected: buffer.text(&start, &end, false).into(),
             before: self.everything(),
+            on_disk: self.on_disk.get().is_some(),
             start: buffer.create_mark(None, &start, false),
             end: buffer.create_mark(None, &end, false),
         })
@@ -848,6 +874,9 @@ impl Pages {
     fn confirm_delete(self: &Rc<Self>) {
         let Some(path) = self.path() else { return };
         if !path.exists() && self.editor.buffer.char_count() == 0 {
+            if let Some(place) = self.current.take() {
+                place.replace(None);
+            }
             self.nav.pop();
             return;
         }

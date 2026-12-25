@@ -631,13 +631,15 @@ fn carry_out(
             match stream {
                 Ok(stream) => {
                     control.for_page.store(false, Ordering::Release);
-                    name_microphone(stream.name.clone(), events);
+                    let name = stream.name.clone();
                     *microphone = Some(OpenMic {
                         number,
                         _microphone: stream,
                         note,
                     });
+                    // First, as the app forgets the last microphone's name when it hears this.
                     emit(events, Event::Recording);
+                    name_microphone(name, events);
                     Ok(Done::Now("recording"))
                 }
                 Err(e) => {

@@ -196,6 +196,7 @@ impl Window {
     pub fn refresh_day(&self) {
         if self.inner.day_is_over() {
             self.inner.refresh();
+            self.inner.pages.refresh_library();
         }
     }
 
@@ -698,16 +699,15 @@ impl Inner {
             }
         };
         let written = pages::modified(&path);
-        // Takes the page away again, unless it was written in since.
-        let unmake = move || {
-            pages::modified(&path) == written
-                && std::fs::remove_file(&path)
-                    .inspect_err(|e| eprintln!("yawp: {} stays: {e}", path.display()))
-                    .is_ok()
+        let remove = |path: &std::path::Path| {
+            std::fs::remove_file(path)
+                .inspect_err(|e| eprintln!("yawp: {} stays: {e}", path.display()))
+                .is_ok()
         };
         let id = item.id;
         let Some(Some(removed)) = app.change_history(|history| history.remove(id)) else {
-            unmake();
+            // It is still in history.
+            remove(&path);
             return;
         };
         self.read_pages();
@@ -721,12 +721,20 @@ impl Inner {
             let Some(app) = inner.app.upgrade() else {
                 return;
             };
-            if !unmake() {
-                app.toast("The page has changed since, so it stays");
+            if pages::modified(&path) != written || inner.pages.path().as_ref() == Some(&path) {
+                app.toast("The page has been opened or changed since, so it stays");
                 return;
             }
-            if let Some(item) = removed.take() {
-                app.change_history(|history| history.restore(item));
+            // Back in history first, so the words are never in neither place.
+            let Some(item) = removed.take() else { return };
+            if app
+                .change_history(|history| history.restore(item))
+                .is_none()
+            {
+                return;
+            }
+            if !remove(&path) {
+                app.toast("It is on Home again, but the page could not be deleted");
             }
             inner.read_pages();
             inner.refresh();

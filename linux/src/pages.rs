@@ -10,6 +10,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use gtk::glib;
+
 use crate::save;
 
 /// A Markdown page found in the pages folder.
@@ -136,7 +138,8 @@ fn collect_folder(dir: &Path, folder: &str, out: &mut Vec<Page>) {
 }
 
 fn page_from_file(path: &Path, folder: Option<String>) -> Option<Page> {
-    if path.extension().is_none_or(|ext| ext != "md") {
+    let hidden = path.file_name()?.as_encoded_bytes().starts_with(b".");
+    if hidden || path.extension().is_none_or(|ext| ext != "md") {
         return None;
     }
     let title = path.file_stem()?.to_str()?.to_owned();
@@ -269,6 +272,13 @@ pub fn folders(root: &Path) -> io::Result<Vec<String>> {
 fn new_folder(root: &Path, typed: &str) -> io::Result<(PathBuf, String)> {
     let name = file_title(typed)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it needs a name"))?;
+    // The app makes it when it is needed; its entries go by day, and it cannot be renamed.
+    if name.eq_ignore_ascii_case(JOURNAL) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("“{JOURNAL}” is kept for your days"),
+        ));
+    }
     let path = root.join(&name);
     if path.exists() {
         return Err(io::Error::new(
@@ -372,10 +382,14 @@ pub fn from_dictation(root: &Path, folder: &str, text: &str, at: i64) -> io::Res
     let path = free_path(&root.join(clean_segment(folder)?), &title_from(text));
     write(&path, &as_paragraph("", text))?;
     let said = UNIX_EPOCH + Duration::from_secs(u64::try_from(at).unwrap_or(0));
-    fs::File::options()
+    // Not every disk can. The page is written, so failing now would leave it there twice.
+    let dated = fs::File::options()
         .write(true)
-        .open(&path)?
-        .set_modified(said)?;
+        .open(&path)
+        .and_then(|file| file.set_modified(said));
+    if let Err(e) = dated {
+        eprintln!("yawp: {} keeps today's time: {e}", path.display());
+    }
     Ok(path)
 }
 
@@ -412,7 +426,9 @@ pub fn journal_day(folder: Option<&str>, title: &str) -> Option<(i32, i32, i32)>
         return None;
     }
     let part = |range: std::ops::Range<usize>| title.get(range)?.parse().ok();
-    Some((part(0..4)?, part(5..7)?, part(8..10)?))
+    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
+    glib::DateTime::from_utc(year, month, day, 0, 0, 0.0).ok()?;
+    Some((year, month, day))
 }
 
 /// Puts the pages of the journal in order: the latest day first, whenever each
@@ -691,6 +707,7 @@ mod tests {
         assert_eq!(create_folder(&root, " Trip/2026 ")?, "Trip-2026");
         assert!(create_folder(&root, "Trip-2026").is_err());
         assert!(create_folder(&root, " .. ").is_err());
+        assert!(create_folder(&root, "journal").is_err());
         fs::create_dir(root.join(".obsidian"))?;
         create_folder(&root, "book")?;
         assert_eq!(folders(&root)?, ["book", "Trip-2026"]);
@@ -705,7 +722,9 @@ mod tests {
         write(&root.join("Novel/cover.png"), "")?;
         assert!(delete_folder(&root, "Novel").is_err());
         assert_eq!(read(&root.join("Novel/Plan.md"))?, "inside");
-        fs::remove_file(root.join("Novel/cover.png"))?;
+        fs::rename(root.join("Novel/cover.png"), root.join("Novel/.draft.md"))?;
+        assert!(delete_folder(&root, "Novel").is_err());
+        fs::remove_file(root.join("Novel/.draft.md"))?;
         delete_folder(&root, "Novel")?;
         assert_eq!(folders(&root)?, ["Trip-2026"]);
         assert_eq!(read(&root.join("Plan.md"))?, "outside");
@@ -862,7 +881,13 @@ mod tests {
             ["2026-12-24", "2026-01-02", "2025-12-31", "Loose idea"]
         );
         assert_eq!(journal_day(journal, "2026-12-24"), Some((2026, 12, 24)));
-        for title in ["2026-12-24 2", "2026-12-+4", "20261-2-24", "2026-12-é"] {
+        for title in [
+            "2026-12-24 2",
+            "2026-12-+4",
+            "20261-2-24",
+            "2026-12-é",
+            "2026-99-99",
+        ] {
             assert_eq!(journal_day(journal, title), None, "{title}");
         }
         assert_eq!(journal_day(Some("Book"), "2026-12-24"), None);

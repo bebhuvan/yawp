@@ -158,7 +158,8 @@ pub fn run(show: bool) -> io::Result<()> {
     if let Some(typed) = settings.pages_dir.as_deref().map(str::trim)
         && !typed.is_empty()
         && let Ok(root) = crate::pages::root_from(typed)
-        && let Some(old) = crate::pages::left_behind(typed, &root, &std::env::current_dir()?)
+        && let Ok(started_in) = std::env::current_dir()
+        && let Some(old) = crate::pages::left_behind(typed, &root, &started_in)
     {
         notices.push(format!(
             "Some pages are in {}, where an older Yawp put them. Move them to {} to see them here",
@@ -201,6 +202,13 @@ pub fn run(show: bool) -> io::Result<()> {
         glib::timeout_add_seconds_local(60 * 60, move || match hourly.upgrade() {
             Some(app) => {
                 app.prune_history();
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+        let minutely = Rc::downgrade(&app);
+        glib::timeout_add_seconds_local(60, move || match minutely.upgrade() {
+            Some(app) => {
                 if let Some(window) = app.window.borrow().as_ref() {
                     window.refresh_day();
                 }
@@ -914,7 +922,7 @@ impl App {
         if let Some(saved) = self.pages().and_then(|pages| pages.speak(landing, text)) {
             return saved;
         }
-        let Some(path) = landing.path() else {
+        let Some(path) = landing.file(text) else {
             return false;
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
