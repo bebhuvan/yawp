@@ -82,7 +82,8 @@ keyPassword=...
 
 Keep the key and its passwords backed up: Android only updates an installed app with one signed by
 the same key. For the same reason a release APK cannot replace a debug build. Uninstall the debug
-build first, which **deletes its history, pages and settings**, so export the history before that.
+build first, which **deletes its history, pages and settings**. Before that, export the history, and copy the text
+of each page you want to keep into another app: the export leaves pages out.
 
 ## Privacy
 
