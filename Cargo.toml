@@ -11,7 +11,7 @@ repository = "https://github.com/bebhuvan/yawp"
 
 # Exact versions, each at least 7 days old when chosen (DECISIONS.md D6).
 [workspace.dependencies]
-sherpa-onnx = { version = "=2.0.3", default-features = false, features = ["static"] }
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["static"] }
 cpal = { version = "=0.18.2", features = ["pipewire"] }
 gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "=0.9.2", features = ["v1_5"] }
@@ -19,7 +19,7 @@ adw = { package = "libadwaita", version = "=0.9.2", features = ["v1_5"] }
 pango = { version = "=0.22.9", features = ["v1_56"] }
 gtk4-layer-shell = "=0.9.0"
 async-channel = "=2.5.0"
-serde = { version = "=1.0.228", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 
 [workspace.lints.rust]
