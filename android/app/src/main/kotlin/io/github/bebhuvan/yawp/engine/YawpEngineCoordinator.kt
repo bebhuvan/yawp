@@ -19,6 +19,7 @@ import io.github.bebhuvan.yawp.core.Hotwords
 import io.github.bebhuvan.yawp.core.JoinedPhrases
 import io.github.bebhuvan.yawp.core.LivePhrasePlanner
 import io.github.bebhuvan.yawp.core.ModelCatalog
+import io.github.bebhuvan.yawp.core.ModelFamily
 import io.github.bebhuvan.yawp.core.ResolvedModelSpec
 import io.github.bebhuvan.yawp.core.TextProcessor
 import io.github.bebhuvan.yawp.core.WavCodec
@@ -173,6 +174,7 @@ class YawpEngineCoordinator(private val context: Context) {
 
     // Owned exclusively by `worker`:
     private var loadedModelName: String? = null
+    private var loadedFamily: ModelFamily? = null
     private var loadedThreads: Int = 0
     private var loadedPauseSeconds: Float = 0f
     /** When the model was last loaded or used. */
@@ -410,10 +412,11 @@ class YawpEngineCoordinator(private val context: Context) {
     /**
      * Reads a model Android may have moved out of memory back in while the user starts to speak,
      * instead of after they stop. The microphone is open by then, and its sound waits its turn.
+     * Only for Parakeet: other models can take seconds over silence, and the words would wait for that.
      */
     private fun wakeModel(rec: OfflineRecognizer) {
         val now = SystemClock.elapsedRealtime()
-        if (now - modelUsedAtMs >= MAY_BE_SWAPPED_MS) {
+        if (loadedFamily == ModelFamily.NEMO_TRANSDUCER && now - modelUsedAtMs >= MAY_BE_SWAPPED_MS) {
             runCatching { transcribeOnce(rec, FloatArray(WavCodec.SAMPLE_RATE)) }
                 .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
                 .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
@@ -1423,6 +1426,7 @@ class YawpEngineCoordinator(private val context: Context) {
             recognizer = newRecognizer
             vad = newVad
             loadedModelName = config.model
+            loadedFamily = spec.family
             loadedThreads = config.threads
             loadedPauseSeconds = config.pauseSeconds
             modelUsedAtMs = SystemClock.elapsedRealtime()

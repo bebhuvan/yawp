@@ -85,9 +85,22 @@ class OpenPage(
         }
     }
 
+    /** Whether [other] is this page opened again. A page yawp named is known by that name until it has a file. */
+    fun isSamePageAs(other: OpenPage): Boolean {
+        if (this === other) return true
+        val mine = file ?: return given != null && (other.given == given || other.file?.let(::hasGivenName) == true)
+        return other.file?.id == mine.id
+    }
+
+    private fun hasGivenName(page: PageEntry) = page.folder == folder && page.title == given
+
     /** Adds words that arrived after the page was closed. Fails if it was deleted meanwhile. */
     fun append(words: String): PageEntry {
-        val page = file ?: repo.create(folder, given ?: PageName.UNTITLED).also { file = it }
+        // Opened again and written in since, a page yawp named has its file already.
+        val page = file
+            ?: given?.let { repo.list().firstOrNull(::hasGivenName) }
+            ?: repo.create(folder, given ?: PageName.UNTITLED)
+        file = page
         val text = appendParagraph(repo.read(page), words)
         repo.write(page, text)
         known = text

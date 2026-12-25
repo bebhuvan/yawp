@@ -710,13 +710,15 @@ impl Inner {
                 .is_ok()
         };
         let id = item.id;
-        let Some(Some(removed)) = app.change_history(|history| history.remove(id)) else {
+        let Some(removed) = app.change_history(|history| history.remove(id)) else {
             // It is still in history.
             remove(&path);
             return;
         };
         self.read_pages();
         self.refresh();
+        // It had left history already, so the page is the only place its words are.
+        let Some(removed) = removed else { return };
         let toast = crate::app::plain_toast(&format!("Now a page in “{folder}”"));
         toast.set_button_label(Some("Undo"));
         let weak = Rc::downgrade(self);

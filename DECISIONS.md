@@ -1196,7 +1196,7 @@ and model, timed on that phone outside the app, showed two causes (`parakeet-v2`
   memory on purpose, it needed 0.7 to 1.0 s for 3 s of speech instead of 0.2 to 0.26 s. After a second of silence,
   decoded while the user speaks, it was back to 0.23 to 0.25 s in 3 of 4 rounds. In the owner's timings, recordings of
   up to 8 s waited 1.6 s after a break of 5 minutes or more, and 0.4 s soon after another. Android offers apps no way to
-  forbid swapping.
+  forbid swapping. Only Parakeet models are woken: others can take seconds over silence, and the words would wait.
 
 Measured on one phone. On others the number of middle cores differs, so the setting stays.
 

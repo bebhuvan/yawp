@@ -190,6 +190,23 @@ class OpenPageTest {
     }
 
     @Test
+    fun aDayOpenedAgainBeforeItsWordsArriveStaysOnePage() {
+        fun today() = OpenPage(repo, null, JOURNAL, given = "2026-12-25")
+        val left = today()
+        val again = today()
+        assertTrue(left.isSamePageAs(again))
+        again.save("2026-12-25", "Typed.")
+        assertTrue(left.isSamePageAs(again))
+        assertTrue(left.isSamePageAs(OpenPage(repo, again.entry)))
+        assertFalse(left.isSamePageAs(open("2026-12-25", "a page outside the journal")))
+        assertFalse(OpenPage(repo, null).isSamePageAs(OpenPage(repo, null)))
+
+        left.append("Said.")
+        assertEquals("Typed.\n\nSaid.\n", repo.read(again.entry!!))
+        assertEquals(1, repo.list().count { it.folder == JOURNAL })
+    }
+
+    @Test
     fun theJournalGoesByDayNotByLastChange() {
         for (title in listOf("Loose idea", "2025-12-31", "2026-12-24", "2026-01-02")) repo.create(JOURNAL, title)
         val inOrder = journalOrder(repo.list())

@@ -450,7 +450,7 @@ private fun PageEditorView(
 
     // A new page starts at its name, and the keyboard's Next goes on to the text.
     LaunchedEffect(pages.open) {
-        when (pages.startsIn) {
+        when (pages.takeStart()) {
             PageField.TITLE -> titleFocus.requestFocus()
             PageField.TEXT -> textFocus.requestFocus()
             null -> Unit

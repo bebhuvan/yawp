@@ -52,8 +52,7 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
     var fromHome = false
         private set
     /** Where the cursor goes when the open page is shown; nowhere when it was opened to be read. */
-    var startsIn: PageField? = null
-        private set
+    private var startsIn: PageField? = null
     var title by mutableStateOf("")
 
     /** The open page's folder. */
@@ -108,6 +107,9 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
         present(OpenPage(coordinator.pagesRepository(), null, shownFolder), "", home = false)
         folder = shownFolder
     }
+
+    /** Where to put the cursor, told once: turning the phone must not move it back there. */
+    fun takeStart(): PageField? = startsIn.also { startsIn = null }
 
     fun openToday() {
         val today = LocalDate.now()
@@ -288,8 +290,7 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
         spokenTarget = SpokenTarget(from, to, text.text.substring(from, to))
         return { outcome ->
             // Left and opened again meanwhile, it is the same page; the words then go to its end.
-            val file = page.entry?.id
-            if (open === page || (file != null && open?.entry?.id == file)) speak(outcome) else speakLate(page, outcome)
+            if (open?.let(page::isSamePageAs) == true) speak(outcome) else speakLate(page, outcome)
         }
     }
 
