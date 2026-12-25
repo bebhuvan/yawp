@@ -97,43 +97,63 @@ fn custom_models_in(dir: &Path) -> Vec<CustomModel> {
     found
 }
 
-/// One row of `assets.tsv`, compiled into the binary so the app needs no repository.
+/// One row of `assets.tsv`: an archive holding a whole model, or a single file of one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Asset {
-    pub name: String,
-    pub kind: String,
+pub struct AssetFile {
     pub sha256: String,
     pub bytes: u64,
     pub url: String,
 }
 
+/// The rows of `assets.tsv` that share a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asset {
+    pub name: String,
+    pub kind: String,
+    pub files: Vec<AssetFile>,
+}
+
+impl Asset {
+    /// How much there is to download.
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|file| file.bytes).sum()
+    }
+}
+
+/// Compiled into the binary, so the app needs no repository.
 const MANIFEST: &str = include_str!("../../assets.tsv");
 
 /// # Errors
-/// When `name` is not in the manifest, or its row is malformed.
+/// When `name` is not in the manifest, or one of its rows is malformed.
 pub fn asset(name: &str) -> io::Result<Asset> {
-    MANIFEST
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .find(|fields| fields.first() == Some(&name))
-        .map_or_else(
-            || Err(io::Error::other(format!("unknown model '{name}'"))),
-            |fields| match fields.as_slice() {
-                [name, kind, sha256, bytes, url] => Ok(Asset {
-                    name: (*name).to_owned(),
-                    kind: (*kind).to_owned(),
-                    sha256: (*sha256).to_owned(),
-                    bytes: bytes
-                        .parse()
-                        .map_err(|_| io::Error::other(format!("bad size for {name}")))?,
-                    url: (*url).to_owned(),
-                }),
-                _ => Err(io::Error::other(format!(
-                    "malformed manifest row for {name}"
-                ))),
-            },
-        )
+    let mut found: Option<Asset> = None;
+    for line in MANIFEST.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.first() != Some(&name) {
+            continue;
+        }
+        let [_, kind, sha256, bytes, url] = fields.as_slice() else {
+            return Err(io::Error::other(format!(
+                "malformed manifest row for {name}"
+            )));
+        };
+        let file = AssetFile {
+            sha256: (*sha256).to_owned(),
+            bytes: bytes
+                .parse()
+                .map_err(|_| io::Error::other(format!("bad size for {name}")))?,
+            url: (*url).to_owned(),
+        };
+        found
+            .get_or_insert_with(|| Asset {
+                name: name.to_owned(),
+                kind: (*kind).to_owned(),
+                files: Vec::new(),
+            })
+            .files
+            .push(file);
+    }
+    found.ok_or_else(|| io::Error::other(format!("unknown model '{name}'")))
 }
 
 /// # Errors
@@ -210,7 +230,7 @@ pub fn install(
         wanted.push(asset(DETECTOR)?);
     }
     wanted.push(asset(name)?);
-    let total: u64 = wanted.iter().map(|asset| asset.bytes).sum();
+    let total: u64 = wanted.iter().map(Asset::bytes).sum();
     let mut done = 0;
     for asset in &wanted {
         let staging = models.join(format!(".fetch.{}", asset.name));
@@ -232,7 +252,7 @@ pub fn install(
         let cleanup = fs::remove_dir_all(&staging);
         result?;
         cleanup?;
-        done += asset.bytes;
+        done += asset.bytes();
     }
     progress(total, total);
     Ok(())
@@ -272,40 +292,43 @@ fn install_one(
     progress: &mut dyn FnMut(u64),
     cancel: &AtomicBool,
 ) -> io::Result<()> {
-    let file_name = asset
-        .url
-        .rsplit('/')
-        .next()
-        .filter(|name| !name.is_empty() && *name != "..")
-        .ok_or_else(|| io::Error::other(format!("bad URL for {}", asset.name)))?;
-    let download = staging.join(file_name);
-    fetch(&asset.url, &download, progress, cancel)?;
-    if sha256(&download)? != asset.sha256 {
-        return Err(io::Error::other(format!(
-            "{}: the download does not match its recorded checksum and was discarded",
-            asset.name
-        )));
-    }
-    stop_if_cancelled(cancel)?;
-
     let unpacked = staging.join("unpacked");
+    let loose = unpacked.join(&asset.name);
     fs::create_dir(&unpacked)?;
-    let ready = if file_name.contains(".tar.") {
-        run(Command::new("tar")
-            .arg("-xf")
-            .arg(&download)
-            .arg("-C")
-            .arg(&unpacked)
-            .args(["--no-same-owner", "--no-same-permissions"]))?;
-        fs::remove_file(&download)?;
-        refuse_links(&unpacked)?;
-        single_directory(&unpacked)?
-    } else {
-        let dir = unpacked.join(&asset.name);
-        fs::create_dir(&dir)?;
-        fs::rename(&download, dir.join(file_name))?;
-        dir
-    };
+    let mut done = 0;
+    for file in &asset.files {
+        let file_name = file_name(&file.url)
+            .ok_or_else(|| io::Error::other(format!("bad URL for {}", asset.name)))?;
+        let download = staging.join(file_name);
+        fetch(
+            &file.url,
+            &download,
+            &mut |bytes| progress(done + bytes),
+            cancel,
+        )?;
+        if sha256(&download)? != file.sha256 {
+            return Err(io::Error::other(format!(
+                "{}: the download does not match its recorded checksum and was discarded",
+                asset.name
+            )));
+        }
+        stop_if_cancelled(cancel)?;
+        if file_name.contains(".tar.") {
+            run(Command::new("tar")
+                .arg("-xf")
+                .arg(&download)
+                .arg("-C")
+                .arg(&unpacked)
+                .args(["--no-same-owner", "--no-same-permissions"]))?;
+            fs::remove_file(&download)?;
+            refuse_links(&unpacked)?;
+        } else {
+            fs::create_dir_all(&loose)?;
+            fs::rename(&download, loose.join(file_name))?;
+        }
+        done += file.bytes;
+    }
+    let ready = single_directory(&unpacked)?;
     fs::write(ready.join("kind"), format!("{}\n", asset.kind))?;
     stop_if_cancelled(cancel)?;
     let dest = models.join(&asset.name);
@@ -320,6 +343,13 @@ fn install_one(
             eprintln!("yawp: could not restore the previous {}: {e}", asset.name);
         }
     })
+}
+
+/// The last part of `url`, if it can be a file's name.
+fn file_name(url: &str) -> Option<&str> {
+    url.rsplit('/')
+        .next()
+        .filter(|name| !matches!(*name, "" | "." | "..") && !name.contains(['?', '#']))
 }
 
 /// Downloads with `curl`, HTTPS only even across redirects, giving up on a
@@ -484,13 +514,59 @@ mod tests {
         for model in MODELS {
             let asset = asset(model.name)?;
             assert_eq!(asset.kind, "parakeet");
-            assert_eq!(asset.sha256.len(), 64);
-            assert!(asset.url.starts_with("https://"));
-            assert!(asset.bytes > 0);
+            for file in &asset.files {
+                assert_eq!(file.sha256.len(), 64);
+                assert!(file.url.starts_with("https://"));
+                assert!(file.bytes > 0);
+            }
         }
         assert_eq!(asset(DETECTOR)?.kind, "vad");
         assert!(asset("nonexistent").is_err());
         Ok(())
+    }
+
+    /// The engine's project replaces its release archives in place, which made every new
+    /// install of these two fail its checksum. A commit's files cannot change.
+    #[test]
+    fn models_pinned_file_by_file_name_a_commit_and_hold_all_the_engine_needs() -> io::Result<()> {
+        for name in ["parakeet-v2", "parakeet-v3"] {
+            let asset = asset(name)?;
+            let names: Vec<_> = asset
+                .files
+                .iter()
+                .filter_map(|file| file_name(&file.url))
+                .collect();
+            for needed in [
+                "encoder.int8.onnx",
+                "decoder.int8.onnx",
+                "joiner.int8.onnx",
+                "tokens.txt",
+            ] {
+                assert!(names.contains(&needed), "{name} lacks {needed}");
+            }
+            for file in &asset.files {
+                let commit = file
+                    .url
+                    .split_once("/resolve/")
+                    .and_then(|(_, rest)| rest.split_once('/'))
+                    .map(|(commit, _)| commit);
+                assert!(
+                    commit
+                        .is_some_and(|c| c.len() == 40 && c.chars().all(|c| c.is_ascii_hexdigit())),
+                    "{}",
+                    file.url
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_url_gives_a_plain_file_name_or_nothing() {
+        assert_eq!(file_name("https://a.b/c/tokens.txt"), Some("tokens.txt"));
+        for bad in ["https://a.b/c/", "https://a.b/..", "https://a.b/x?y=/z?"] {
+            assert_eq!(file_name(bad), None, "{bad}");
+        }
     }
 
     #[test]

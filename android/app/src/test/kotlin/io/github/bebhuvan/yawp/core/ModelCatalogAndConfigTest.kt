@@ -30,18 +30,32 @@ class ModelCatalogAndConfigTest {
             val asset = ModelCatalog.asset(model.name)
             assertNotNull(asset)
             assertEquals("parakeet", asset!!.kind)
-            assertEquals(64, asset.sha256.length)
-            assertTrue(asset.url.startsWith("https://"))
-            assertTrue(asset.bytes > 0L)
+            for (file in asset.files) {
+                assertEquals(64, file.sha256.length)
+                assertTrue(file.url.startsWith("https://"))
+                assertTrue(file.bytes > 0L)
+            }
         }
         val vad = ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)
         assertNotNull(vad)
         assertEquals("vad", vad!!.kind)
 
-        val v3 = ModelCatalog.asset("parakeet-v3")!!
-        assertEquals("a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1", v3.sha256)
-        assertEquals(488_251_891L, v3.bytes)
         assertTrue(ModelCatalog.findCurated("parakeet-110m")!!.summary.contains("2.7 %"))
+    }
+
+    /** The phone and the desktop install the same files: `assets.tsv` is the one both follow. */
+    @Test
+    fun theCatalogMatchesTheDesktopManifest() {
+        val manifest = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "assets.tsv") }
+            .first { it.isFile }
+            .readLines()
+            .filterNot { it.startsWith("#") }
+            .map { it.split("\t") }
+            .groupBy({ it[0] }, { PinnedFile(it[2], it[3].toLong(), it[4]) })
+        for (asset in ModelCatalog.ASSETS.values) {
+            assertEquals(manifest[asset.name], asset.files)
+        }
     }
 
     @Test

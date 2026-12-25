@@ -14,13 +14,21 @@ data class CuratedModel(
     val isRecommended: Boolean = false,
 )
 
-data class PinnedAsset(
-    val name: String,
-    val kind: String,
+/** One download: an archive holding a whole model, or a single file of one. */
+data class PinnedFile(
     val sha256: String,
     val bytes: Long,
     val url: String,
 )
+
+/** A model as `assets.tsv` pins it: one archive, or its files one by one. */
+data class PinnedAsset(
+    val name: String,
+    val kind: String,
+    val files: List<PinnedFile>,
+) {
+    val bytes: Long get() = files.sumOf { it.bytes }
+}
 
 data class CustomModel(
     val name: String,
@@ -177,30 +185,86 @@ object ModelCatalog {
         PinnedAsset(
             name = "parakeet-110m",
             kind = "parakeet",
-            sha256 = "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
-            bytes = 108_035_095L,
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
+            files = listOf(
+                PinnedFile(
+                    sha256 = "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
+                    bytes = 108_035_095L,
+                    url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
+                ),
+            ),
         ),
         PinnedAsset(
             name = "parakeet-v2",
             kind = "parakeet",
-            sha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
-            bytes = 482_440_461L,
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+            files = listOf(
+                PinnedFile(
+                    sha256 = "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b",
+                    bytes = 652_282_309L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/encoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+                    bytes = 7_257_753L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/decoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+                    bytes = 1_739_080L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/joiner.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+                    bytes = 9_384L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/tokens.txt",
+                ),
+                PinnedFile(
+                    sha256 = "4843729c2dda1634a44fbca7be2d01dc69c4c1ccc7cbd76d9c72435a236cb513",
+                    bytes = 4_736L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/README.md",
+                ),
+            ),
         ),
         PinnedAsset(
             name = "parakeet-v3",
             kind = "parakeet",
-            sha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
-            bytes = 488_251_891L,
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+            files = listOf(
+                PinnedFile(
+                    sha256 = "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479",
+                    bytes = 652_282_294L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/encoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+                    bytes = 11_845_274L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/decoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+                    bytes = 6_355_277L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+                    bytes = 93_939L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt",
+                ),
+                PinnedFile(
+                    sha256 = "701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119",
+                    bytes = 4_905L,
+                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/README.md",
+                ),
+            ),
         ),
         PinnedAsset(
             name = DETECTOR_NAME,
             kind = "vad",
-            sha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
-            bytes = 643_854L,
-            url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+            files = listOf(
+                PinnedFile(
+                    sha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+                    bytes = 643_854L,
+                    url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+                ),
+            ),
         ),
     ).associateBy { it.name }
 

@@ -2,6 +2,7 @@ package io.github.bebhuvan.yawp.data
 
 import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.core.PinnedAsset
+import io.github.bebhuvan.yawp.core.PinnedFile
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
@@ -68,9 +69,13 @@ class ModelInstallerTest {
         val goodAsset = PinnedAsset(
             name = "custom-ok",
             kind = "parakeet",
-            sha256 = goodSha,
-            bytes = archiveBytes.size.toLong(),
-            url = "https://example.com/custom-ok.tar.bz2",
+            files = listOf(
+                PinnedFile(
+                    sha256 = goodSha,
+                    bytes = archiveBytes.size.toLong(),
+                    url = "https://example.com/custom-ok.tar.bz2",
+                ),
+            ),
         )
         val staging = File(modelsDir, ".fetch.custom-ok").apply { mkdirs() }
         val phases = LinkedHashSet<InstallPhase>()
@@ -93,7 +98,7 @@ class ModelInstallerTest {
         // Wrong checksum must throw and discard
         val badAsset = goodAsset.copy(
             name = "custom-bad",
-            sha256 = "0".repeat(64),
+            files = goodAsset.files.map { it.copy(sha256 = "0".repeat(64)) },
         )
         val badStaging = File(modelsDir, ".fetch.custom-bad").apply { mkdirs() }
         var failed = false
@@ -106,6 +111,50 @@ class ModelInstallerTest {
         }
         assertTrue(failed)
         assertFalse(ModelCatalog.isInstalled(modelsDir, "custom-bad"))
+    }
+
+    @Test
+    fun aModelPinnedFileByFileArrivesWholeOrNotAtAll() {
+        val modelsDir = temp.newFolder("by-file")
+        val contents = mapOf("encoder.int8.onnx" to "enc", "tokens.txt" to "a 0\n")
+        val progress = ArrayList<Long>()
+        val installer = ModelInstaller(
+            modelsDir = modelsDir,
+            transport = object : DownloadTransport {
+                override fun download(
+                    url: String,
+                    destination: File,
+                    onBytes: (Long) -> Unit,
+                    cancel: AtomicBoolean,
+                ) {
+                    destination.writeText(contents.getValue(url.substringAfterLast('/')))
+                    onBytes(destination.length())
+                }
+            },
+        )
+        val asset = PinnedAsset(
+            name = "by-file",
+            kind = "parakeet",
+            files = contents.map { (name, text) ->
+                val file = File(temp.root, name).apply { writeText(text) }
+                PinnedFile(ModelInstaller.sha256(file), file.length(), "https://example.com/abc/$name")
+            },
+        )
+        assertEquals(7L, asset.bytes)
+
+        // The last file is not the one pinned, so none of the model is installed.
+        val tampered = asset.copy(files = asset.files.dropLast(1) + asset.files.last().copy(sha256 = "0".repeat(64)))
+        val refused = File(modelsDir, ".fetch.refused").apply { mkdirs() }
+        assertThrows(IOException::class.java) {
+            installer.installOne(tampered, refused, {}, AtomicBoolean(false))
+        }
+        assertFalse(ModelCatalog.isInstalled(modelsDir, "by-file"))
+
+        val staging = File(modelsDir, ".fetch.by-file").apply { mkdirs() }
+        installer.installOne(asset, staging, { progress.add(it) }, AtomicBoolean(false))
+        assertTrue(ModelCatalog.isInstalled(modelsDir, "by-file"))
+        assertEquals("enc", File(modelsDir, "by-file/encoder.int8.onnx").readText())
+        assertEquals(listOf(3L, 7L), progress)
     }
 
     @Test
@@ -130,7 +179,7 @@ class ModelInstallerTest {
             installer.install(ModelCatalog.DETECTOR_NAME, AtomicBoolean(false))
         }
         assertTrue(refused.message!!.contains("SHA-256"))
-        assertEquals(listOf(ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)!!.url), asked)
+        assertEquals(ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)!!.files.map { it.url }, asked)
         assertTrue(ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)!!.bytes < 1_000_000L)
         assertFalse(ModelCatalog.isInstalled(modelsDir, ModelCatalog.DETECTOR_NAME))
     }

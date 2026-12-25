@@ -194,43 +194,45 @@ class ModelInstaller(
         cancel: AtomicBoolean,
         onPhaseProgress: (phase: InstallPhase, doneBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
     ) {
-        val fileName = asset.url.substringAfterLast('/')
-            .takeIf { it.isNotEmpty() && it != ".." }
-            ?: throw IOException("Invalid URL for ${asset.name}")
-        val downloaded = File(staging, fileName)
-        transport.download(asset.url, downloaded, onBytes, cancel)
-        checkCancelled(cancel)
-
-        val archiveBytes = downloaded.length().coerceAtLeast(1L)
-        onPhaseProgress(InstallPhase.VERIFYING, 0L, archiveBytes)
-        val actualSha = sha256(downloaded, cancel) { hashed ->
-            onPhaseProgress(InstallPhase.VERIFYING, hashed, archiveBytes)
-        }
-        if (!actualSha.equals(asset.sha256, ignoreCase = true)) {
-            downloaded.delete()
-            throw IOException(
-                "${asset.name}: download does not match its recorded SHA-256 and was discarded",
-            )
-        }
-        checkCancelled(cancel)
-
         val unpacked = File(staging, "unpacked")
         if (!unpacked.mkdirs()) throw IOException("Cannot create unpack directory")
+        val loose = File(unpacked, asset.name)
+        var doneBytes = 0L
+        for (file in asset.files) {
+            val fileName = file.url.substringAfterLast('/')
+                .takeIf { it.isNotEmpty() && it != "." && it != ".." }
+                ?: throw IOException("Invalid URL for ${asset.name}")
+            val downloaded = File(staging, fileName)
+            val before = doneBytes
+            transport.download(file.url, downloaded, { onBytes(before + it) }, cancel)
+            checkCancelled(cancel)
 
-        val readyDir = if (fileName.contains(".tar.")) {
-            onPhaseProgress(InstallPhase.UNPACKING, 0L, archiveBytes)
-            extractTarBz2Safely(downloaded, unpacked, cancel) { compressedRead ->
-                onPhaseProgress(InstallPhase.UNPACKING, compressedRead, archiveBytes)
+            val fileBytes = downloaded.length().coerceAtLeast(1L)
+            onPhaseProgress(InstallPhase.VERIFYING, 0L, fileBytes)
+            val actualSha = sha256(downloaded, cancel) { hashed ->
+                onPhaseProgress(InstallPhase.VERIFYING, hashed, fileBytes)
             }
-            downloaded.delete()
-            singleDirectory(unpacked)
-        } else {
-            val dir = File(unpacked, asset.name)
-            if (!dir.mkdirs()) throw IOException("Cannot create ${dir.name}")
-            val dest = File(dir, fileName)
-            AtomicFileOps.moveReplacing(downloaded, dest)
-            dir
+            if (!actualSha.equals(file.sha256, ignoreCase = true)) {
+                downloaded.delete()
+                throw IOException(
+                    "${asset.name}: download does not match its recorded SHA-256 and was discarded",
+                )
+            }
+            checkCancelled(cancel)
+
+            if (fileName.contains(".tar.")) {
+                onPhaseProgress(InstallPhase.UNPACKING, 0L, fileBytes)
+                extractTarBz2Safely(downloaded, unpacked, cancel) { compressedRead ->
+                    onPhaseProgress(InstallPhase.UNPACKING, compressedRead, fileBytes)
+                }
+                downloaded.delete()
+            } else {
+                if (!loose.isDirectory && !loose.mkdirs()) throw IOException("Cannot create ${loose.name}")
+                AtomicFileOps.moveReplacing(downloaded, File(loose, fileName))
+            }
+            doneBytes += file.bytes
         }
+        val readyDir = singleDirectory(unpacked)
 
         // Write `kind` last so presence of `kind` means the whole verified directory arrived.
         File(readyDir, "kind").writeText("${asset.kind}\n", Charsets.UTF_8)

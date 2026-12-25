@@ -1019,3 +1019,21 @@ button that looked like any other folder and was missing until the first entry e
 - **Looking at today and leaving keeps no file.** A name yawp gave is no reason to make one; D62 already said so of
   "Untitled".
 - Rejected: a calendar, and a Journal button on Home. Home already shows each entry, and one place to look is enough.
+
+## D65. Parakeet Accurate and Multilingual are fetched file by file, from a fixed commit (amends D5, D23)
+
+On 2026-12-24 the engine's project replaced its release archives of both models in place. The checksums in `assets.tsv`
+no longer matched, so every new install of either would have been refused, in the released app too. It had happened to
+`parakeet-v3` before, and a new checksum only repairs it until the next time.
+
+- **The files now come from the project's own Hugging Face repositories, at an address that names a commit**, whose
+  contents cannot change. Each file has its own row and checksum in `assets.tsv`; the rows with one name make one model.
+- **They are the files yawp was measured with**, not the replacements: their published checksums equal those of the
+  copies installed on the development laptop.
+- A model still arrives whole or not at all: `kind` is written only after its last file is verified.
+- The download is larger (661 MB instead of 482 MB for Accurate), because single files are not compressed. Unpacking,
+  slow on a phone, is gone.
+- A test on Android compares its catalogue with `assets.tsv`, so the two apps cannot drift apart.
+
+`parakeet-110m` and the voice detector stay on GitHub: their files there have not changed since they were pinned.
+Rejected: a copy of the models in yawp's own releases, which would be ours to keep and to license-check for good.

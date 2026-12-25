@@ -659,7 +659,7 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
 
 /// The model's size with a download glyph; ink for the recommended model only.
 fn download_button(model: &models::Model) -> gtk::Button {
-    let bytes = models::asset(model.name).map_or(0, |asset| asset.bytes);
+    let bytes = models::asset(model.name).map_or(0, |asset| asset.bytes());
     let download = gtk::Button::builder()
         .child(
             &adw::ButtonContent::builder()
