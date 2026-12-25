@@ -32,6 +32,8 @@ class SeamsTest {
         assertEquals("met Asha |and left", mended("met Asha. ", "and left", "met asha and"))
         assertEquals("we met |Asha there", mended("we met ", "Asha there", "met Asha there"))
         assertEquals("un |été chaud", mended("un ", "Été chaud", "un été"))
+        assertEquals("I asked |NASA about it", mended("I asked ", "NASA about it", "asked nasa about"))
+        assertEquals("please tell |us that", mended("please tell. ", "us that", "tell US that"))
     }
 
     @Test

@@ -13,8 +13,8 @@ object Seams {
 
     /** Whether one side says that a sentence ends here and the other that it goes on. */
     fun looksWrong(before: CharSequence, after: CharSequence): Boolean {
-        val last = words(before).lastOrNull() ?: return false
-        val first = words(after).firstOrNull() ?: return false
+        val last = lastWord(before) ?: return false
+        val first = firstWord(after) ?: return false
         val letter = first.firstOrNull { it.isLetter() } ?: return false
         return when {
             letter.isLowerCase() -> endsSentence(last)
@@ -29,9 +29,9 @@ object Seams {
      */
     fun mend(before: String, after: String, heard: String): Pair<String, String> {
         val unchanged = before to after
-        val last = words(before).lastOrNull() ?: return unchanged
-        val first = words(after).firstOrNull() ?: return unchanged
-        val (heardLast, heardFirst) = words(heard).zipWithNext()
+        val last = lastWord(before) ?: return unchanged
+        val first = firstWord(after) ?: return unchanged
+        val (heardLast, heardFirst) = heard.trim().split(space).zipWithNext()
             .firstOrNull { (a, b) -> sameWord(a, last) && sameWord(b, first) } ?: return unchanged
         val kept = before.trimEnd().length - last.length
         val start = after.length - after.trimStart().length
@@ -40,11 +40,17 @@ object Seams {
             after.replaceRange(start, start + first.length, withFirstLetterOf(first, heardFirst))
     }
 
-    /** [text] up to its last word, which a later mend may still change. */
-    fun withoutLastWord(text: String): String =
-        text.take(text.trimEnd().length - (words(text).lastOrNull()?.length ?: 0))
+    /** [text] with [word] in place of its last one. */
+    fun withLastWord(text: String, word: String): String = withoutLastWord(text) + word + " "
 
-    private fun words(text: CharSequence): List<String> = text.trim().split(space).filter { it.isNotEmpty() }
+    /** [text] up to its last word, which a later mend may still change. */
+    fun withoutLastWord(text: String): String = text.trimEnd().dropLastWhile { !it.isWhitespace() }
+
+    fun lastWord(text: CharSequence): String? =
+        text.trimEnd().takeLastWhile { !it.isWhitespace() }.toString().ifEmpty { null }
+
+    private fun firstWord(text: CharSequence): String? =
+        text.trimStart().takeWhile { !it.isWhitespace() }.toString().ifEmpty { null }
 
     private fun endsSentence(word: String): Boolean =
         word.trimEnd('"', '\'', '”', '’', ')').lastOrNull() in setOf('.', '?', '!')
@@ -57,10 +63,14 @@ object Seams {
         return letters.isNotEmpty() && letters.equals(b.filter { it.isLetterOrDigit() }, ignoreCase = true)
     }
 
-    /** [word], with its first letter as large or small as that of [model], the same word. */
+    /**
+     * [word], with its first letter as large or small as that of [model], the same word. A word
+     * whose other letters differ in size, such as NASA and nasa, is left as it is.
+     */
     private fun withFirstLetterOf(word: String, model: String): String {
         val at = word.indexOfFirst { it.isLetter() }
         val letter = model.firstOrNull { it.isLetter() }
-        return if (at < 0 || letter == null) word else word.replaceRange(at, at + 1, letter.toString())
+        val sameRest = word.filter { it.isLetter() }.drop(1) == model.filter { it.isLetter() }.drop(1)
+        return if (at < 0 || letter == null || !sameRest) word else word.replaceRange(at, at + 1, letter.toString())
     }
 }

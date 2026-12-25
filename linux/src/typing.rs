@@ -454,7 +454,8 @@ fn output(tool: &str, args: &[&str]) -> io::Result<Vec<u8>> {
     output_with_timeout(tool, args, SAVE_TIMEOUT, MAX_SAVED)
 }
 
-fn output_with_timeout(
+/// What a tool prints, stopping it if it hangs.
+pub fn output_with_timeout(
     tool: &str,
     args: &[&str],
     timeout: Duration,

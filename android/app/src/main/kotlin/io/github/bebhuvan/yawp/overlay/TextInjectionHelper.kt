@@ -51,6 +51,7 @@ object TextInjectionHelper {
 
 /** What a field says about the text it reports. */
 internal data class ReportedText(
+    val packageName: String?,
     val text: String,
     val showingHint: Boolean,
     val selectionStart: Int,
@@ -61,12 +62,14 @@ internal data class ReportedText(
 
 /**
  * Whether the text is only the grey hint of an empty field. WhatsApp reports its "Message" as text and does not mark
- * it as a hint. But no cursor can be in it or move through it, as it can in text somebody wrote. A longer text is
- * never taken for a hint, because taking it for one replaces it.
+ * it as a hint. But no cursor can be in it or move through it, as it can in text somebody wrote. This is trusted only
+ * in WhatsApp, and never for a longer text: another app's field might hold real words and say the same, and taking
+ * them for a hint would replace them.
  */
 internal fun isHint(field: ReportedText): Boolean = field.showingHint ||
     (
-        field.text.length <= LONGEST_HINT &&
+        field.packageName in UNMARKED_HINTS &&
+            field.text.length <= LONGEST_HINT &&
             '\n' !in field.text &&
             field.selectionStart < 0 &&
             field.selectionEnd < 0 &&
@@ -76,18 +79,30 @@ internal fun isHint(field: ReportedText): Boolean = field.showingHint ||
 
 private const val LONGEST_HINT = 40
 
+/** WhatsApp and WhatsApp Business. */
+private val UNMARKED_HINTS = setOf("com.whatsapp", "com.whatsapp.w4b")
+
 /**
- * The first of [root] and everything inside it that is [wanted], nearest to the root first. Gives up after [limit], so
- * that an app with an endless page cannot hold up the phone.
+ * The first thing inside [root] that is [wanted], nearest to the root first. [children] are fetched one at a time, as
+ * each may be a call into another app, and [mayGoOn] is asked before each: a huge page or a slow app must not hold up
+ * the phone.
  */
-internal fun <T : Any> firstInside(root: T, limit: Int, children: (T) -> List<T>, wanted: (T) -> Boolean): T? {
+internal fun <T : Any> firstInside(
+    root: T,
+    children: (T) -> Sequence<T>,
+    mayGoOn: () -> Boolean,
+    wanted: (T) -> Boolean,
+): T? {
     val waiting = ArrayDeque(listOf(root))
-    repeat(limit) {
-        val next = waiting.removeFirstOrNull() ?: return null
-        if (wanted(next)) return next
-        waiting += children(next)
+    while (true) {
+        val inside = children(waiting.removeFirstOrNull() ?: return null).iterator()
+        while (mayGoOn() && inside.hasNext()) {
+            val next = inside.next()
+            if (wanted(next)) return next
+            waiting += next
+        }
+        if (!mayGoOn()) return null
     }
-    return null
 }
 
 /** Which text field has the cursor, as far as Android lets another app tell. */

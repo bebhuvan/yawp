@@ -1287,7 +1287,27 @@ Rejected:
 
 - **Making common words small after no stop.** Often the capital was right and the stop was missing: with `parakeet-v2`
   it mended 2 capitals and broke 18.
-- **Listening across every join.** With `parakeet-v2` 173 joins were right instead of 171, for about four times the work.
+- **Listening across every join.** In a trial with `parakeet-v2` and 5 s on each side everywhere, the end included, 173
+  joins were right instead of 171, for about four times the work. (The table's 168 is the finished code, which hears less
+  after a join.)
 - **5 s on each side at the end as well.** Two more joins right with `parakeet-110m`, for up to 0.1 s more waiting.
 - **Not listening at all once the user has stopped.** No extra wait, but 151 right with `parakeet-110m`, and in a short
   dictation the last join is often the only one.
+
+## D84. The review before 1.1.1: what was changed (amends D80 to D83)
+
+A review with fresh eyes read the changes since 1.1.0. It found nothing of high severity. Changed after it:
+
+- **D80:** a fault of the microphone that was left no longer ends the recording that goes on without it. The user is
+  also told when the silent microphone is itself the default, or the default cannot be opened. Asking for the default's
+  name has a limit of 2 s, as Stop waits behind it.
+- **D81:** unmarked hints are looked for only in WhatsApp, the only app where one was seen. A field elsewhere could say
+  the same of real words, and these would be replaced.
+- **D82:** the search inside a page stops after 0.3 s instead of 1000 parts, and parts are fetched one by one. The
+  privacy text now says that yawp may look through the page around a field; it still keeps and sends nothing of it.
+- **D83:** a word such as NASA keeps its capitals when it was heard as "nasa" across a join. A full stop that was taken
+  away comes back if the next word turns out to be another. If listening across a join fails, the join is left as it was
+  and the dictation goes on. The table in D83 was measured before these changes, which can move it slightly.
+
+Left as it is: with the same word several times around a join ("no, no. No it was"), the wrong pair may be compared, and
+the join then stays wrong. No word is lost.

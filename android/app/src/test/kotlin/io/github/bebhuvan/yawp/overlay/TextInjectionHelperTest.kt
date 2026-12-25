@@ -37,21 +37,32 @@ class TextInjectionHelperTest {
     fun theFieldWithTheCursorIsFoundInsideThePageAroundIt() {
         // As X's reply screen is built: the page is named, and the field is somewhere inside it.
         val inside = mapOf("page" to listOf("post", "reply"), "reply" to listOf("other field", "field"))
-        fun find(wanted: String, limit: Int = 10) =
-            firstInside("page", limit, children = { inside[it].orEmpty() }, wanted = { it == wanted })
+        var fetched = 0
+        fun find(wanted: String, limit: Int = 10): String? {
+            fetched = 0
+            return firstInside(
+                root = "page",
+                children = { part -> inside[part].orEmpty().asSequence().onEach { fetched++ } },
+                mayGoOn = { fetched < limit },
+                wanted = { it == wanted },
+            )
+        }
 
         assertEquals("field", find("field"))
-        assertEquals("page", find("page"))
         assertEquals(null, find("nothing like it"))
-        // The field is the fifth looked at.
-        assertEquals("field", find("field", limit = 5))
-        assertEquals(null, find("field", limit = 4))
+        // The field is the fourth part fetched, and nothing is fetched past the limit.
+        assertEquals("field", find("field", limit = 4))
+        assertEquals(null, find("field", limit = 3))
+        assertEquals(3, fetched)
+        assertEquals(null, find("field", limit = 1))
+        assertEquals(1, fetched)
     }
 
     @Test
     fun aHintTheAppDoesNotMarkIsNotText() {
         // As WhatsApp's empty message box describes itself on Android 16.
         val empty = ReportedText(
+            packageName = "com.whatsapp",
             text = "Message",
             showingHint = false,
             selectionStart = -1,
@@ -61,6 +72,10 @@ class TextInjectionHelperTest {
         )
         assertTrue(isHint(empty))
         assertTrue(isHint(empty.copy(showingHint = true, selectionStart = 0, selectionEnd = 0)))
+
+        // Another app's field may say all this and hold real words.
+        assertFalse(isHint(empty.copy(packageName = "org.example.notes")))
+        assertFalse(isHint(empty.copy(packageName = null)))
 
         // Any sign that a cursor can be in the text means somebody wrote it.
         assertFalse(isHint(empty.copy(selectionStart = 7, selectionEnd = 7)))

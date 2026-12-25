@@ -56,6 +56,26 @@ class JoinedPhrasesTest {
     }
 
     @Test
+    fun aStopTakenAwayComesBackWhenTheNextWordTurnsOutDifferent() {
+        val phrases = JoinedPhrases()
+        val passages = arrayOf(9 to "It is late.", 11 to "we", 16 to "When we go home")
+        assertEquals(1, phrases.withSeams("is late we", *passages))
+        assertEquals("It is late. When we go home", phrases.text)
+    }
+
+    @Test
+    fun aSeamThatCannotBeHeardCostsNoWords() {
+        val phrases = JoinedPhrases()
+        for ((end, words) in listOf(9 to "The kettle is.", 18 to "very hot")) {
+            val passage = phrases.openFrom to end * second
+            phrases.decode(listOf(end * second - LivePhrasePlanner.MARGIN_SAMPLES), 100 * second, silent) { from, to ->
+                if (from to to == passage) words else throw IOException("across")
+            }
+        }
+        assertEquals("The kettle is. very hot", phrases.text)
+    }
+
+    @Test
     fun aSeamWhoseSidesAgreeCostsNothing() {
         val phrases = JoinedPhrases()
         assertEquals(0, phrases.withSeams("wrong", 9 to "It is hot.", 18 to "Pour it."))

@@ -122,11 +122,19 @@ struct OpenMic {
     /// Dropping it closes the microphone.
     microphone: Microphone,
     note: bool,
-    /// Set once it gives any sound.
-    heard: Arc<AtomicBool>,
+    state: Arc<MicrophoneState>,
     /// When to stop waiting for sound; `None` once that is settled, and for the
     /// default microphone, which has nothing to give way to.
     give_up: Option<Instant>,
+}
+
+/// What the thread of an open microphone shares with the others.
+#[derive(Debug, Default)]
+struct MicrophoneState {
+    /// It has given some sound.
+    heard: AtomicBool,
+    /// Another one took its place, so its faults no longer matter.
+    replaced: AtomicBool,
 }
 
 impl OpenMic {
@@ -168,7 +176,7 @@ enum Job {
     Begin(u64, Sender<Result<(), String>>),
     Audio(Vec<f32>),
     /// The microphone failed mid-recording; the dictation cannot be trusted.
-    Fault(String),
+    Fault(String, Arc<MicrophoneState>),
     /// Finish the dictation and send back its text, length in samples and model.
     End(Sender<Result<(String, usize, String), String>>),
     Abort,
@@ -649,14 +657,14 @@ fn carry_out(
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
             match listen(chosen.as_deref(), control) {
-                Ok((stream, heard)) => {
+                Ok((stream, state)) => {
                     control.for_page.store(false, Ordering::Release);
                     let name = stream.name.clone();
                     *microphone = Some(OpenMic {
                         number,
                         microphone: stream,
                         note,
-                        heard,
+                        state,
                         give_up: name.is_some().then(|| Instant::now() + SILENT_MICROPHONE),
                     });
                     // First, as the app forgets the last microphone's name when it hears this.
@@ -698,65 +706,75 @@ fn carry_out(
     }
 }
 
-/// Opens a microphone and feeds the transcriber from it. Also gives what is set
-/// once the microphone gives any sound.
+/// Opens a microphone and feeds the transcriber from it.
 fn listen(
     chosen: Option<&str>,
     control: &Control,
-) -> Result<(Microphone, Arc<AtomicBool>), cpal::Error> {
+) -> Result<(Microphone, Arc<MicrophoneState>), cpal::Error> {
     let audio = control.jobs.clone();
     let faults = control.jobs.clone();
     let levels = control.events.clone();
-    let heard = Arc::<AtomicBool>::default();
-    let first_sound = Arc::clone(&heard);
+    let state = Arc::<MicrophoneState>::default();
+    let (hearing, failing) = (Arc::clone(&state), Arc::clone(&state));
     let microphone = capture::start(
         chosen,
         move |piece| {
             let level = loudness(piece);
             if level.is_some() {
-                first_sound.store(true, Ordering::Release);
+                hearing.heard.store(true, Ordering::Release);
             }
             emit(&levels, Event::Level(level));
             drop(audio.send(Job::Audio(piece.to_vec())));
         },
-        move |message| drop(faults.send(Job::Fault(message))),
+        move |message| drop(faults.send(Job::Fault(message, Arc::clone(&failing)))),
     )?;
-    Ok((microphone, heard))
+    Ok((microphone, state))
 }
 
 /// Goes on with the default microphone when the chosen one has given no sound at
 /// all, as earbuds do when their Bluetooth link breaks. The recording goes on.
+/// Either way the user is told: nobody should talk to a microphone that is deaf.
 fn leave_if_silent(
     open: &mut OpenMic,
     control: &Control,
     default_name: impl FnOnce() -> Option<String>,
-    listen: impl FnOnce(Option<&str>) -> Result<(Microphone, Arc<AtomicBool>), cpal::Error>,
+    listen: impl FnOnce(Option<&str>) -> Result<(Microphone, Arc<MicrophoneState>), cpal::Error>,
 ) {
     open.give_up = None;
-    if open.heard.load(Ordering::Acquire) {
+    if open.state.heard.load(Ordering::Acquire) {
         return;
     }
+    let tell = |message| emit(&control.events, Event::Notice(message));
     let silent = open.microphone.name.clone();
     let instead = default_name();
-    if instead == silent {
+    let same = instead == silent;
+    let silent = silent.unwrap_or_else(|| "The microphone".into());
+    if same {
+        tell(format!(
+            "{silent} gives no sound, and it is also the system's default. Choose another microphone in Preferences."
+        ));
         return;
     }
-    let silent = silent.unwrap_or_else(|| "The microphone".into());
+    // Before the other is opened, as this one may fail in the meantime.
+    open.state.replaced.store(true, Ordering::Release);
     match listen(None) {
-        Ok((microphone, heard)) => {
+        Ok((microphone, state)) => {
             open.microphone = microphone;
-            open.heard = heard;
+            open.state = state;
             eprintln!("yawp: microphone '{silent}' gives no sound; using the default");
             let through = instead.as_deref().unwrap_or("the default microphone");
-            emit(
-                &control.events,
-                Event::Notice(format!(
-                    "{silent} gives no sound, so yawp now listens through {through}. Please say it again."
-                )),
-            );
+            tell(format!(
+                "{silent} gives no sound, so yawp now listens through {through}. Please say it again."
+            ));
             name_microphone(instead, &control.events);
         }
-        Err(e) => eprintln!("yawp: microphone '{silent}' gives no sound, nor the default: {e}"),
+        Err(e) => {
+            open.state.replaced.store(false, Ordering::Release);
+            eprintln!("yawp: microphone '{silent}' gives no sound; the default failed: {e}");
+            tell(format!(
+                "{silent} gives no sound, and the default microphone could not be opened ({e})"
+            ));
+        }
     }
 }
 
@@ -1097,8 +1115,10 @@ impl<'a> Transcriber<'a> {
                 self.wake();
             }
             Job::Audio(piece) => self.hear(&piece),
-            Job::Fault(message) => {
-                if self.live.is_some() && self.fault.is_none() {
+            Job::Fault(message, microphone) => {
+                if microphone.replaced.load(Ordering::Acquire) {
+                    eprintln!("yawp: the microphone that was left failed: {message}");
+                } else if self.live.is_some() && self.fault.is_none() {
                     self.fault = Some(format!("microphone failed while recording: {message}"));
                     self.stop_recording();
                 }
@@ -1530,7 +1550,7 @@ mod tests {
 
         transcriber.handle(Job::Begin(1, std::sync::mpsc::channel().0));
         transcriber.handle(Job::Audio(audio));
-        transcriber.handle(Job::Fault("device gone".into()));
+        transcriber.handle(Job::Fault("device gone".into(), Arc::default()));
         let Err(failure) = transcriber.end() else {
             return Err("a faulted dictation must fail".into());
         };
@@ -1669,7 +1689,7 @@ mod tests {
             number: 2,
             microphone: Microphone::closed(),
             note: false,
-            heard: Arc::default(),
+            state: Arc::default(),
             give_up: None,
         });
         serve(Order::StopRecording(1), &mut open, &control);
@@ -1683,11 +1703,13 @@ mod tests {
     fn a_chosen_microphone_that_gives_no_sound_gives_way_to_the_default() {
         use std::{
             cell::Cell,
-            sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
+            sync::{Arc, Mutex, atomic::Ordering, mpsc},
             time::Instant,
         };
 
-        use super::{Control, Event, OpenMic, capture::Microphone, leave_if_silent};
+        use super::{
+            Control, Event, MicrophoneState, OpenMic, capture::Microphone, leave_if_silent,
+        };
 
         let (jobs, _inbox) = mpsc::channel();
         let (deliveries, _delivered) = mpsc::channel();
@@ -1701,19 +1723,29 @@ mod tests {
             for_page: Arc::default(),
             recordings: Cell::new(1),
         };
-        // What was heard, the default's name, and whether the default takes over.
-        for (heard, default, switches) in [
-            (false, "Laptop", true),
-            (true, "Laptop", false),
-            (false, "Earbuds", false),
+        // What was heard, the default's name, whether it opens, whether it takes
+        // over, and what the user is told.
+        for (heard, default, opens, switches, notice) in [
+            (false, "Laptop", true, true, Some("through Laptop")),
+            (true, "Laptop", true, false, None),
+            (
+                false,
+                "Earbuds",
+                true,
+                false,
+                Some("also the system's default"),
+            ),
+            (false, "Laptop", false, false, Some("could not be opened")),
         ] {
             let mut microphone = Microphone::closed();
             microphone.name = Some("Earbuds".into());
+            let state = Arc::<MicrophoneState>::default();
+            state.heard.store(heard, Ordering::Release);
             let mut open = OpenMic {
                 number: 1,
                 microphone,
                 note: false,
-                heard: Arc::new(AtomicBool::new(heard)),
+                state: Arc::clone(&state),
                 give_up: Some(Instant::now()),
             };
             leave_if_silent(
@@ -1722,15 +1754,27 @@ mod tests {
                 || Some(default.into()),
                 |chosen| {
                     assert_eq!(chosen, None);
-                    Ok((Microphone::closed(), Arc::default()))
+                    if opens {
+                        Ok((Microphone::closed(), Arc::default()))
+                    } else {
+                        Err(cpal::Error::from(cpal::ErrorKind::DeviceNotAvailable))
+                    }
                 },
             );
             assert_eq!(open.microphone.name.is_none(), switches);
+            // A late fault of the one that was left must not end the recording.
+            assert_eq!(state.replaced.load(Ordering::Acquire), switches);
+            assert!(!open.state.replaced.load(Ordering::Acquire));
             // Looked into once: an open microphone is not checked over and over.
             assert_eq!(open.patience(), None);
-            assert_eq!(
-                matches!(told.try_recv(), Ok(Event::Notice(said)) if said.contains("Laptop")),
-                switches
+            let said = std::iter::from_fn(|| told.try_recv().ok()).find_map(|event| match event {
+                Event::Notice(said) => Some(said),
+                _ => None,
+            });
+            assert_eq!(said.is_some(), notice.is_some());
+            assert!(
+                said.unwrap_or_default()
+                    .contains(notice.unwrap_or_default())
             );
         }
     }
@@ -1767,7 +1811,7 @@ mod tests {
                 number: 1,
                 microphone: Microphone::closed(),
                 note: false,
-                heard: Arc::default(),
+                state: Arc::default(),
                 give_up: None,
             });
             serve(Order::StopRecording(1), &mut open, &control);

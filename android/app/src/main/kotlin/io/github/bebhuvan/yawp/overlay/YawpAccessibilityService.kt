@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -569,10 +570,11 @@ class YawpAccessibilityService :
     private fun focusedNode(lookInside: Boolean = true): AccessibilityNodeInfo? = runCatching {
         val named = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (named == null || named.isEditable || !lookInside) return@runCatching named
+        val stopAt = SystemClock.uptimeMillis() + LONGEST_SEARCH_MS
         firstInside(
             root = named,
-            limit = MOST_NODES_SEARCHED,
-            children = { node -> (0 until node.childCount).mapNotNull(node::getChild) },
+            children = { node -> (0 until node.childCount).asSequence().mapNotNull(node::getChild) },
+            mayGoOn = { SystemClock.uptimeMillis() < stopAt },
             wanted = { it.isEditable && it.isFocused },
         ) ?: named
     }.getOrNull()
@@ -601,12 +603,14 @@ class YawpAccessibilityService :
         if (shouldTrySetText(actionIds, AccessibilityNodeInfo.ACTION_SET_TEXT)) {
             val existing = node.text?.toString().orEmpty()
             val field = ReportedText(
+                packageName = node.packageName?.toString(),
                 text = existing,
                 showingHint = node.isShowingHintText,
                 selectionStart = node.textSelectionStart,
                 selectionEnd = node.textSelectionEnd,
                 movementGranularities = node.movementGranularities,
-                canSetSelection = AccessibilityNodeInfo.ACTION_SET_SELECTION in actionIds,
+                // With no list at all, nothing is known, so it counts as able to.
+                canSetSelection = actionIds.isEmpty() || AccessibilityNodeInfo.ACTION_SET_SELECTION in actionIds,
             )
             val splice = TextInjectionHelper.splice(
                 existing = existing,
@@ -730,7 +734,9 @@ class YawpAccessibilityService :
         private const val NOTIFICATION_CHANNEL_ID = "yawp_recording"
         private const val RECORDING_NOTIFICATION_ID = 4102
         private const val CLIPBOARD_RESTORE_DELAY_MS = 350L
-        private const val MOST_NODES_SEARCHED = 1000
+
+        /** How long to look for a field: this is where the phone draws, and speech is about to start. */
+        private const val LONGEST_SEARCH_MS = 300L
         private const val LISTENING_ELSEWHERE = "Already listening in yawp"
 
         fun isEnabledInSystem(context: Context): Boolean {

@@ -109,6 +109,8 @@ struct Seam {
     from: usize,
     /// What one decode across the seam gave, once it was needed.
     heard: Option<String>,
+    /// The settled text's last word as it was before the seam was mended.
+    last_word: Option<String>,
 }
 
 /// One dictation in progress. Feed it audio as it arrives, then `finish`.
@@ -248,7 +250,7 @@ impl Live {
             match hear(&self.audio[self.open_from..to], &mut transcribe) {
                 // A joined decode that hears nothing must not erase words already heard.
                 Ok(text) if text.trim().is_empty() => {}
-                Ok(text) => self.open = text,
+                Ok(text) => self.reopen(text),
                 Err(error) => self.error = Some(error),
             }
             self.decoded_until = to;
@@ -258,6 +260,15 @@ impl Live {
                 // Now, while the user speaks, rather than after they stop.
                 self.mend_seam(&mut transcribe);
             }
+        }
+    }
+
+    /// Takes a new decode of the open passage. What an earlier one did to the word before the
+    /// seam is undone, as the passage may begin differently now.
+    fn reopen(&mut self, text: String) {
+        self.open = text;
+        if let Some(word) = self.seam.as_mut().and_then(|seam| seam.last_word.take()) {
+            self.settled = seam::with_last_word(&self.settled, &word);
         }
     }
 
@@ -272,6 +283,7 @@ impl Live {
         self.seam = (!text.trim().is_empty()).then_some(Seam {
             from: self.open_from,
             heard: None,
+            last_word: None,
         });
         self.open_from = self.decoded_until;
     }
@@ -296,12 +308,17 @@ impl Live {
             };
             let from = seam.from.max(self.open_from.saturating_sub(side));
             let to = self.decoded_until.min(self.open_from + side);
-            match transcribe(&self.audio[from..to]) {
-                Ok(text) => seam.heard = Some(text),
-                Err(error) => self.error = Some(error),
-            }
+            // Every word is there already. A failure here costs a full stop, not the dictation.
+            let heard = transcribe(&self.audio[from..to]).unwrap_or_else(|error| {
+                eprintln!("yawp: could not listen across a join: {error}");
+                String::new()
+            });
+            seam.heard = Some(heard);
         }
         if let Some(heard) = &seam.heard {
+            if seam.last_word.is_none() {
+                seam.last_word = seam::last_word(&self.settled).map(str::to_owned);
+            }
             seam::mend(&mut self.settled, &mut self.open, heard);
         }
     }
@@ -513,6 +530,32 @@ mod tests {
         let (live, across) = with_seams(&more, "kettle is very hot");
         assert_eq!(across, 1);
         assert_eq!(live.settled, "The kettle is very hot today. Mind it. ");
+    }
+
+    #[test]
+    fn a_stop_taken_away_comes_back_when_the_next_word_turns_out_different() {
+        let passages = [(9, "It is late."), (11, "we"), (16, "When we go home")];
+        let (live, across) = with_seams(&passages, "is late we");
+        assert_eq!(across, 1);
+        assert_eq!(live.settled, "It is late. ");
+        assert_eq!(live.open, "When we go home");
+    }
+
+    #[test]
+    fn a_seam_that_cannot_be_heard_costs_no_words() {
+        let mut live = seconds_of_audio(60);
+        for (end, text) in [(9, "The kettle is."), (18, "very hot")] {
+            let whole = end * SECOND - live.open_from;
+            live.decode_phrases(&[end * SECOND - MARGIN], 8 * SECOND, |audio| {
+                if audio.len() == whole {
+                    Ok(text.to_owned())
+                } else {
+                    Err(EngineError::Rejected("across".into()))
+                }
+            });
+        }
+        assert!(live.error.is_none());
+        assert_eq!(live.settled, "The kettle is. very hot ");
     }
 
     #[test]

@@ -41,12 +41,17 @@ pub fn mend(before: &mut String, after: &mut String, heard: &str) {
     after.replace_range(start..end, &first);
 }
 
+/// `text` with `word` in place of its last one.
+pub fn with_last_word(text: &str, word: &str) -> String {
+    format!("{}{word} ", without_last_word(text))
+}
+
 /// `text` up to its last word, which a later mend may still change.
 pub fn without_last_word(text: &str) -> &str {
     &text[..text.trim_end().len() - last_word(text).map_or(0, str::len)]
 }
 
-fn last_word(text: &str) -> Option<&str> {
+pub fn last_word(text: &str) -> Option<&str> {
     text.split_whitespace().next_back()
 }
 
@@ -75,7 +80,8 @@ fn same_word(a: &str, b: &str) -> bool {
     !a.is_empty() && a == letters(b)
 }
 
-/// `word`, with its first letter as large or small as that of `model`, the same word.
+/// `word`, with its first letter as large or small as that of `model`, the same word. A word
+/// whose other letters differ in size, such as NASA and nasa, is left as it is.
 fn with_first_letter_of(word: &str, model: &str) -> String {
     let is_letter = |c: char| c.is_alphabetic();
     let (Some(at), Some(letter)) = (word.find(is_letter), model.chars().find(|c| is_letter(*c)))
@@ -83,6 +89,13 @@ fn with_first_letter_of(word: &str, model: &str) -> String {
         return word.to_owned();
     };
     let old = word[at..].chars().next().map_or(0, char::len_utf8);
+    let same_rest = word[at + old..]
+        .chars()
+        .filter(|c| is_letter(*c))
+        .eq(model.chars().filter(|c| is_letter(*c)).skip(1));
+    if !same_rest {
+        return word.to_owned();
+    }
     format!("{}{letter}{}", &word[..at], &word[at + old..])
 }
 
@@ -136,6 +149,15 @@ mod tests {
             "we met |Asha there"
         );
         assert_eq!(mended("un ", "Été chaud", "un été"), "un |été chaud");
+        // Capitals inside a word are not a sentence's, and stay.
+        assert_eq!(
+            mended("I asked ", "NASA about it", "asked nasa about"),
+            "I asked |NASA about it"
+        );
+        assert_eq!(
+            mended("please tell. ", "us that", "tell US that"),
+            "please tell |us that"
+        );
     }
 
     #[test]

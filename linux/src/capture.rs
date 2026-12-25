@@ -3,11 +3,11 @@
 
 use std::{
     fmt,
-    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use cpal::{
@@ -15,6 +15,8 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use yawp_core::SAMPLE_RATE;
+
+use crate::typing;
 
 /// The names of the microphones connected now, as the sound server gives them.
 pub fn microphones() -> Vec<String> {
@@ -121,15 +123,21 @@ impl Drop for Microphone {
     }
 }
 
+/// `wpctl` answers in milliseconds, or not at all when the sound server hangs.
+const ANSWER_WAIT: Duration = Duration::from_secs(2);
+const LONGEST_ANSWER: u64 = 64 * 1024;
+
 /// The name of the system's default microphone. The audio library only knows it
 /// as "default", so `WirePlumber`'s own tool is asked; `None` without it.
 pub fn default_name() -> Option<String> {
-    let output = Command::new("wpctl")
-        .args(["inspect", "@DEFAULT_AUDIO_SOURCE@"])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    described(&String::from_utf8_lossy(&output.stdout))
+    let output = typing::output_with_timeout(
+        "wpctl",
+        &["inspect", "@DEFAULT_AUDIO_SOURCE@"],
+        ANSWER_WAIT,
+        LONGEST_ANSWER,
+    )
+    .ok()?;
+    described(&String::from_utf8_lossy(&output))
 }
 
 /// The description in what `wpctl inspect` prints.

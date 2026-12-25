@@ -19,6 +19,9 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
     private class Seam(val from: Int) {
         /** What one decode across the seam gave, once it was needed. */
         var heard: String? = null
+
+        /** The settled text's last word as it was before the seam was mended. */
+        var lastWord: String? = null
     }
 
     private var seam: Seam? = null
@@ -76,7 +79,7 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
             foundSpeech = true
             val heard = transcribe(openFrom, to).trim()
             // A joined decode that hears nothing must not erase words already heard.
-            if (heard.isNotEmpty()) open = heard
+            if (heard.isNotEmpty()) reopen(heard)
             decodedUntil = to
             decoded = true
             when {
@@ -113,6 +116,17 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
         }
     }
 
+    /**
+     * Takes a new decode of the open passage. What an earlier one did to the word before the seam is
+     * undone, as the passage may begin differently now.
+     */
+    private fun reopen(text: String) {
+        open = text
+        val word = seam?.lastWord ?: return
+        seam?.lastWord = null
+        settledText.replace(0, settledText.length, Seams.withLastWord(settledText.toString(), word))
+    }
+
     /** Call once after the last decode, before the final [text] is read. */
     fun finish(transcribe: (from: Int, to: Int) -> String) = settle(transcribe)
 
@@ -132,8 +146,11 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
         val seam = seam ?: return
         if (!Seams.looksWrong(settledText, open)) return
         val side = if (stopped) ACROSS_AT_THE_END else ACROSS_SAMPLES
-        val heard = seam.heard
-            ?: transcribe(acrossFrom(seam, side), minOf(decodedUntil, openFrom + side)).also { seam.heard = it }
+        // Every word is there already. A failure here costs a full stop, not the dictation.
+        val heard = seam.heard ?: runCatching {
+            transcribe(acrossFrom(seam, side), minOf(decodedUntil, openFrom + side))
+        }.getOrDefault("").also { seam.heard = it }
+        if (seam.lastWord == null) seam.lastWord = Seams.lastWord(settledText)
         val (before, after) = Seams.mend(settledText.toString(), open, heard)
         settledText.setLength(0)
         settledText.append(before)

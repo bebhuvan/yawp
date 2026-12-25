@@ -367,8 +367,8 @@ fun PreferencesScreen(
             body = "yawp uses Android's AccessibilityService API to show a floating hands-free voice " +
                 "typing button over your keyboard and insert your dictated words at the cursor in the " +
                 "focused text field.\n\n" +
-                "Speech is recognised on this phone. yawp never reads, stores, or shares other content " +
-                "on your screen, and refuses to operate in password fields. You can turn this off at " +
+                "Speech is recognised on this phone. To find that field, yawp may look through the page " +
+                "around it, but it never stores or shares anything on your screen, and it refuses to operate in password fields. You can turn this off at " +
                 "any time in Android's Accessibility settings.",
             confirmLabel = "Continue to Settings",
             destructive = false,
