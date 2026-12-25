@@ -4,6 +4,8 @@
 
 - Linux: when the microphone you chose gives no sound at all for 5 seconds, as earbuds do when their Bluetooth link
   breaks, yawp goes on with the system's default microphone and says so. It used to stay on "Wait for it".
+- Android: the first dictation into an empty WhatsApp message no longer starts with the word "Message". That was the
+  box's grey hint, which WhatsApp reports as if it were text.
 
 ## 1.1.0 (2026-12-25)
 

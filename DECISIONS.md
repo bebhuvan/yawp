@@ -1226,3 +1226,18 @@ for as long as it was left recording, and nothing was recorded.
 - **The setting stays**, so the next recording tries the chosen microphone again.
 - What was said in those 5 seconds is lost, so the notice asks for it again. Recording from both microphones at once
   would save it, but would open one the user did not choose each time.
+
+## D81. On Android, short text no cursor can be in is taken for a hint
+
+WhatsApp's empty message box reports its grey "Message" as its text, does not mark it as a hint, and names no hint. yawp
+puts dictated words after the text it finds, so messages began with "Message". Read on the owner's phone (Android 16):
+
+| | empty box | box with text |
+|---|---|---|
+| cursor | none (-1) | at the end |
+| ways to move through the text | none | all |
+| offers to set the cursor | no | yes |
+
+- **All three must say "empty"**, and the text must be one line of at most 40 characters. A wrong guess would replace
+  what somebody wrote, which is worse than a stray word.
+- Rejected: a list of known hints such as "Message". It differs by app and language, and is also a word people write.

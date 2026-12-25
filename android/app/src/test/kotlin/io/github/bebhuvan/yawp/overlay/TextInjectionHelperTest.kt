@@ -34,6 +34,29 @@ class TextInjectionHelperTest {
     }
 
     @Test
+    fun aHintTheAppDoesNotMarkIsNotText() {
+        // As WhatsApp's empty message box describes itself on Android 16.
+        val empty = ReportedText(
+            text = "Message",
+            showingHint = false,
+            selectionStart = -1,
+            selectionEnd = -1,
+            movementGranularities = 0,
+            canSetSelection = false,
+        )
+        assertTrue(isHint(empty))
+        assertTrue(isHint(empty.copy(showingHint = true, selectionStart = 0, selectionEnd = 0)))
+
+        // Any sign that a cursor can be in the text means somebody wrote it.
+        assertFalse(isHint(empty.copy(selectionStart = 7, selectionEnd = 7)))
+        assertFalse(isHint(empty.copy(selectionStart = 0, selectionEnd = 0)))
+        assertFalse(isHint(empty.copy(movementGranularities = 1)))
+        assertFalse(isHint(empty.copy(canSetSelection = true)))
+        assertFalse(isHint(empty.copy(text = "Two\nlines")))
+        assertFalse(isHint(empty.copy(text = "A sentence too long to be the hint of an empty message box")))
+    }
+
+    @Test
     fun spliceInsertsAtCursorAndAddsLeadingSpaceWhenNeeded() {
         val mid = TextInjectionHelper.splice(
             existing = "Meet at noon",

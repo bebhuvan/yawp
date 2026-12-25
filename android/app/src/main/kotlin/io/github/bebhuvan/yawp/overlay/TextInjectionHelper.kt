@@ -49,6 +49,33 @@ object TextInjectionHelper {
     }
 }
 
+/** What a field says about the text it reports. */
+internal data class ReportedText(
+    val text: String,
+    val showingHint: Boolean,
+    val selectionStart: Int,
+    val selectionEnd: Int,
+    val movementGranularities: Int,
+    val canSetSelection: Boolean,
+)
+
+/**
+ * Whether the text is only the grey hint of an empty field. WhatsApp reports its "Message" as text and does not mark
+ * it as a hint. But no cursor can be in it or move through it, as it can in text somebody wrote. A longer text is
+ * never taken for a hint, because taking it for one replaces it.
+ */
+internal fun isHint(field: ReportedText): Boolean = field.showingHint ||
+    (
+        field.text.length <= LONGEST_HINT &&
+            '\n' !in field.text &&
+            field.selectionStart < 0 &&
+            field.selectionEnd < 0 &&
+            field.movementGranularities == 0 &&
+            !field.canSetSelection
+        )
+
+private const val LONGEST_HINT = 40
+
 /** Which text field has the cursor, as far as Android lets another app tell. */
 internal data class FieldIdentity(val packageName: String?, val windowId: Int, val viewId: Int)
 

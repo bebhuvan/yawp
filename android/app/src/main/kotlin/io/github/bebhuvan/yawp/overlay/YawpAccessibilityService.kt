@@ -588,12 +588,19 @@ class YawpAccessibilityService :
         val actionIds = runCatching { node.actionList.map { it.id } }.getOrDefault(emptyList())
         if (shouldTrySetText(actionIds, AccessibilityNodeInfo.ACTION_SET_TEXT)) {
             val existing = node.text?.toString().orEmpty()
-            val isHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.isShowingHintText else false
-            val splice = TextInjectionHelper.splice(
-                existing = existing,
-                isHintText = isHint,
+            val field = ReportedText(
+                text = existing,
+                showingHint = node.isShowingHintText,
                 selectionStart = node.textSelectionStart,
                 selectionEnd = node.textSelectionEnd,
+                movementGranularities = node.movementGranularities,
+                canSetSelection = AccessibilityNodeInfo.ACTION_SET_SELECTION in actionIds,
+            )
+            val splice = TextInjectionHelper.splice(
+                existing = existing,
+                isHintText = isHint(field),
+                selectionStart = field.selectionStart,
+                selectionEnd = field.selectionEnd,
                 insert = text,
             )
             val setArgs = Bundle().apply {
