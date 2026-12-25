@@ -320,7 +320,7 @@ impl Pages {
             );
             let row = page_row(&page, &when, Some(&to_folder));
             let weak = Rc::downgrade(self);
-            row.connect_activate(move |_| {
+            super::when_chosen(&row, move || {
                 if let Some(this) = weak.upgrade() {
                     this.open(&page.path);
                 }
@@ -783,15 +783,6 @@ impl Pages {
         on_click(&this.library.new, Self::create);
         on_click(&this.editor.revert, |this| this.take_back());
         on_click(&this.editor.delete, Self::confirm_delete);
-
-        let weak = Rc::downgrade(this);
-        this.nav.connect_popped(move |_, page| {
-            if let Some(this) = weak.upgrade()
-                && page.tag().is_some_and(|tag| tag == EDITOR)
-            {
-                this.leave();
-            }
-        });
 
         let weak = Rc::downgrade(this);
         this.editor.buffer.connect_changed(move |buffer| {

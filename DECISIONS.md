@@ -1163,3 +1163,16 @@ Left as they are:
 - **The voice note notification from Android 13.** It needs a permission yawp does not ask for. Android's own microphone
   indicator shows either way.
 - **A dictation typed by shortcut with a page open reaches history a second later** (D62). It has been typed by then.
+
+## D77. A row is chosen through its action, and this is checked with a real mouse
+
+Pages could not be opened with the mouse on Linux: the rows listened to `GtkListBoxRow::activate`, which GTK sends for
+the keyboard alone. Copying a dictation by clicking it had the same fault since the first version. Every test and trial
+had used the keyboard, so nothing noticed.
+
+- **Rows get an action (`ui::when_chosen`),** which GTK runs for a click and for the keyboard.
+- **`clippy.toml` refuses `ListBoxRow::connect_activate`,** so `scripts/verify` fails if it comes back.
+- **A trial of the window before a release uses a pointer too,** not only keys.
+
+Rejected: a click gesture beside the keyboard signal. That is two ways to do one thing, and a click on a button in the
+row would count twice.

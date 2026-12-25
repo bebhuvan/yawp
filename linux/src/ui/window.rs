@@ -262,6 +262,11 @@ impl Inner {
         nav.connect_visible_page_notify(move |nav| {
             let Some(inner) = weak.upgrade() else { return };
             let tag = nav.visible_page().and_then(|page| page.tag());
+            // Saved first, or a page with only a title is missing from the list
+            // that is read next.
+            if tag.as_deref() != Some(super::pages::EDITOR) {
+                inner.pages.leave();
+            }
             let home = tag.as_deref() == Some(HOME);
             search.set_enabled(home);
             if home {
@@ -629,7 +634,7 @@ impl Inner {
         let content = item.text.clone();
         let weak = Rc::downgrade(self);
         let copy_text = content.clone();
-        row.connect_activate(move |_| {
+        super::when_chosen(&row, move || {
             if let Some(inner) = weak.upgrade() {
                 inner.copy(&copy_text);
             }
@@ -667,7 +672,7 @@ impl Inner {
         let row = page_row(page, &clock(page.modified), None);
         let path = page.path.clone();
         let weak = Rc::downgrade(self);
-        row.connect_activate(move |_| {
+        super::when_chosen(&row, move || {
             if let Some(inner) = weak.upgrade() {
                 inner.pages.open(&path);
             }

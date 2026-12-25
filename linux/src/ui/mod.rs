@@ -11,8 +11,21 @@ pub mod voice;
 pub mod window;
 pub mod words;
 
-use gtk::{gdk, glib, prelude::*};
+use gtk::{gdk, gio, glib, prelude::*};
 use pango::prelude::FontMapExt;
+
+/// Runs `act` when `row` is clicked, or chosen with the keyboard.
+///
+/// The row's own `activate` signal is for the keyboard alone: `GTK` does not
+/// send it for a click. `clippy.toml` refuses it for that reason.
+fn when_chosen(row: &gtk::ListBoxRow, act: impl Fn() + 'static) {
+    let choose = gio::SimpleAction::new("choose", None);
+    choose.connect_activate(move |_, _| act());
+    let actions = gio::SimpleActionGroup::new();
+    actions.add_action(&choose);
+    row.insert_action_group("row", Some(&actions));
+    row.set_action_name(Some("row.choose"));
+}
 
 /// Albert Sans (SIL Open Font License 1.1; `fonts/OFL.txt`), the one typeface
 /// (DECISIONS.md D55). It holds Western European letters; others, such as

@@ -1,0 +1,4 @@
+# Refused because each of these compiles, looks right, and is wrong here.
+disallowed-methods = [
+    { path = "gtk4::prelude::ListBoxRowExt::connect_activate", reason = "it is not sent for a mouse click; use ui::when_chosen" },
+]
