@@ -45,6 +45,7 @@ import io.github.bebhuvan.yawp.engine.YawpUiState
 import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpChoiceRow
+import io.github.bebhuvan.yawp.ui.components.FloatingMicConsent
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpLinkRow
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
@@ -73,7 +74,7 @@ fun PreferencesScreen(
     onRequestMicPermission: () -> Unit,
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
+    onTurnOnFloatingMic: () -> Unit,
     onOpenAppDetailsSettings: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenWords: () -> Unit,
@@ -212,10 +213,10 @@ fun PreferencesScreen(
                 detailColor = if (settings.floatingCapsule && !isAccessibilityEnabled) colors.warn else null,
                 checked = settings.floatingCapsule,
                 onCheckedChange = { on ->
-                    if (on && !isAccessibilityEnabled) {
+                    if (on) {
                         accessibilityDisclosureOpen = true
                     } else {
-                        onUpdateSettings { it.copy(floatingCapsule = on) }
+                        onUpdateSettings { it.copy(floatingCapsule = false) }
                     }
                 },
             )
@@ -366,22 +367,12 @@ fun PreferencesScreen(
     }
 
     if (accessibilityDisclosureOpen) {
-        YawpConfirmDialog(
-            title = "Accessibility access for Floating Mic",
-            body = "yawp uses Android's AccessibilityService API to show a floating hands-free voice " +
-                "typing button over your keyboard and insert your dictated words at the cursor in the " +
-                "focused text field.\n\n" +
-                "Speech is recognised on this phone. To find that field, yawp may look through the page " +
-                "around it, but it never stores or shares anything on your screen, and it refuses to operate in password fields. You can turn this off at " +
-                "any time in Android's Accessibility settings.",
-            confirmLabel = "Continue to Settings",
-            destructive = false,
-            onConfirm = {
+        FloatingMicConsent(
+            onAgree = {
                 accessibilityDisclosureOpen = false
-                onUpdateSettings { it.copy(floatingCapsule = true) }
-                onOpenAccessibilitySettings()
+                onTurnOnFloatingMic()
             },
-            onDismiss = { accessibilityDisclosureOpen = false },
+            onDecline = { accessibilityDisclosureOpen = false },
         )
     }
 

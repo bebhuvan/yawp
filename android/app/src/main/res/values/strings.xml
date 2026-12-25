@@ -4,6 +4,6 @@
     <string name="ime_name">yawp Voice</string>
     <string name="ime_subtype_voice">Voice dictation</string>
     <string name="accessibility_service_label">yawp Floating Mic</string>
-    <string name="accessibility_service_description">Shows a small floating microphone capsule above your keyboard when typing, and inserts what you dictate at the cursor. Your speech is recognised on this phone. Never works in password fields, but cannot recognise private browsing: dictate there with the yawp keyboard, which keeps nothing. Never stores or sends what is on your screen. If you turned on Auto-clean, the words you dictate go to the AI provider you chose.</string>
+    <string name="accessibility_service_description">Shows a small floating microphone capsule above your keyboard when typing, and inserts what you dictate at the cursor. Your speech is recognised on this phone. Never works in password fields, but cannot recognise private browsing: dictate there with the yawp keyboard, which keeps nothing. To type at the cursor it reads the text field you are in, and may look through the page around it to find that field. Never stores or sends what is on your screen. Does nothing until you also agree to it inside yawp. If you turned on Auto-clean, the words you dictate go to the AI provider you chose.</string>
     <string name="qs_tile_note_label">yawp Note</string>
 </resources>

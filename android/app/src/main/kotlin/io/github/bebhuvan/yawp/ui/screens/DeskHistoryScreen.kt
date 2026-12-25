@@ -75,6 +75,7 @@ import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.YawpUiState
+import io.github.bebhuvan.yawp.ui.components.FloatingMicConsent
 import io.github.bebhuvan.yawp.ui.components.SpeakAction
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
@@ -155,6 +156,7 @@ fun DeskHistoryScreen(
     onRequestMicPermission: () -> Unit,
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
+    onTurnOnFloatingMic: () -> Unit,
     onOpenPages: () -> Unit,
     onOpenPage: (PageEntry) -> Unit,
     onOpenModels: () -> Unit,
@@ -175,6 +177,7 @@ fun DeskHistoryScreen(
     var starredOnly by rememberSaveable { mutableStateOf(false) }
     var visibleLimit by rememberSaveable { mutableIntStateOf(PAGE_SIZE) }
     var exportDialogOpen by remember { mutableStateOf(false) }
+    var floatingMicAsked by rememberSaveable { mutableStateOf(false) }
     // The keyboard comes up for a search just opened, not for one come back to.
     var searchJustOpened by remember { mutableStateOf(false) }
 
@@ -243,6 +246,16 @@ fun DeskHistoryScreen(
             listState.requestScrollToItem(0)
         }
         onDispose {}
+    }
+
+    if (floatingMicAsked) {
+        FloatingMicConsent(
+            onAgree = {
+                floatingMicAsked = false
+                onTurnOnFloatingMic()
+            },
+            onDecline = { floatingMicAsked = false },
+        )
     }
 
     Column(
@@ -338,6 +351,13 @@ fun DeskHistoryScreen(
                                         DeskNotice.LISTENING_ELSEWHERE -> onToggleNote
                                     },
                                 )
+                                if (notice == DeskNotice.NO_KEYBOARD) {
+                                    YawpTextButton(
+                                        text = "Floating button",
+                                        onClick = { floatingMicAsked = true },
+                                        fontSize = 15.sp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -621,7 +641,8 @@ internal enum class DeskNotice(val title: String, val body: String, val action: 
     ),
     NO_KEYBOARD(
         "Talk in every app",
-        "Turn on the yawp keyboard and it types what you say, wherever you are writing.",
+        "Turn on the yawp keyboard and it types what you say, wherever you are writing. Or keep your own keyboard, " +
+            "with a small yawp button floating over it.",
         "Keyboard settings",
     ),
     LISTENING_ELSEWHERE(

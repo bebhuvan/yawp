@@ -24,11 +24,13 @@ import io.github.bebhuvan.yawp.BuildConfig
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
@@ -68,6 +70,11 @@ fun AboutScreen(
                         text = "Version ${BuildConfig.VERSION_NAME}",
                         fontSize = 13.5.sp,
                         color = colors.dim,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    YawpTextButton(
+                        text = "Privacy policy",
+                        onClick = onOpenPrivacyPolicy,
                         modifier = Modifier.padding(top = 12.dp),
                     )
                     YawpSectionTitle("Credits and licences", modifier = Modifier.padding(top = 34.dp, bottom = 8.dp))

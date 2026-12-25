@@ -1385,3 +1385,20 @@ it away: up to 671 MB on a slow line. And while one model came, no other could b
 
 Looked at: Muesli's model screen, which has several times as many models, sorted by use and language, with labels such
 as "Recommended" and "Experimental". With three models that would be more to read than to choose from.
+
+## D87. The floating button asks first, and yawp is not called an accessibility tool (amends D79, D82)
+
+Google Play accepts the accessibility service only with a consent screen inside the app, and lets only apps made mainly
+for people with disabilities call themselves accessibility tools. yawp helps some of them, but it is made for everyone.
+
+- **`isAccessibilityTool` is gone.** The claim was not true by Google's definition. The cost: apps that hide sensitive
+  fields from ordinary accessibility services now hide them from yawp, and there the keyboard is the way to dictate.
+- **One consent screen, every time the button is turned on**, also when Android's own switch is already on. It says what
+  is read, what is done with it and what is kept, and has "Agree" and "No thanks".
+- **Without that agreement the service looks at nothing.** It used to read which field had the cursor as soon as Android's
+  switch was on, even with the floating button off in yawp.
+- **Home offers the button beside the keyboard.** Google wants the screen met in ordinary use, not only in settings.
+- **About links to the privacy policy**, which Google also asks for inside the app.
+
+The website and Google Play get the same app, so there is one thing to test and explain. Rejected: a build for Google
+Play without the floating button. That is the way out if Google refuses the service, as the keyboard does not need it.

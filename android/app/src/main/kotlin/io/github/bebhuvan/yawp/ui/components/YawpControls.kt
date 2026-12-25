@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -335,6 +337,8 @@ fun YawpConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     destructive: Boolean = false,
+    dismissLabel: String = "Cancel",
+    scrolls: Boolean = false,
 ) {
     val colors = LocalYawpColors.current
     AlertDialog(
@@ -356,6 +360,7 @@ fun YawpConfirmDialog(
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 color = colors.dim,
+                modifier = if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier,
             )
         },
         confirmButton = {
@@ -367,7 +372,7 @@ fun YawpConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = colors.dim, fontWeight = FontWeight.SemiBold)
+                Text(dismissLabel, color = colors.dim, fontWeight = FontWeight.SemiBold)
             }
         },
     )

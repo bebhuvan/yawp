@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -159,6 +160,7 @@ class MainActivity : ComponentActivity() {
                     onShowImePicker = ::showInputMethodPicker,
                     onOpenAccessibilitySettings = ::openAccessibilitySettings,
                     onOpenAppDetailsSettings = ::openAppDetailsSettings,
+                    onOpenPrivacyPolicy = ::openPrivacyPolicy,
                 )
             }
         }
@@ -179,6 +181,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_ROUTE = "route"
         const val ROUTE_MODELS = "models"
+        private const val PRIVACY_POLICY = "https://bebhuvan.github.io/yawp/privacy.html"
     }
 
     private fun copyToClipboard(text: String) {
@@ -207,6 +210,12 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun openPrivacyPolicy() {
+        // A phone can be without a browser, or have it switched off.
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PRIVACY_POLICY))) }
+            .onFailure { Toast.makeText(this, PRIVACY_POLICY, Toast.LENGTH_LONG).show() }
+    }
+
     private fun openAppDetailsSettings() {
         startActivity(
             Intent(
@@ -231,6 +240,7 @@ private fun YawpRoot(
     onShowImePicker: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenAppDetailsSettings: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
 ) {
     val context = LocalContext.current
     val state by coordinator.state.collectAsState()
@@ -400,6 +410,12 @@ private fun YawpRoot(
         )
     }
 
+    /** Only after its disclosure was agreed to; the setting is what lets the service look at the screen. */
+    fun turnOnFloatingMic() {
+        coordinator.updateSettings { it.copy(floatingCapsule = true) }
+        if (!isAccessibilityEnabled) onOpenAccessibilitySettings()
+    }
+
     fun toggleNoteRecording() {
         if (!hasMicPermission) {
             micLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -453,6 +469,7 @@ private fun YawpRoot(
                         onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onOpenImeSettings = onOpenImeSettings,
                         onShowImePicker = onShowImePicker,
+                        onTurnOnFloatingMic = ::turnOnFloatingMic,
                         onOpenPages = { navigate(YawpRoute.PAGES) },
                         onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
                         onOpenModels = { navigate(YawpRoute.MODELS) },
@@ -517,7 +534,7 @@ private fun YawpRoot(
                     onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onOpenImeSettings = onOpenImeSettings,
                     onShowImePicker = onShowImePicker,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onTurnOnFloatingMic = ::turnOnFloatingMic,
                     onOpenAppDetailsSettings = onOpenAppDetailsSettings,
                     onOpenModels = { navigate(YawpRoute.MODELS) },
                     onOpenWords = { navigate(YawpRoute.WORDS) },
@@ -571,7 +588,7 @@ private fun YawpRoot(
                     onUpdateSettings = coordinator::updateSettings,
                 )
 
-                YawpRoute.ABOUT -> AboutScreen(onBack = ::popBack)
+                YawpRoute.ABOUT -> AboutScreen(onBack = ::popBack, onOpenPrivacyPolicy = onOpenPrivacyPolicy)
             }
         }
 

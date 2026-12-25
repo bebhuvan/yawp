@@ -135,6 +135,8 @@ class YawpAccessibilityService :
     /** The dictation the capsule started; one from elsewhere in yawp is not its to stop. */
     private val ownDictation = mutableStateOf<Long?>(null)
 
+    /** Turned on in yawp, which is where the disclosure is agreed to. Android's own switch alone is not enough (D87). */
+    private var mayLook = false
     private var hasEditableFocus = false
     private var isPasswordFocused = false
     private var isOwnAppForeground = false
@@ -162,12 +164,13 @@ class YawpAccessibilityService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         coordinator.ensureLoaded()
-        refreshWindowContext()
-        syncOverlayVisibility()
 
         serviceScope.launch {
             coordinator.state.collectLatest { state ->
-                if (!state.settings.floatingCapsule) stopOwnDictation()
+                if (mayLook != state.settings.floatingCapsule) {
+                    mayLook = state.settings.floatingCapsule
+                    if (mayLook) refreshWindowContext() else stopOwnDictation()
+                }
                 syncOverlayVisibility()
                 updateOverlayPosition(face(state.status))
             }
@@ -175,7 +178,7 @@ class YawpAccessibilityService :
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+        if (event == null || !mayLook) return
         val pkg = event.packageName?.toString()
         if (pkg != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             isOwnAppForeground = pkg == packageName

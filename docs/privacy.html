@@ -40,8 +40,8 @@
 </ul>
 
 <h2>Accessibility Service Disclosure (Android)</h2>
-<p>On Android, yawp offers an optional <em>Floating Mic</em> feature powered by Android's <code>AccessibilityService</code> API. This service exists solely to enable hands-free voice text input across apps by showing a floating voice-input button above the keyboard and inserting your dictated words at the cursor in the focused text field.</p>
-<p>To find that field, the Accessibility Service may look through the page around it on your screen. It never stores, logs, or transmits anything from your screen, and explicitly refuses to operate in password fields. All speech recognition runs locally on your device. Enabling the Floating Mic is optional and can be turned off at any time in Android's Accessibility settings.</p>
+<p>On Android, yawp offers an optional <em>Floating Mic</em> feature powered by Android's <code>AccessibilityService</code> API. This service exists solely to enable voice text input across apps by showing a floating voice-input button above the keyboard and inserting your dictated words at the cursor in the focused text field.</p>
+<p>It reads which app and text field you are in, whether a keyboard is showing, and the text already in that field, so that your words go in at the cursor. To find that field, it may look through the page around it on your screen. It reads none of this until you have agreed to it inside yawp. It never stores, logs, or transmits anything from your screen, and explicitly refuses to operate in password fields. All speech recognition runs locally on your device. Enabling the Floating Mic is optional and can be turned off at any time in yawp's Settings or in Android's Accessibility settings.</p>
 
 <h2>No Tracking or Third-Party SDKs</h2>
 <p>yawp contains no advertisements, no analytics SDKs, no crash-reporting telemetry, and no user accounts.</p>
