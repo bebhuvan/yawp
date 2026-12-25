@@ -1019,3 +1019,15 @@ button that looked like any other folder and was missing until the first entry e
 - **Looking at today and leaving keeps no file.** A name yawp gave is no reason to make one; D62 already said so of
   "Untitled".
 - Rejected: a calendar, and a Journal button on Home. Home already shows each entry, and one place to look is enough.
+
+## D75. What cannot be undone is asked about first, with the number
+
+Choosing a shorter time under "Keep dictations" deleted everything older at once, without a word: one slip in a
+drop-down could empty years of history. Deleting an unfinished recording did the same to words nobody had read yet.
+
+- **Yawp says how many dictations would go and waits for a yes.** Nothing is asked when nothing would be deleted, and
+  Cancel puts the old choice back. Unfinished recordings are asked about one by one. Both apps do the same.
+- **Deleting one dictation still asks nothing**, because Undo is offered right after, which is kinder than a question.
+- Rejected: Undo for a shorter time as well. It would need the deleted text to be kept somewhere, when deleting it is
+  the purpose of the setting. Also rejected: waiting until the next day to delete, which leaves the user unsure
+  whether the setting worked.

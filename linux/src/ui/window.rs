@@ -1278,7 +1278,7 @@ fn duration(seconds: f32) -> String {
     }
 }
 
-fn plural(count: usize, noun: &str) -> String {
+pub fn plural(count: usize, noun: &str) -> String {
     let number = group_digits(count);
     if count == 1 {
         format!("{number} {noun}")
