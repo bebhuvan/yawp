@@ -2,7 +2,6 @@ package io.github.bebhuvan.yawp.ui.components
 
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
@@ -32,8 +31,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -137,7 +139,7 @@ fun YawpTextButton(
         modifier = modifier
             .offset(x = (-6).dp)
             .clip(YawpButtonShape)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 10.dp)
             .drawBehind {
                 val y = size.height - 7.dp.toPx()
@@ -186,25 +188,24 @@ fun YawpToolIconButton(
             .size(36.dp)
             .clip(YawpButtonShape)
             .background(bg)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
     ) {
         Icon(
             painter = painterResource(iconRes),
-            contentDescription = description,
+            contentDescription = null,
             tint = iconTint,
             modifier = Modifier.size(19.dp),
         )
     }
 }
 
-/** A small switch (DECISIONS.md D55): yellow with an ink dot when on, grey when off. */
+/**
+ * A small switch (DECISIONS.md D55): yellow with an ink dot when on, grey when off. Only the
+ * picture of one: the row it stands in is what is tapped, and what TalkBack reads.
+ */
 @Composable
-fun YawpSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun YawpSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val colors = LocalYawpColors.current
     val travel by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (checked) 16.dp else 0.dp,
@@ -219,7 +220,6 @@ fun YawpSwitch(
             .size(width = 40.dp, height = 24.dp)
             .clip(YawpPillShape)
             .background(track)
-            .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCheckedChange)
             .padding(3.dp),
     ) {
         Box(
@@ -300,7 +300,9 @@ fun YawpToastPill(
             .background(colors.pill)
             .border(1.dp, colors.pillEdge, YawpPillShape)
             .padding(start = 20.dp, end = if (actionLabel != null) 8.dp else 16.dp, top = 8.dp, bottom = 8.dp)
-            .defaultMinSize(minHeight = 36.dp),
+            .defaultMinSize(minHeight = 36.dp)
+            // TalkBack reads it out as it appears; nothing else tells that a tap worked.
+            .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Text(
             text = message,

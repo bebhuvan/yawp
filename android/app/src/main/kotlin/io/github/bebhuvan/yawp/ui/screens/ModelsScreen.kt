@@ -1,7 +1,6 @@
 package io.github.bebhuvan.yawp.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -129,7 +130,7 @@ fun ModelsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelectModel(custom.name) }
+                                .selectable(selected = selected, role = Role.RadioButton) { onSelectModel(custom.name) }
                                 .padding(horizontal = 24.dp, vertical = 13.dp),
                         ) {
                             RadioMark(selected = selected, enabled = true)
@@ -189,7 +190,7 @@ private fun CuratedModelRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = installed, onClick = onSelect)
+            .selectable(selected = selected, enabled = installed, role = Role.RadioButton, onClick = onSelect)
             .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
         RadioMark(selected = selected, enabled = installed)

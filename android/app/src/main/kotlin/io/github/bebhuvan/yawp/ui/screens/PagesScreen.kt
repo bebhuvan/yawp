@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -257,7 +258,7 @@ private fun PagesLibraryView(
                             for (folder in listOf(JOURNAL) + (folders - JOURNAL)) {
                                 FolderChip(folder, selected = shown == folder, onClick = { state.shownFolder = folder })
                             }
-                            FolderChip("New folder…", selected = false, onClick = { naming = true })
+                            FolderChip("New folder…", selected = null, onClick = { naming = true })
                         }
                         // Under another name, Today's journal would no longer find the journal.
                         if (shown != null && shown != JOURNAL) {
@@ -719,25 +720,31 @@ private fun PageEditorView(
     }
 }
 
+/** A folder to show, or with [selected] null something to do. */
 @Composable
 private fun FolderChip(
     label: String,
-    selected: Boolean,
+    selected: Boolean?,
     onClick: () -> Unit,
 ) {
     val colors = LocalYawpColors.current
+    val tap = if (selected == null) {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+    }
     Box(
         modifier = Modifier
             .clip(YawpPillShape)
-            .background(if (selected) colors.sun else colors.field)
-            .clickable(onClick = onClick)
+            .background(if (selected == true) colors.sun else colors.field)
+            .then(tap)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
             text = label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
-            color = if (selected) colors.onSun else colors.ink,
+            color = if (selected == true) colors.onSun else colors.ink,
         )
     }
 }

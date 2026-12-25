@@ -3,6 +3,7 @@ package io.github.bebhuvan.yawp.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -130,7 +136,8 @@ fun YawpSwitchRow(
     detailColor: Color? = null,
 ) {
     val colors = LocalYawpColors.current
-    SettingRowFrame(onClick = { onCheckedChange(!checked) }, role = Role.Switch, modifier = modifier) {
+    val toggle = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+    SettingRowFrame(onClick = null, modifier = modifier.then(toggle)) {
         RowText(
             title = title,
             detail = detail,
@@ -138,7 +145,7 @@ fun YawpSwitchRow(
             detailColor = detailColor ?: colors.dim,
             modifier = Modifier.weight(1f),
         )
-        YawpSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        YawpSwitch(checked = checked)
     }
 }
 
@@ -156,16 +163,17 @@ fun YawpStepperRow(
     val colors = LocalYawpColors.current
     SettingRowFrame(onClick = null) {
         RowText(title, detail, colors.ink, colors.dim, Modifier.weight(1f))
-        StepButton("−", canDecrease, "Less", onDecrease)
+        StepButton("−", canDecrease, "$title, less", onDecrease)
         Text(
             text = valueLabel,
             style = TextStyle(fontFamily = AlbertSans, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colors.ink, fontFeatureSettings = "tnum"),
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .widthIn(min = 44.dp)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 4.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
         )
-        StepButton("+", canIncrease, "More", onIncrease)
+        StepButton("+", canIncrease, "$title, more", onIncrease)
     }
 }
 
@@ -213,14 +221,13 @@ fun <T> YawpChoiceRow(
 private fun SettingRowFrame(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    role: Role = Role.Button,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(role = role, onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 24.dp, vertical = 13.dp),
         content = content,
     )
@@ -258,7 +265,8 @@ private fun StepButton(label: String, enabled: Boolean, description: String, onC
             .alpha(if (enabled) 1f else 0.35f)
             .clip(YawpPillShape)
             .background(colors.field)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = description },
     ) {
         Text(text = label, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = colors.ink)
     }
