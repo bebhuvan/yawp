@@ -545,9 +545,10 @@ class YawpEngineCoordinator(private val context: Context) {
             rec == null || detector == null -> Result.failure(IOException("No speech model is loaded"))
             else -> {
                 runCatching {
+                    session.phrases.stopped = true
                     detector.flush()
                     decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                    decodeQuietSpeech(session, rec, session.audio.totalSamples)
+                    decodeTheRest(session, rec)
                     session.decodeError?.let { throw IOException(it) }
                     val heard = session.phrases.text
                     if (isUnheardSpeech(heard, session.phrases.foundSpeech, totalSamples, session.private)) {
@@ -782,7 +783,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     }
                     detector.flush()
                     decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                    decodeQuietSpeech(session, rec, session.audio.totalSamples)
+                    decodeTheRest(session, rec)
                 }
                 session.decodeError?.let { throw IOException(it) }
 
@@ -1243,6 +1244,17 @@ class YawpEngineCoordinator(private val context: Context) {
                 TextTransformer.run(config, instruction, text)
             }
             onMain { onResult(res) }
+        }
+    }
+
+    /** What is left once the detector has given its last phrase. */
+    private fun decodeTheRest(session: ActiveSession, rec: OfflineRecognizer) {
+        decodeQuietSpeech(session, rec, session.audio.totalSamples)
+        if (session.decodeError != null) return
+        try {
+            session.phrases.finish { from, to -> transcribeSlice(rec, session.audio.slice(from, to)) }
+        } catch (e: Throwable) {
+            session.decodeError = e.message ?: "Decoding failed"
         }
     }
 

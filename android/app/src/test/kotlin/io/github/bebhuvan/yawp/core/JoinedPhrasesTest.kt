@@ -28,23 +28,68 @@ class JoinedPhrasesTest {
     fun phrasesJoinUntilThePassageIsLongEnoughThenSettle() {
         val phrases = JoinedPhrases(12 * second)
         assertEquals(listOf(4, 9, 13, 5), phrases.decodeEach(4, 9, 13, 18))
-        assertEquals("13s ", phrases.settled)
         assertEquals("13s 5s", phrases.text)
         assertEquals(13 * second, phrases.openFrom)
+    }
+
+    /** Feeds passages ending at the given seconds; [heard] is what a decode across a seam gives. */
+    private fun JoinedPhrases.withSeams(heard: String, vararg passages: Pair<Int, String>): Int {
+        var across = 0
+        for ((end, words) in passages) {
+            val passage = openFrom to end * second
+            decode(listOf(end * second - LivePhrasePlanner.MARGIN_SAMPLES), 100 * second, silent) { from, to ->
+                if (from to to == passage) words else heard.also { across++ }
+            }
+        }
+        return across
+    }
+
+    @Test
+    fun aStopInTheMiddleOfASentenceGoesOnceBothSidesAreHeard() {
+        val phrases = JoinedPhrases()
+        val first = 9 to "The kettle is."
+        assertEquals(1, phrases.withSeams("kettle is very hot", first, 16 to "very hot today"))
+        assertEquals("The kettle is very hot today", phrases.text)
+        // The next decode of the passage does not listen across the seam again.
+        assertEquals(0, phrases.withSeams("", 20 to "very hot today. Mind it."))
+        assertEquals("The kettle is very hot today. Mind it.", phrases.text)
+    }
+
+    @Test
+    fun aSeamWhoseSidesAgreeCostsNothing() {
+        val phrases = JoinedPhrases()
+        assertEquals(0, phrases.withSeams("wrong", 9 to "It is hot.", 18 to "Pour it."))
+        assertEquals("It is hot. Pour it.", phrases.text)
+    }
+
+    @Test
+    fun aSeamNearTheEndIsMendedWhenTheDictationIsFinished() {
+        val phrases = JoinedPhrases()
+        assertEquals(0, phrases.withSeams("", 9 to "It is hot. Mind the."))
+        phrases.stopped = true
+        assertEquals(0, phrases.withSeams("", 12 to "kettle"))
+        assertEquals("It is hot. Mind ", phrases.settled)
+        // The audio before the seam is still needed.
+        assertEquals(4 * second, phrases.neededFrom)
+        phrases.finish { from, to ->
+            assertEquals(6 * second to 12 * second, from to to)
+            "mind the kettle"
+        }
+        assertEquals("It is hot. Mind the kettle", phrases.text)
     }
 
     @Test
     fun aPassageNeverGrowsPastTheLongestDecode() {
         val phrases = JoinedPhrases(12 * second)
         assertEquals(listOf(10, 25), phrases.decodeEach(10, 35))
-        assertEquals("10s 25s ", phrases.settled)
+        assertEquals("10s 25s", phrases.text)
     }
 
     @Test
     fun aLongSilenceIsNotDecodedWithThePhraseAfterIt() {
         val phrases = JoinedPhrases(12 * second)
         assertEquals(listOf(13, 30), phrases.decodeEach(13, 58))
-        assertEquals("13s 30s ", phrases.settled)
+        assertEquals("13s 30s", phrases.text)
     }
 
     @Test
@@ -52,7 +97,7 @@ class JoinedPhrasesTest {
         val phrases = JoinedPhrases(8 * second)
         // 7 s, then a phrase ending at 16 s: 9 s are decoded, not 16.
         assertEquals(listOf(7, 9), phrases.decodeEach(7, 16))
-        assertEquals("7s 9s ", phrases.settled)
+        assertEquals("7s 9s", phrases.text)
     }
 
     @Test

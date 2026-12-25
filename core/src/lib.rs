@@ -9,6 +9,7 @@ mod engine;
 mod history;
 mod live;
 mod score;
+mod seam;
 mod text;
 mod wav;
 

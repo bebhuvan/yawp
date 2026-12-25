@@ -1,0 +1,66 @@
+package io.github.bebhuvan.yawp.core
+
+/**
+ * The stop and the capital where two separately decoded passages meet, matching
+ * `core/src/seam.rs` (D83).
+ *
+ * The model often ends a passage with a full stop, or starts one with a capital, in the middle
+ * of a sentence. Where the two sides contradict each other, one of them is wrong; which one is
+ * decided by what is heard when both are decoded together.
+ */
+object Seams {
+    private val space = Regex("\\s+")
+
+    /** Whether one side says that a sentence ends here and the other that it goes on. */
+    fun looksWrong(before: CharSequence, after: CharSequence): Boolean {
+        val last = words(before).lastOrNull() ?: return false
+        val first = words(after).firstOrNull() ?: return false
+        val letter = first.firstOrNull { it.isLetter() } ?: return false
+        return when {
+            letter.isLowerCase() -> endsSentence(last)
+            letter.isUpperCase() -> !endsSentence(last) && first != "I" && !first.startsWith("I'")
+            else -> false
+        }
+    }
+
+    /**
+     * [before] and [after] with the punctuation and the capital between them taken from [heard], one
+     * decode across both. Only if it has the same two words side by side: no word ever changes.
+     */
+    fun mend(before: String, after: String, heard: String): Pair<String, String> {
+        val unchanged = before to after
+        val last = words(before).lastOrNull() ?: return unchanged
+        val first = words(after).firstOrNull() ?: return unchanged
+        val (heardLast, heardFirst) = words(heard).zipWithNext()
+            .firstOrNull { (a, b) -> sameWord(a, last) && sameWord(b, first) } ?: return unchanged
+        val kept = before.trimEnd().length - last.length
+        val start = after.length - after.trimStart().length
+        val end = heardLast.drop(withoutEnd(heardLast).length)
+        return before.replaceRange(kept, kept + last.length, withoutEnd(last) + end) to
+            after.replaceRange(start, start + first.length, withFirstLetterOf(first, heardFirst))
+    }
+
+    /** [text] up to its last word, which a later mend may still change. */
+    fun withoutLastWord(text: String): String =
+        text.take(text.trimEnd().length - (words(text).lastOrNull()?.length ?: 0))
+
+    private fun words(text: CharSequence): List<String> = text.trim().split(space).filter { it.isNotEmpty() }
+
+    private fun endsSentence(word: String): Boolean =
+        word.trimEnd('"', '\'', '”', '’', ')').lastOrNull() in setOf('.', '?', '!')
+
+    /** A word without the punctuation after it. */
+    private fun withoutEnd(word: String): String = word.trimEnd { !it.isLetterOrDigit() }
+
+    private fun sameWord(a: String, b: String): Boolean {
+        val letters = a.filter { it.isLetterOrDigit() }
+        return letters.isNotEmpty() && letters.equals(b.filter { it.isLetterOrDigit() }, ignoreCase = true)
+    }
+
+    /** [word], with its first letter as large or small as that of [model], the same word. */
+    private fun withFirstLetterOf(word: String, model: String): String {
+        val at = word.indexOfFirst { it.isLetter() }
+        val letter = model.firstOrNull { it.isLetter() }
+        return if (at < 0 || letter == null) word else word.replaceRange(at, at + 1, letter.toString())
+    }
+}

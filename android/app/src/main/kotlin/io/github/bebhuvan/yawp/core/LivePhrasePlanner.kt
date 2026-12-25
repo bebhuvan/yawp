@@ -31,7 +31,7 @@ object LivePhrasePlanner {
     fun freeSettledAudio(audio: ChunkedAudioBuffer, phrases: JoinedPhrases, decodeQuiet: (until: Int) -> Unit) {
         if (audio.totalSamples <= JoinedPhrases.MAX_JOINED_SAMPLES) return
         quietAudioToDecode(retained = audio.retainedSamples(), total = audio.totalSamples)?.let(decodeQuiet)
-        audio.discardBefore(phrases.openFrom)
+        audio.discardBefore(phrases.neededFrom)
     }
 
     /**

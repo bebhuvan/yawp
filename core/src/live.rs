@@ -6,7 +6,7 @@ use std::{fmt, path::Path};
 
 use sherpa_onnx::{SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
 
-use crate::{Engine, EngineError, SAMPLE_RATE};
+use crate::{Engine, EngineError, SAMPLE_RATE, seam};
 
 /// How phrases are found. Chosen with `scripts/bench --live`; see DECISIONS.md.
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +94,23 @@ const MARGIN: usize = SAMPLE_RATE as usize / 4;
 /// 30 s window and bounds the work left when the speaker stops.
 const MAX_JOINED: usize = SAMPLE_RATE as usize * 30;
 
+/// How much is decoded on each side of a seam to mend it. 3 s mended fewer, 7 s no more.
+const ACROSS: usize = SAMPLE_RATE as usize * 5;
+/// The same once the user has stopped speaking, and waits for it.
+const ACROSS_AT_THE_END: usize = SAMPLE_RATE as usize * 3;
+/// A seam can be mended once this much after it has been decoded. Waiting for more left
+/// more seams for the end.
+const ENOUGH_AFTER_SEAM: usize = SAMPLE_RATE as usize;
+
+/// Where the open passage meets the settled text, until that passage settles too.
+#[derive(Debug)]
+struct Seam {
+    /// Where the last settled passage starts.
+    from: usize,
+    /// What one decode across the seam gave, once it was needed.
+    heard: Option<String>,
+}
+
 /// One dictation in progress. Feed it audio as it arrives, then `finish`.
 ///
 /// It owns only the audio and text; the engine and detector are lent to each
@@ -106,13 +123,16 @@ pub struct Live {
     audio: Vec<f32>,
     /// Everything before this sample has been decoded at least once.
     decoded_until: usize,
-    /// Text that will not change any more.
+    /// Text that will not change any more, except for its last word while there is a `seam`.
     settled: String,
+    seam: Option<Seam>,
     /// Where the open passage starts. Its phrases are decoded again, together,
     /// each time another one joins them.
     open_from: usize,
     /// The open passage's text so far.
     open: String,
+    /// The user has stopped speaking and waits for the text.
+    stopped: bool,
     error: Option<EngineError>,
 }
 
@@ -138,7 +158,10 @@ impl Live {
     /// The text so far that later speech can no longer change.
     #[must_use]
     pub fn settled(&self) -> &str {
-        &self.settled
+        match self.seam {
+            Some(_) => seam::without_last_word(&self.settled),
+            None => &self.settled,
+        }
     }
 
     /// Decodes whatever is still pending and returns the whole dictation's text.
@@ -151,6 +174,7 @@ impl Live {
         engine: &Engine,
         detector: &mut PhraseDetector,
     ) -> Result<String, EngineError> {
+        self.stopped = true;
         detector.vad.flush();
         let ends = drain_segment_ends(detector);
         self.decode_phrases(&ends, detector.join, |audio| engine.transcribe(audio));
@@ -158,7 +182,7 @@ impl Live {
         // and has audible energy (e.g. quiet speech below the 0.3 VAD threshold,
         // even when earlier phrases were already decoded).
         self.decode_trailing_audible(|audio| engine.transcribe(audio));
-        self.settle();
+        self.settle(&mut |audio| engine.transcribe(audio));
         match self.error.take() {
             Some(error) => Err(error),
             None => Ok(std::mem::take(&mut self.settled)),
@@ -203,10 +227,10 @@ impl Live {
             // Joined to an already long passage, a long phrase would leave too much to
             // decode at once: the slowest waits came from there (DECISIONS.md D48).
             if self.decoded_until > self.open_from && to - self.open_from > join + join / 2 {
-                self.settle();
+                self.settle(&mut transcribe);
             }
             if to - self.open_from > MAX_JOINED {
-                self.settle();
+                self.settle(&mut transcribe);
                 // A long silence came first. The phrase itself is shorter than this, so
                 // the cut falls before it, and the silence is decoded only if audible.
                 let from = to.saturating_sub(MAX_JOINED);
@@ -229,16 +253,57 @@ impl Live {
             }
             self.decoded_until = to;
             if to - self.open_from >= join {
-                self.settle();
+                self.settle(&mut transcribe);
+            } else if !self.stopped && to - self.open_from >= ENOUGH_AFTER_SEAM {
+                // Now, while the user speaks, rather than after they stop.
+                self.mend_seam(&mut transcribe);
             }
         }
     }
 
     /// Closes the open passage: its text is final and the next one starts after it.
-    fn settle(&mut self) {
+    fn settle<F>(&mut self, transcribe: &mut F)
+    where
+        F: FnMut(&[f32]) -> Result<String, EngineError>,
+    {
+        self.mend_seam(transcribe);
         let text = std::mem::take(&mut self.open);
         self.push_settled(&text);
+        self.seam = (!text.trim().is_empty()).then_some(Seam {
+            from: self.open_from,
+            heard: None,
+        });
         self.open_from = self.decoded_until;
+    }
+
+    /// Where the settled text and the open passage contradict each other about a sentence
+    /// ending between them, listens across the seam and follows that.
+    fn mend_seam<F>(&mut self, transcribe: &mut F)
+    where
+        F: FnMut(&[f32]) -> Result<String, EngineError>,
+    {
+        let Some(seam) = self.seam.as_mut() else {
+            return;
+        };
+        if self.error.is_some() || !seam::looks_wrong(&self.settled, &self.open) {
+            return;
+        }
+        if seam.heard.is_none() {
+            let side = if self.stopped {
+                ACROSS_AT_THE_END
+            } else {
+                ACROSS
+            };
+            let from = seam.from.max(self.open_from.saturating_sub(side));
+            let to = self.decoded_until.min(self.open_from + side);
+            match transcribe(&self.audio[from..to]) {
+                Ok(text) => seam.heard = Some(text),
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if let Some(heard) = &seam.heard {
+            seam::mend(&mut self.settled, &mut self.open, heard);
+        }
     }
 
     fn push_settled(&mut self, text: &str) {
@@ -271,13 +336,16 @@ impl Live {
         F: FnMut(&[f32]) -> Result<String, EngineError>,
     {
         const CHUNK: usize = SAMPLE_RATE as usize * 20;
-        self.settle();
+        self.settle(transcribe);
         while self.error.is_none() && self.decoded_until < to {
             let end = (self.decoded_until + CHUNK).min(to);
             let audio = &self.audio[self.decoded_until..end];
             if has_audible_energy(audio) {
                 match hear(audio, transcribe) {
-                    Ok(text) => self.push_settled(&text),
+                    Ok(text) => {
+                        self.push_settled(&text);
+                        self.seam = None;
+                    }
                     Err(error) => self.error = Some(error),
                 }
             }
@@ -402,7 +470,7 @@ mod tests {
     fn phrases_join_until_the_passage_is_long_enough_then_settle() {
         let mut live = seconds_of_audio(40);
         assert_eq!(decode_each(&mut live, &[4, 9, 13, 18], 12), [4, 9, 13, 5]);
-        assert_eq!(live.settled(), "13s ");
+        assert_eq!(live.settled, "13s ");
         assert_eq!(live.open, "5s");
     }
 
@@ -411,14 +479,71 @@ mod tests {
         let mut live = seconds_of_audio(40);
         // 7 s, then a phrase ending at 16 s: 9 s are decoded, not 16.
         assert_eq!(decode_each(&mut live, &[7, 16], 8), [7, 9]);
-        assert_eq!(live.settled(), "7s 9s ");
+        assert_eq!(live.settled, "7s 9s ");
+    }
+
+    /// Feeds passages ending at the given seconds, `heard` being what a decode across
+    /// a seam gives. Returns the live text and how many such decodes there were.
+    fn with_seams(passages: &[(usize, &str)], heard: &str) -> (Live, usize) {
+        let mut live = seconds_of_audio(60);
+        let mut across = 0;
+        for (end, text) in passages {
+            let from = live.open_from;
+            let whole = end * SECOND - from;
+            live.decode_phrases(&[end * SECOND - MARGIN], 8 * SECOND, |audio| {
+                if audio.len() == whole {
+                    return Ok((*text).to_owned());
+                }
+                across += 1;
+                Ok(heard.to_owned())
+            });
+        }
+        (live, across)
+    }
+
+    #[test]
+    fn a_stop_in_the_middle_of_a_sentence_goes_once_both_sides_are_heard() {
+        let passages = [(9, "The kettle is."), (16, "very hot today")];
+        let (live, across) = with_seams(&passages, "kettle is very hot");
+        assert_eq!(across, 1);
+        assert_eq!(live.settled, "The kettle is ");
+        assert_eq!(live.open, "very hot today");
+        // The next decode of the passage does not listen across the seam again.
+        let more = [passages[0], passages[1], (20, "very hot today. Mind it.")];
+        let (live, across) = with_seams(&more, "kettle is very hot");
+        assert_eq!(across, 1);
+        assert_eq!(live.settled, "The kettle is very hot today. Mind it. ");
+    }
+
+    #[test]
+    fn a_seam_whose_sides_agree_costs_nothing() {
+        let (live, across) = with_seams(&[(9, "It is hot."), (18, "Pour it.")], "wrong");
+        assert_eq!(across, 0);
+        assert_eq!(live.settled, "It is hot. Pour it. ");
+    }
+
+    #[test]
+    fn what_may_still_change_is_not_called_settled() {
+        let (mut live, _) = with_seams(&[(9, "It is hot. Mind the.")], "");
+        assert_eq!(live.settled(), "It is hot. Mind ");
+        // The user has stopped: the seam is heard once, at the end, and on less audio.
+        live.stopped = true;
+        live.decode_phrases(&[12 * SECOND - MARGIN], 8 * SECOND, |_| Ok("kettle".into()));
+        let mut heard = Vec::new();
+        live.settle(&mut |audio| {
+            heard.push(audio.len() / SECOND);
+            Ok("mind the kettle".into())
+        });
+        assert_eq!(heard, [6]);
+        assert_eq!(live.settled(), "It is hot. Mind the ");
+        assert_eq!(live.settled, "It is hot. Mind the kettle ");
     }
 
     #[test]
     fn joining_nothing_decodes_each_phrase_once() {
         let mut live = seconds_of_audio(40);
         assert_eq!(decode_each(&mut live, &[4, 9, 13], 0), [4, 5, 4]);
-        assert_eq!(live.settled(), "4s 5s 4s ");
+        assert_eq!(live.settled, "4s 5s 4s ");
     }
 
     #[test]
@@ -428,14 +553,14 @@ mod tests {
         // Something audible in the silence is still decoded, on its own.
         live.audio[60 * SECOND..61 * SECOND].fill(0.1);
         assert_eq!(decode_each(&mut live, &[98], 12), [10, 30]);
-        assert_eq!(live.settled(), "13s 30s 10s 30s ");
+        assert_eq!(live.settled, "13s 30s 10s 30s ");
     }
 
     #[test]
     fn a_passage_never_grows_past_the_longest_decode() {
         let mut live = seconds_of_audio(60);
         assert_eq!(decode_each(&mut live, &[10, 35], 12), [10, 25]);
-        assert_eq!(live.settled(), "10s 25s ");
+        assert_eq!(live.settled, "10s 25s ");
     }
 
     #[test]
@@ -456,8 +581,8 @@ mod tests {
         let mut live = seconds_of_audio(10);
         decode_each(&mut live, &[4], 12);
         live.decode_phrases(&[8 * SECOND], 12 * SECOND, |_| Ok(" ".into()));
-        live.settle();
-        assert_eq!(live.settled(), "4s ");
+        live.settle(&mut |_| Ok(String::new()));
+        assert_eq!(live.settled, "4s ");
     }
 
     #[test]
@@ -587,7 +712,9 @@ mod tests {
             decoded_until: sr,
             open_from: 0,
             settled: String::new(),
+            seam: None,
             open: "First phrase".into(),
+            stopped: false,
             error: None,
         };
         let mut seen_ranges = Vec::new();
@@ -597,7 +724,7 @@ mod tests {
         });
         assert_eq!(seen_ranges, vec![sr * 2]);
         assert_eq!(live.decoded_until, sr * 3);
-        assert_eq!(live.settled(), "First phrase quiet tail ");
+        assert_eq!(live.settled, "First phrase quiet tail ");
         assert!(live.error.is_none());
     }
 
@@ -614,7 +741,9 @@ mod tests {
             decoded_until: sr,
             open_from: 0,
             settled: String::new(),
+            seam: None,
             open: "First phrase".into(),
+            stopped: false,
             error: None,
         };
         let mut called = false;

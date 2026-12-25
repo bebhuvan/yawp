@@ -1254,3 +1254,40 @@ copy of yawp dictated into it.
 - **The words still go only into the field they were dictated for.** The box in X kept its identity while watched.
 - **Password fields in such apps are now recognised too**, so the button hides there as it does elsewhere.
 - For showing the button this is done only with a keyboard open, because it runs whenever the screen changes.
+
+## D83. Where a join looks wrong, yawp listens across it
+
+A dictation is settled in passages of about 8 seconds (D43). The model often ends one with a full stop, or starts one
+with a capital, in the middle of a sentence. In the owner's 96 phone dictations with `parakeet-v2`, none of the 38 under
+8 seconds had such a fault, and up to 28 of the 58 longer ones did.
+
+- **A join looks wrong when its two sides contradict each other:** a stop before a small letter, or a capital with no stop
+  before it. Then 5 s on each side are decoded together, and the stop and the capital are taken from that. Only if it has
+  the same two words side by side, so a word never changes.
+- **It is done while the user still speaks,** from 1 s after the join. Once they have stopped it takes 3 s on each side,
+  because they are waiting.
+- **The last word before a join is not settled until the next passage is,** as AI Polish must not be sent text that can
+  still change.
+
+Test speech, 0.4 s pause. "Right" means the same stop and capital as one decode of up to 12 s on each side: a stand-in,
+as the recordings have no true punctuation. The waits use fixed decoding costs, so that other work on the laptop does not
+count.
+
+| | Joins right | Stop before a small letter | Words wrong | Median wait | 9 in 10 within |
+| --- | --- | --- | --- | --- | --- |
+| `parakeet-v2` before | 154 of 202 | 13 | 149 of 6,257 | 0.84, 0.67 s | 1.12, 0.91 s |
+| **`parakeet-v2` now** | **168 of 202** | **2** | 149 of 6,257 | 0.86, 0.69 s | 1.12, 1.18 s |
+| `parakeet-110m` before | 121 of 188 | 13 | 180 of 6,257 | 0.32, 0.27 s | 0.40, 0.34 s |
+| **`parakeet-110m` now** | **159 of 188** | **2** | 180 of 6,257 | 0.33, 0.31 s | 0.57, 0.49 s |
+
+(Waits: longer recordings, then talk.) A stop followed by a capital agrees with itself, so it is not noticed: most of the
+faults that are left are of that kind.
+
+Rejected:
+
+- **Making common words small after no stop.** Often the capital was right and the stop was missing: with `parakeet-v2`
+  it mended 2 capitals and broke 18.
+- **Listening across every join.** With `parakeet-v2` 173 joins were right instead of 171, for about four times the work.
+- **5 s on each side at the end as well.** Two more joins right with `parakeet-110m`, for up to 0.1 s more waiting.
+- **Not listening at all once the user has stopped.** No extra wait, but 151 right with `parakeet-110m`, and in a short
+  dictation the last join is often the only one.
