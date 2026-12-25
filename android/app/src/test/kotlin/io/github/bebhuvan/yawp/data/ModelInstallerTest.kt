@@ -182,9 +182,37 @@ class ModelInstallerTest {
             }
             return tries
         }
-        assertEquals(9, tries(cancelled = false, IOException("connection reset")))
+        // It never began to arrive.
+        assertEquals(5, tries(cancelled = false, IOException("connection reset")))
         assertEquals(1, tries(cancelled = false, RefusedException("HTTP 404 from server")))
         assertEquals(1, tries(cancelled = true, IOException("cancelled")))
+    }
+
+    @Test
+    fun manyDropsDoNotAddUpWhileMoreArrives() {
+        val destination = File(temp.root, "slow")
+        val pauses = ArrayList<Long>()
+        var tries = 0
+        assertThrows(IOException::class.java) {
+            resuming(destination, AtomicBoolean(false), pause = { pauses.add(it) }) {
+                tries += 1
+                if (tries <= 30) destination.appendText("a")
+                throw IOException("connection reset")
+            }
+        }
+        assertEquals(38, tries)
+        assertEquals(List(30) { 2_000L }, pauses.take(30))
+        // Then about four minutes of patience.
+        assertEquals(240_000L, pauses.drop(30).sum())
+    }
+
+    @Test
+    fun onlyAnArchiveNeedsRoomTwice() {
+        val accurate = ModelCatalog.asset("parakeet-v2")!!
+        val fast = ModelCatalog.asset("parakeet-110m")!!
+        assertTrue(accurate.stagingBytes < accurate.bytes * 11 / 10)
+        assertTrue(accurate.stagingBytes >= accurate.bytes)
+        assertEquals(fast.bytes * 5 / 2, fast.stagingBytes)
     }
 
     @Test

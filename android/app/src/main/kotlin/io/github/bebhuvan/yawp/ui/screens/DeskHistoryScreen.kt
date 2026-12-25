@@ -190,7 +190,10 @@ fun DeskHistoryScreen(
         search("", starred = false)
     }
 
-    BackHandler(enabled = searchOpen, onBack = ::closeSearch)
+    // Over a note, Back finishes the note (MainActivity); the search lies hidden behind it.
+    val noteOpen = state.recordingIsNote &&
+        (state.status is EngineStatus.Recording || state.status is EngineStatus.Starting)
+    BackHandler(enabled = searchOpen && !noteOpen, onBack = ::closeSearch)
 
     // Left open overnight, "Today" would go on meaning yesterday.
     var today by remember { mutableStateOf(LocalDate.now()) }

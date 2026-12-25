@@ -52,7 +52,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InterruptedIOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -948,10 +947,9 @@ class YawpEngineCoordinator(private val context: Context) {
                         }
                     },
                 )
-            } catch (_: InterruptedIOException) {
-                error = null
             } catch (e: Exception) {
-                error = e.message ?: "Download failed"
+                // A time-out is an InterruptedIOException too, so only the flag tells a cancel.
+                error = if (cancel.get()) null else e.message ?: "Download failed"
             } finally {
                 synchronized(downloadCancels) {
                     downloadCancels.remove(name)

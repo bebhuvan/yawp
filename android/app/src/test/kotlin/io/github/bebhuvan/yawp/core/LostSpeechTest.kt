@@ -34,6 +34,14 @@ class LostSpeechTest {
     }
 
     @Test
+    fun languagesWithoutSpacesAreBelieved() {
+        val said = "吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ"
+        var decodes = 0
+        assertEquals(said, LivePhrasePlanner.hear(sound(12)) { decodes++; said })
+        assertEquals(1, decodes)
+    }
+
+    @Test
     fun aWordIsKeptWhenItsPartsHoldNoMore() {
         assertEquals("Hm.", LivePhrasePlanner.hear(sound(20)) { if (it.size == 20 * second) "Hm." else "" })
     }

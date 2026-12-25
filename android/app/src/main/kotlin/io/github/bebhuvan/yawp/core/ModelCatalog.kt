@@ -28,6 +28,10 @@ data class PinnedAsset(
     val files: List<PinnedFile>,
 ) {
     val bytes: Long get() = files.sumOf { it.bytes }
+
+    /** The room an install needs: an archive lies beside its unpacked weights for a while (~2.5x). */
+    val stagingBytes: Long
+        get() = files.sumOf { if (".tar." in it.url) it.bytes * 5 / 2 else it.bytes * 21 / 20 }
 }
 
 data class CustomModel(

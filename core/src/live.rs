@@ -299,10 +299,10 @@ fn drain_segment_ends(detector: &mut PhraseDetector) -> Vec<usize> {
     ends
 }
 
-/// Below this, a result with hardly any words is believed.
+/// Below this, a result with hardly any letters is believed.
 const MIN_RETRIED: usize = SAMPLE_RATE as usize * 6;
 
-/// Transcribes `audio`, not believing a long audible stretch with hardly a word in it:
+/// Transcribes `audio`, not believing a long audible stretch with hardly a letter in it:
 /// Parakeet sometimes returns nothing at all, or one word, for many seconds of clear
 /// speech, and finds the rest when the same audio comes in two parts (DECISIONS.md D66).
 fn hear<F>(audio: &[f32], transcribe: &mut F) -> Result<String, EngineError>
@@ -310,20 +310,25 @@ where
     F: FnMut(&[f32]) -> Result<String, EngineError>,
 {
     let text = transcribe(audio)?;
-    let words = text.split_whitespace().count();
-    // Even slow speech has more than a word every three seconds of sound.
-    if audio.len() < MIN_RETRIED || words * 3 * SAMPLE_RATE as usize >= audible_samples(audio) {
+    let letters = letters(&text);
+    // Even slow speech has more than a letter for every second of sound. Words cannot be
+    // counted: not every language puts spaces between them.
+    if audio.len() < MIN_RETRIED || letters * SAMPLE_RATE as usize >= audible_samples(audio) {
         return Ok(text);
     }
     let (first, second) = audio.split_at(quietest(audio));
     let first = hear(first, transcribe)?;
     let second = hear(second, transcribe)?;
     let parts = format!("{} {}", first.trim(), second.trim());
-    if parts.split_whitespace().count() > words {
+    if self::letters(&parts) > letters {
         Ok(parts.trim().to_owned())
     } else {
         Ok(text)
     }
+}
+
+fn letters(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
 /// The middle of the quietest 100 ms in the middle half of `audio`: the place least
@@ -495,6 +500,17 @@ mod tests {
             text.ok().as_deref(),
             Some("Creep in twixt vows and change decrees of kings")
         );
+    }
+
+    #[test]
+    fn languages_without_spaces_are_believed() {
+        let said = "吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ";
+        let mut decodes = 0;
+        let text = hear(&vec![0.1; 12 * SECOND], &mut |_: &[f32]| {
+            decodes += 1;
+            Ok(said.into())
+        });
+        assert_eq!((text.ok().as_deref(), decodes), (Some(said), 1));
     }
 
     #[test]

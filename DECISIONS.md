@@ -1033,24 +1033,28 @@ no longer matched, so every new install of either would have been refused, in th
 - A model still arrives whole or not at all: `kind` is written only after its last file is verified.
 - The download is larger (661 MB instead of 482 MB for Accurate), because single files are not compressed. Unpacking,
   slow on a phone, is gone.
-- A dropped connection no longer starts a download over. Both apps go on from the bytes they have, nine tries in all,
-  and stop at once when the server refuses. curl's own `--retry` was tried first and rejected: it began again at the
-  first byte. Over a test server that cut the line four times, the file arrived identical.
+- A dropped connection no longer starts a download over: both apps go on from the bytes they have. They give up after
+  about four minutes in which nothing new arrives, or half a minute if a file never began, and at once when the server
+  says no or the disk is full. Only then is what had arrived deleted. curl's own `--retry` was tried first and
+  rejected: it began again at the first byte. Against a test server that dropped the line, answered "busy" in between,
+  or could not resume, the desktop's download arrived identical each time.
+- Android asks for 2.5 times the size in free space only for archives, which lie beside their unpacked files for a while.
 - A test on Android compares its catalogue with `assets.tsv`, so the two apps cannot drift apart.
 
 `parakeet-110m` and the voice detector stay on GitHub: their files there have not changed since they were pinned.
 Rejected: a copy of the models in yawp's own releases, which would be ours to keep and to license-check for good.
 
-## D66. A long passage with hardly a word in it is heard again in two parts
+## D66. A long passage with hardly a letter in it is heard again in two parts
 
 Parakeet Accurate sometimes returns nothing at all, or one word, for many seconds of clear speech. In one test dictation
 it dropped a passage of 27.7 s, 45 words, without an error. The same audio cut into fixed lengths (14 minutes) shows
 that length brings it on: none of 105 passages of 8 s, none of 60 of 14 s, 1 of 42 of 20 s, 1 of 30 of 28 s. Fast did
 not do it at any length.
 
-- **Six seconds or more of audio with less than a word for every three seconds of sound is not believed.** It is cut
+- **Six seconds or more of audio with less than a letter for every second of sound is not believed.** It is cut
   at the quietest moment in its middle half and each part is heard on its own, again in parts if need be. The parts are
-  kept only if they hold more words. Both apps do the same.
+  kept only if they hold more. Both apps do the same. Letters are counted, not words, because Japanese, Chinese and
+  Thai have no spaces between them.
 - Replayed before and after, through the same phrase cutting as in the app:
 
 | | 24 dictations with pauses, 2,101 words | 40 clips of unbroken speech, 4,156 words |
@@ -1061,6 +1065,8 @@ not do it at any length.
 
 - **The whole gain is that one passage.** Every other text is the same to the letter, and so are the waits. This is a
   rare fault made rarer, not a model that hears better.
+- On a simulated phone the same recording came out whole with and without this, as its speech is cut at slightly other
+  places there. So on the phone it is shown to do no harm, not yet to help.
 - Asking again could invent words. White, pink and brown noise, hum, typing and tones gave none, with either model. Ten
   voices at once gave Fast six words where it had given none; Accurate already wrote words for them before.
 - Long loud noise costs up to five times the decoding, which happens in the background except for the last phrase.

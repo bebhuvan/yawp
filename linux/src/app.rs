@@ -155,6 +155,17 @@ pub fn run(show: bool) -> io::Result<()> {
             None
         }
     };
+    if let Some(typed) = settings.pages_dir.as_deref().map(str::trim)
+        && !typed.is_empty()
+        && let Ok(root) = crate::pages::root_from(typed)
+        && let Some(old) = crate::pages::left_behind(typed, &root, &std::env::current_dir()?)
+    {
+        notices.push(format!(
+            "Some pages are in {}, where an older Yawp put them. Move them to {} to see them here",
+            old.display(),
+            root.display()
+        ));
+    }
     if !show {
         for notice in &notices {
             eprintln!("yawp: {notice}");

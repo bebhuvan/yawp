@@ -69,6 +69,14 @@ fn home() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))
 }
 
+/// Where yawp 1.0.0 put the pages of a folder typed as `typed`, if some are still there
+/// and `root` is not it: it took `~` literally and began at `started_in`.
+pub fn left_behind(typed: &str, root: &Path, started_in: &Path) -> Option<PathBuf> {
+    let old = started_in.join(typed);
+    let has_pages = old != root && list(&old).is_ok_and(|pages| !pages.is_empty());
+    has_pages.then_some(old)
+}
+
 /// Lists all `.md` pages in `root` and its immediate non-hidden subdirectories,
 /// newest-modified first. A missing root returns an empty list.
 ///
@@ -618,6 +626,21 @@ mod tests {
             assert_eq!(root_from(typed)?, meant, "{typed}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn pages_an_older_yawp_put_in_a_folder_called_tilde_are_noticed() -> io::Result<()> {
+        let started_in = temp("tilde");
+        let root = started_in.join("vault");
+        let old = started_in.join("~/vault");
+        fs::create_dir_all(&old)?;
+        assert_eq!(left_behind("~/vault", &root, &started_in), None);
+        fs::write(old.join("Plan.md"), "words")?;
+        assert_eq!(left_behind("~/vault", &root, &started_in), Some(old));
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("Plan.md"), "words")?;
+        assert_eq!(left_behind("vault", &root, &started_in), None);
+        fs::remove_dir_all(started_in)
     }
 
     #[test]

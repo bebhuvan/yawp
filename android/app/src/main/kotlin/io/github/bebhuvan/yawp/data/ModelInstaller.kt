@@ -34,31 +34,49 @@ interface DownloadTransport {
     )
 }
 
-/** The server answered, and the answer was no: asking again would not help. */
+/** Asking again would not help: the server said no, or there is nowhere to write. */
 class RefusedException(message: String) : IOException(message)
 
+/** How many tries in a row may bring nothing new, as in `linux/src/models.rs`. */
 private const val DOWNLOAD_TRIES = 9
-private const val RETRY_DELAY_MS = 2_000L
+private const val FIRST_DOWNLOAD_TRIES = 5
+private const val LONGEST_PAUSE_MS = 60_000L
 
 /**
  * Runs [attempt] with the number of bytes [destination] already holds until it succeeds, so that a
  * dropped connection goes on where it stopped. The checksum still decides whether the file is right.
+ * Every failure in a row that brings nothing new doubles the [pause].
  */
 internal fun resuming(
     destination: File,
     cancel: AtomicBoolean,
-    pause: () -> Unit,
+    pause: (Long) -> Unit,
     attempt: (from: Long) -> Unit,
 ) {
-    var tries = 1
+    var most = 0L
+    var failures = 0
     while (true) {
         try {
             return attempt(if (destination.isFile) destination.length() else 0L)
         } catch (e: IOException) {
-            if (e is RefusedException || cancel.get() || tries == DOWNLOAD_TRIES) throw e
-            tries += 1
-            pause()
+            if (e is RefusedException || cancel.get()) throw e
+            if (destination.length() > most) {
+                most = destination.length()
+                failures = 0
+            }
+            failures += 1
+            if (failures >= if (most == 0L) FIRST_DOWNLOAD_TRIES else DOWNLOAD_TRIES) throw e
+            pause((1_000L shl failures).coerceAtMost(LONGEST_PAUSE_MS))
         }
+    }
+}
+
+/** Waits, but not for longer than it takes to notice a cancel. */
+private fun rest(ms: Long, cancel: AtomicBoolean) {
+    var left = ms
+    while (left > 0 && !cancel.get()) {
+        Thread.sleep(100)
+        left -= 100
     }
 }
 
@@ -76,7 +94,7 @@ object HttpsDownloadTransport : DownloadTransport {
         destination: File,
         onBytes: (Long) -> Unit,
         cancel: AtomicBoolean,
-    ) = resuming(destination, cancel, { Thread.sleep(RETRY_DELAY_MS) }) { from ->
+    ) = resuming(destination, cancel, { rest(it, cancel) }) { from ->
         attempt(url, destination, from, onBytes, cancel)
     }
 
@@ -119,6 +137,7 @@ object HttpsDownloadTransport : DownloadTransport {
                     redirects += 1
                     continue
                 }
+                if (code == 408 || code == 429 || code >= 500) throw IOException("HTTP $code from server")
                 if (code !in 200..299) {
                     throw RefusedException("HTTP $code from server")
                 }
@@ -132,7 +151,11 @@ object HttpsDownloadTransport : DownloadTransport {
                             if (cancel.get()) throw InterruptedIOException("cancelled")
                             val read = input.read(buf)
                             if (read < 0) break
-                            output.write(buf, 0, read)
+                            try {
+                                output.write(buf, 0, read)
+                            } catch (e: IOException) {
+                                throw RefusedException("Cannot save the download: ${e.message}")
+                            }
                             downloaded += read
                             onBytes(downloaded)
                         }
@@ -180,8 +203,7 @@ class ModelInstaller(
             }
 
             val totalBytes = wanted.sumOf { it.bytes }.coerceAtLeast(1L)
-            // Staging holds both compressed archive and unpacked weights briefly (~2.5x).
-            val requiredSpace = (totalBytes.toDouble() * 2.5).toLong()
+            val requiredSpace = wanted.sumOf { it.stagingBytes }
             val usableSpace = modelsDir.usableSpace
             if (usableSpace > 0L && usableSpace < requiredSpace) {
                 val needMb = (requiredSpace / (1024L * 1024L)).coerceAtLeast(1L)

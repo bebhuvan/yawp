@@ -11,7 +11,7 @@ use std::{
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use crate::paths;
@@ -352,9 +352,11 @@ fn file_name(url: &str) -> Option<&str> {
         .filter(|name| !matches!(*name, "" | "." | "..") && !name.contains(['?', '#']))
 }
 
-/// How often a download is tried in all, and how long it rests in between.
-const TRIES: usize = 9;
-const REST: Duration = Duration::from_secs(2);
+/// How many tries in a row may bring nothing new: about four minutes with the rests in
+/// between, or half a minute if the file never began to arrive.
+const TRIES: u32 = 9;
+const FIRST_TRIES: u32 = 5;
+const LONGEST_REST: Duration = Duration::from_secs(60);
 
 /// Downloads `url`, going on where it stopped when the connection drops. The
 /// checksum still decides whether the file is right. curl's own `--retry` is no
@@ -365,26 +367,47 @@ fn fetch(
     progress: &mut dyn FnMut(u64),
     cancel: &AtomicBool,
 ) -> io::Result<()> {
-    persist(REST, || fetch_once(url, to, progress, cancel))
+    let held = || fs::metadata(to).map_or(0, |meta| meta.len());
+    let rest = |time: Duration| {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            stop_if_cancelled(cancel)?;
+            thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    };
+    persist(held, rest, || fetch_once(url, to, progress, cancel))
 }
 
-/// Repeats `attempt` until it succeeds, was cancelled, was refused by the server, or
-/// has failed `TRIES` times.
-fn persist(rest: Duration, mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
-    for _ in 1..TRIES {
-        match attempt() {
-            Err(e)
-                if !matches!(
-                    e.kind(),
-                    io::ErrorKind::Interrupted | io::ErrorKind::PermissionDenied
-                ) =>
-            {
-                thread::sleep(rest);
-            }
-            done => return done,
+/// Repeats `attempt` until it succeeds, fails for good, or keeps failing without
+/// anything new in what is `held`. Each such failure doubles the rest.
+fn persist(
+    held: impl Fn() -> u64,
+    mut rest: impl FnMut(Duration) -> io::Result<()>,
+    mut attempt: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut most = 0;
+    let mut failures = 0;
+    loop {
+        let Err(error) = attempt() else { return Ok(()) };
+        if matches!(
+            error.kind(),
+            io::ErrorKind::Interrupted
+                | io::ErrorKind::PermissionDenied
+                | io::ErrorKind::StorageFull
+        ) {
+            return Err(error);
         }
+        if held() > most {
+            most = held();
+            failures = 0;
+        }
+        failures += 1;
+        if failures >= if most == 0 { FIRST_TRIES } else { TRIES } {
+            return Err(error);
+        }
+        rest(Duration::from_secs(1 << failures).min(LONGEST_REST))?;
     }
-    attempt()
 }
 
 /// Downloads the rest of `to` with `curl`, HTTPS only even across redirects, giving up on
@@ -416,12 +439,14 @@ fn fetch_once(
             "-",
             "--silent",
             "--show-error",
+            "--write-out",
+            "%{http_code}",
             "--output",
         ])
         .arg(to)
         .arg(url)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| io::Error::other(format!("cannot run curl: {e}")))?;
@@ -440,11 +465,19 @@ fn fetch_once(
             if let Some(mut stderr) = child.stderr.take() {
                 stderr.read_to_string(&mut message)?;
             }
-            // 22 is an answer like "not found": asking again would not help.
-            let kind = if status.code() == Some(22) {
-                io::ErrorKind::PermissionDenied
-            } else {
-                io::ErrorKind::Other
+            let mut answer = String::new();
+            if let Some(mut stdout) = child.stdout.take() {
+                stdout.read_to_string(&mut answer)?;
+            }
+            let kind = match status.code() {
+                Some(22) if !passes(&answer) => io::ErrorKind::PermissionDenied,
+                Some(23) => io::ErrorKind::StorageFull,
+                // This server only sends whole files, so the next try begins again.
+                Some(33) => {
+                    fs::remove_file(to)?;
+                    io::ErrorKind::Other
+                }
+                _ => io::ErrorKind::Other,
             };
             return Err(io::Error::new(
                 kind,
@@ -454,6 +487,11 @@ fn fetch_once(
         progress(fs::metadata(to).map_or(0, |meta| meta.len()));
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Whether an HTTP answer means "not now" and not "no".
+fn passes(status: &str) -> bool {
+    matches!(status, "408" | "429") || status.starts_with('5')
 }
 
 fn sha256(path: &Path) -> io::Result<String> {
@@ -516,6 +554,8 @@ fn single_directory(dir: &Path) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     #[test]
@@ -606,22 +646,41 @@ mod tests {
 
     #[test]
     fn a_dropped_download_is_tried_again_but_not_forever_or_after_a_refusal() {
-        let tries = |fails: usize, kind: io::ErrorKind| {
-            let mut tries = 0;
-            let result = persist(Duration::ZERO, || {
-                tries += 1;
-                if tries > fails {
+        // `arrives`: how many of the tries bring something new.
+        let tries = |fails: u32, arrives: u32, kind: io::ErrorKind| {
+            let tries = Cell::new(0);
+            let mut rests = Duration::ZERO;
+            let result = persist(
+                || u64::from(tries.get().min(arrives)),
+                |rest| {
+                    rests += rest;
                     Ok(())
-                } else {
-                    Err(kind.into())
-                }
-            });
-            (tries, result.is_ok())
+                },
+                || {
+                    tries.set(tries.get() + 1);
+                    if tries.get() > fails {
+                        Ok(())
+                    } else {
+                        Err(kind.into())
+                    }
+                },
+            );
+            (tries.get(), rests.as_secs(), result.is_ok())
         };
-        assert_eq!(tries(3, io::ErrorKind::Other), (4, true));
-        assert_eq!(tries(99, io::ErrorKind::Other), (TRIES, false));
-        assert_eq!(tries(99, io::ErrorKind::PermissionDenied), (1, false));
-        assert_eq!(tries(99, io::ErrorKind::Interrupted), (1, false));
+        assert_eq!(tries(3, 0, io::ErrorKind::Other), (4, 14, true));
+        // Never began: soon over. Began and broke off: about four minutes of patience.
+        assert_eq!(tries(99, 0, io::ErrorKind::Other), (5, 30, false));
+        assert_eq!(tries(99, 1, io::ErrorKind::Other), (9, 242, false));
+        // Many drops do not add up while every try brings more.
+        assert_eq!(tries(50, 50, io::ErrorKind::Other), (51, 100, true));
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::StorageFull,
+            io::ErrorKind::Interrupted,
+        ] {
+            assert_eq!(tries(99, 0, kind), (1, 0, false));
+        }
+        assert!(passes("503") && passes("429") && !passes("404") && !passes("403"));
     }
 
     #[test]

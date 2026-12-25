@@ -42,27 +42,28 @@ object LivePhrasePlanner {
     fun quietAudioToDecode(retained: Int, total: Int): Int? =
         if (retained > SAMPLE_RATE * 60) total - SAMPLE_RATE * 30 else null
 
-    /** Below this, a result with hardly any words is believed. */
+    /** Below this, a result with hardly any letters is believed. */
     private const val MIN_RETRIED_SAMPLES = SAMPLE_RATE * 6
 
     /**
-     * Transcribes [samples], not believing a long audible stretch with hardly a word in it, like
+     * Transcribes [samples], not believing a long audible stretch with hardly a letter in it, like
      * `hear` in `core/src/live.rs`: Parakeet sometimes returns nothing at all, or one word, for many
      * seconds of clear speech, and finds the rest when the same audio comes in two parts (D66).
      */
     fun hear(samples: FloatArray, transcribe: (FloatArray) -> String): String {
         val text = transcribe(samples)
-        val words = wordCount(text)
-        // Even slow speech has more than a word every three seconds of sound.
-        if (samples.size < MIN_RETRIED_SAMPLES || words * 3 * SAMPLE_RATE >= audibleSamples(samples)) return text
+        val letters = letterCount(text)
+        // Even slow speech has more than a letter for every second of sound. Words cannot be
+        // counted: not every language puts spaces between them.
+        if (samples.size < MIN_RETRIED_SAMPLES || letters * SAMPLE_RATE >= audibleSamples(samples)) return text
         val cut = quietest(samples)
         val first = hear(samples.copyOfRange(0, cut), transcribe)
         val second = hear(samples.copyOfRange(cut, samples.size), transcribe)
         val parts = "${first.trim()} ${second.trim()}".trim()
-        return if (wordCount(parts) > words) parts else text
+        return if (letterCount(parts) > letters) parts else text
     }
 
-    private fun wordCount(text: String): Int = text.split(' ', '\n').count { it.isNotBlank() }
+    private fun letterCount(text: String): Int = text.count { it.isLetterOrDigit() }
 
     /** The middle of the quietest 100 ms in the middle half: the place least likely to cut a word in two. */
     private fun quietest(samples: FloatArray): Int {
