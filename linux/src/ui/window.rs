@@ -50,6 +50,8 @@ struct Inner {
     nothing: adw::StatusPage,
     more: gtk::Button,
     limit: Cell<usize>,
+    /// The date the list was filled, which its "Today" means.
+    filled_on: RefCell<String>,
     desk: Desk,
     /// The pages as last read from their folder, newest first.
     found: RefCell<Vec<Page>>,
@@ -167,6 +169,7 @@ impl Window {
             nothing,
             more,
             limit: Cell::new(PAGE),
+            filled_on: RefCell::default(),
             desk,
             found: RefCell::default(),
             pages,
@@ -187,6 +190,13 @@ impl Window {
 
     pub fn refresh(&self) {
         self.inner.refresh();
+    }
+
+    /// Fills the list again if the day has changed since: "Today" is over.
+    pub fn refresh_day(&self) {
+        if self.inner.day_is_over() {
+            self.inner.refresh();
+        }
     }
 
     pub fn refresh_status(&self) {
@@ -267,7 +277,7 @@ impl Inner {
             let Some(inner) = weak.upgrade() else { return };
             if window.is_active() {
                 inner.pages.catch_up();
-                if inner.read_pages() {
+                if inner.read_pages() || inner.day_is_over() {
                     inner.refresh();
                 }
             } else {
@@ -370,11 +380,17 @@ impl Inner {
         })
     }
 
+    fn day_is_over(&self) -> bool {
+        *self.filled_on.borrow() != date(now())
+    }
+
+    /// Fills the list again, leaving the reader where they were.
     fn refresh(self: &Rc<Self>) {
         let place = Place::of(&self.list, &self.window, &self.scrolled);
         while let Some(row) = self.list.first_child() {
             self.list.remove(&row);
         }
+        self.filled_on.replace(date(now()));
         let selected = self.selected();
         let pages = self.selected_pages();
         let count = selected.len() + pages.len();
@@ -1342,6 +1358,10 @@ fn clock(at: i64) -> String {
     format(at, "%H:%M")
 }
 
+fn date(at: i64) -> String {
+    format(at, "%Y-%m-%d")
+}
+
 fn full_time(at: i64) -> String {
     format(at, "%Y-%m-%d %H:%M")
 }
@@ -1357,11 +1377,10 @@ pub fn day_and_time(at: i64) -> String {
 }
 
 fn day_label(at: i64) -> String {
-    let day = |t: i64| format(t, "%Y-%m-%d");
     let today = now();
-    if day(at) == day(today) {
+    if date(at) == date(today) {
         "Today".into()
-    } else if day(at) == day(today - 24 * 60 * 60) {
+    } else if date(at) == date(today - 24 * 60 * 60) {
         "Yesterday".into()
     } else if format(at, "%Y") == format(today, "%Y") {
         format(at, "%A, %-d %B")

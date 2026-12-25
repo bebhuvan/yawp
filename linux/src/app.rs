@@ -172,6 +172,9 @@ pub fn run(show: bool) -> io::Result<()> {
         glib::timeout_add_seconds_local(60 * 60, move || match hourly.upgrade() {
             Some(app) => {
                 app.prune_history();
+                if let Some(window) = app.window.borrow().as_ref() {
+                    window.refresh_day();
+                }
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,
