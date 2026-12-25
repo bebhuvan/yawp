@@ -4,7 +4,7 @@ import androidx.compose.runtime.Composable
 
 /**
  * What the floating button reads on the screen and why, asked every time it is turned on. Google Play requires this
- * wording to be here, on its own, and agreed to (DECISIONS.md D87); until then the service looks at nothing.
+ * wording to be here, on its own, and agreed to (DECISIONS.md D88); until then the service looks at nothing.
  */
 @Composable
 fun FloatingMicConsent(onAgree: () -> Unit, onDecline: () -> Unit) {

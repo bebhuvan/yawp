@@ -1386,7 +1386,7 @@ it away: up to 671 MB on a slow line. And while one model came, no other could b
 Looked at: Muesli's model screen, which has several times as many models, sorted by use and language, with labels such
 as "Recommended" and "Experimental". With three models that would be more to read than to choose from.
 
-## D87. The floating button asks first, and yawp is not called an accessibility tool (amends D79, D82)
+## D88. The floating button asks first, and yawp is not called an accessibility tool (amends D79, D82)
 
 Google Play accepts the accessibility service only with a consent screen inside the app, and lets only apps made mainly
 for people with disabilities call themselves accessibility tools. yawp helps some of them, but it is made for everyone.

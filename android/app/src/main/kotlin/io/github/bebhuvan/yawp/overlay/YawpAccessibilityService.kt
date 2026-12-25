@@ -135,7 +135,7 @@ class YawpAccessibilityService :
     /** The dictation the capsule started; one from elsewhere in yawp is not its to stop. */
     private val ownDictation = mutableStateOf<Long?>(null)
 
-    /** Turned on in yawp, which is where the disclosure is agreed to. Android's own switch alone is not enough (D87). */
+    /** Turned on in yawp, which is where the disclosure is agreed to. Android's own switch alone is not enough (D88). */
     private var mayLook = false
     private var hasEditableFocus = false
     private var isPasswordFocused = false
