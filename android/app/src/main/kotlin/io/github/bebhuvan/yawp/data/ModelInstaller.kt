@@ -87,7 +87,8 @@ private fun rest(ms: Long, cancel: AtomicBoolean) {
 object HttpsDownloadTransport : DownloadTransport {
     private const val MAX_REDIRECTS = 5
     private const val CONNECT_TIMEOUT_MS = 30_000
-    private const val READ_TIMEOUT_MS = 60_000
+    /** Short, as going on with a new connection costs little and a dead one never recovers. */
+    private const val READ_TIMEOUT_MS = 20_000
 
     override fun download(
         url: String,

@@ -1038,6 +1038,7 @@ no longer matched, so every new install of either would have been refused, in th
   says no or the disk is full. Only then is what had arrived deleted. curl's own `--retry` was tried first and
   rejected: it began again at the first byte. Against a test server that dropped the line, answered "busy" in between,
   or could not resume, the desktop's download arrived identical each time.
+  On a simulated phone, a download cut off by airplane mode went on from the same byte 20 s later.
 - Android asks for 2.5 times the size in free space only for archives, which lie beside their unpacked files for a while.
 - A test on Android compares its catalogue with `assets.tsv`, so the two apps cannot drift apart.
 
