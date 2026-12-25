@@ -13,6 +13,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +34,34 @@ interface DownloadTransport {
     )
 }
 
+/** The server answered, and the answer was no: asking again would not help. */
+class RefusedException(message: String) : IOException(message)
+
+private const val DOWNLOAD_TRIES = 9
+private const val RETRY_DELAY_MS = 2_000L
+
+/**
+ * Runs [attempt] with the number of bytes [destination] already holds until it succeeds, so that a
+ * dropped connection goes on where it stopped. The checksum still decides whether the file is right.
+ */
+internal fun resuming(
+    destination: File,
+    cancel: AtomicBoolean,
+    pause: () -> Unit,
+    attempt: (from: Long) -> Unit,
+) {
+    var tries = 1
+    while (true) {
+        try {
+            return attempt(if (destination.isFile) destination.length() else 0L)
+        } catch (e: IOException) {
+            if (e is RefusedException || cancel.get() || tries == DOWNLOAD_TRIES) throw e
+            tries += 1
+            pause()
+        }
+    }
+}
+
 /**
  * HTTPS-only downloader matching `linux/src/models.rs` (DECISIONS.md D23):
  * refuses plaintext HTTP on initial URL or any redirect, validates redirects manually.
@@ -45,6 +74,17 @@ object HttpsDownloadTransport : DownloadTransport {
     override fun download(
         url: String,
         destination: File,
+        onBytes: (Long) -> Unit,
+        cancel: AtomicBoolean,
+    ) = resuming(destination, cancel, { Thread.sleep(RETRY_DELAY_MS) }) { from ->
+        attempt(url, destination, from, onBytes, cancel)
+    }
+
+    /** One connection, adding to [destination] from byte [from] on if the server agrees to. */
+    private fun attempt(
+        url: String,
+        destination: File,
+        from: Long,
         onBytes: (Long) -> Unit,
         cancel: AtomicBoolean,
     ) {
@@ -62,6 +102,7 @@ object HttpsDownloadTransport : DownloadTransport {
             conn.readTimeout = READ_TIMEOUT_MS
             conn.requestMethod = "GET"
             conn.setRequestProperty("User-Agent", "yawp-android/${BuildConfig.VERSION_NAME}")
+            if (from > 0L) conn.setRequestProperty("Range", "bytes=$from-")
             try {
                 val code = conn.responseCode
                 if (code in 300..399) {
@@ -79,12 +120,14 @@ object HttpsDownloadTransport : DownloadTransport {
                     continue
                 }
                 if (code !in 200..299) {
-                    throw IOException("HTTP $code from server")
+                    throw RefusedException("HTTP $code from server")
                 }
-                var downloaded = 0L
+                // 206 is the rest of the file; anything else is all of it again.
+                val resumed = code == HttpURLConnection.HTTP_PARTIAL
+                var downloaded = if (resumed) from else 0L
                 val buf = ByteArray(65_536)
                 BufferedInputStream(conn.inputStream).use { input ->
-                    FileOutputStream(destination).use { output ->
+                    FileOutputStream(destination, resumed).use { output ->
                         while (true) {
                             if (cancel.get()) throw InterruptedIOException("cancelled")
                             val read = input.read(buf)

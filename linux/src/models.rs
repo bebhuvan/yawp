@@ -352,9 +352,44 @@ fn file_name(url: &str) -> Option<&str> {
         .filter(|name| !matches!(*name, "" | "." | "..") && !name.contains(['?', '#']))
 }
 
-/// Downloads with `curl`, HTTPS only even across redirects, giving up on a
-/// server that stalls. Progress is the size of the growing file.
+/// How often a download is tried in all, and how long it rests in between.
+const TRIES: usize = 9;
+const REST: Duration = Duration::from_secs(2);
+
+/// Downloads `url`, going on where it stopped when the connection drops. The
+/// checksum still decides whether the file is right. curl's own `--retry` is no
+/// use for this: it begins again at the first byte each time.
 fn fetch(
+    url: &str,
+    to: &Path,
+    progress: &mut dyn FnMut(u64),
+    cancel: &AtomicBool,
+) -> io::Result<()> {
+    persist(REST, || fetch_once(url, to, progress, cancel))
+}
+
+/// Repeats `attempt` until it succeeds, was cancelled, was refused by the server, or
+/// has failed `TRIES` times.
+fn persist(rest: Duration, mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for _ in 1..TRIES {
+        match attempt() {
+            Err(e)
+                if !matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                thread::sleep(rest);
+            }
+            done => return done,
+        }
+    }
+    attempt()
+}
+
+/// Downloads the rest of `to` with `curl`, HTTPS only even across redirects, giving up on
+/// a server that stalls. Progress is the size of the growing file.
+fn fetch_once(
     url: &str,
     to: &Path,
     progress: &mut dyn FnMut(u64),
@@ -377,6 +412,8 @@ fn fetch(
             "10240",
             "--speed-time",
             "60",
+            "--continue-at",
+            "-",
             "--silent",
             "--show-error",
             "--output",
@@ -403,10 +440,16 @@ fn fetch(
             if let Some(mut stderr) = child.stderr.take() {
                 stderr.read_to_string(&mut message)?;
             }
-            return Err(io::Error::other(format!(
-                "download failed: {}",
-                message.trim()
-            )));
+            // 22 is an answer like "not found": asking again would not help.
+            let kind = if status.code() == Some(22) {
+                io::ErrorKind::PermissionDenied
+            } else {
+                io::ErrorKind::Other
+            };
+            return Err(io::Error::new(
+                kind,
+                format!("download failed: {}", message.trim()),
+            ));
         }
         progress(fs::metadata(to).map_or(0, |meta| meta.len()));
         thread::sleep(Duration::from_millis(100));
@@ -559,6 +602,26 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_dropped_download_is_tried_again_but_not_forever_or_after_a_refusal() {
+        let tries = |fails: usize, kind: io::ErrorKind| {
+            let mut tries = 0;
+            let result = persist(Duration::ZERO, || {
+                tries += 1;
+                if tries > fails {
+                    Ok(())
+                } else {
+                    Err(kind.into())
+                }
+            });
+            (tries, result.is_ok())
+        };
+        assert_eq!(tries(3, io::ErrorKind::Other), (4, true));
+        assert_eq!(tries(99, io::ErrorKind::Other), (TRIES, false));
+        assert_eq!(tries(99, io::ErrorKind::PermissionDenied), (1, false));
+        assert_eq!(tries(99, io::ErrorKind::Interrupted), (1, false));
     }
 
     #[test]

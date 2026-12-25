@@ -1033,6 +1033,9 @@ no longer matched, so every new install of either would have been refused, in th
 - A model still arrives whole or not at all: `kind` is written only after its last file is verified.
 - The download is larger (661 MB instead of 482 MB for Accurate), because single files are not compressed. Unpacking,
   slow on a phone, is gone.
+- A dropped connection no longer starts a download over. Both apps go on from the bytes they have, nine tries in all,
+  and stop at once when the server refuses. curl's own `--retry` was tried first and rejected: it began again at the
+  first byte. Over a test server that cut the line four times, the file arrived identical.
 - A test on Android compares its catalogue with `assets.tsv`, so the two apps cannot drift apart.
 
 `parakeet-110m` and the voice detector stay on GitHub: their files there have not changed since they were pinned.

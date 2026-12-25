@@ -158,6 +158,36 @@ class ModelInstallerTest {
     }
 
     @Test
+    fun aDroppedDownloadGoesOnWhereItStopped() {
+        val destination = File(temp.root, "resumed")
+        val starts = ArrayList<Long>()
+        resuming(destination, AtomicBoolean(false), pause = {}) { from ->
+            starts.add(from)
+            destination.appendText("abc")
+            if (starts.size < 3) throw IOException("connection reset")
+        }
+        assertEquals(listOf(0L, 3L, 6L), starts)
+        assertEquals("abcabcabc", destination.readText())
+    }
+
+    @Test
+    fun aDownloadIsNotTriedForeverNorAgainAfterARefusalOrACancel() {
+        fun tries(cancelled: Boolean, error: IOException): Int {
+            var tries = 0
+            assertThrows(IOException::class.java) {
+                resuming(File(temp.root, "never"), AtomicBoolean(cancelled), pause = {}) {
+                    tries += 1
+                    throw error
+                }
+            }
+            return tries
+        }
+        assertEquals(9, tries(cancelled = false, IOException("connection reset")))
+        assertEquals(1, tries(cancelled = false, RefusedException("HTTP 404 from server")))
+        assertEquals(1, tries(cancelled = true, IOException("cancelled")))
+    }
+
+    @Test
     fun theVoiceDetectorIsFetchedByItselfAndStillChecked() {
         val modelsDir = temp.newFolder("own-model")
         val asked = ArrayList<String>()
