@@ -128,8 +128,11 @@ using Start at login. `journalctl --user -u yawp` shows what happened, never you
 A voice keyboard, a floating button that types into any app, and a quick-note tile. It needs Android 8 or
 newer and a 64-bit ARM phone; Parakeet Accurate is a 661 MB download and wants about 2 GB of free memory.
 
-There is no ready-made download yet: [android/README.md](android/README.md) says how to build it. Once
-installed, yawp walks you through the microphone, a model, and switching on the keyboard.
+Download `yawp-<version>-android-arm64.apk` from the [latest release](https://github.com/bebhuvan/yawp/releases/latest)
+and open it on the phone. Android asks you to allow installs from the app you opened it with, because it does not come
+from a store. Once installed, yawp walks you through the microphone, a model, and switching on the keyboard. It does
+not update itself: install a newer download over it, and everything in it stays. To build it yourself, see
+[android/README.md](android/README.md).
 
 ## Use
 
@@ -254,7 +257,8 @@ needs.
    fresh Arch, transcribes a recording and opens the window. Look at the pictures it leaves.
 3. Push a tag such as `v1.0.0`. CI does the same again and puts the archive in a draft release.
 4. Build and sign the Android app on your own computer ([android/README.md](android/README.md)), add it to
-   the draft, and publish.
+   the draft as `yawp-<version>-android-arm64.apk` with its `.sha256`, and publish.
+5. Bring `main` up to the tag. The site changes with it.
 
 The site, <https://bebhuvan.github.io/yawp/>, is the plain files in `docs/`, served by GitHub Pages from `main`.
 To see it locally: `python3 -m http.server -d docs`.

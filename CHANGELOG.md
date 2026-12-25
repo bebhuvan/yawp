@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2026-12-25)
+
+The Android app can now be downloaded, pages have folders and a journal, and Bluetooth earbuds work as the microphone on
+Linux.
+
+- Android: a ready-made app, `yawp-1.1.0-android-arm64.apk`, for Android 8 or newer on a 64-bit ARM phone. If you built
+  yawp yourself, Android will not put this one over it. Export your history first, then uninstall yours, which deletes
+  what is in it.
 
 - Parakeet Accurate and Parakeet Multilingual can be installed again. The files 1.0.0 downloads were replaced at their
   source on 24 December, and 1.0.0 is built to refuse files that changed. yawp now gets the tested files from

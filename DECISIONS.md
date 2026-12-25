@@ -1199,3 +1199,17 @@ and model, timed on that phone outside the app, showed two causes (`parakeet-v2`
   forbid swapping.
 
 Measured on one phone. On others the number of middle cores differs, so the setting stays.
+
+## D79. The Android app is released as a file, signed with one permanent key
+
+1.0.0 had no Android download, because Android only updates an app with one signed by the same key, and there was no key
+fit to keep for good. 1.1.0 has one.
+
+- **The key and its password are on the owner's computer, outside the repository, with a copy kept elsewhere.**
+  GitHub never has them, so an attacker who gets into the repository cannot sign an update.
+- **If the key is lost, nobody can update.** They would have to uninstall yawp, which deletes what is in it.
+- **The certificate names yawp, not a person.** It is in every copy of the app.
+- **The app does not look for updates.** It would be one more thing it goes online for.
+
+Rejected for now: Google Play, which needs an account and a review of the accessibility service, and F-Droid, which
+builds everything from source, the speech engine included.
