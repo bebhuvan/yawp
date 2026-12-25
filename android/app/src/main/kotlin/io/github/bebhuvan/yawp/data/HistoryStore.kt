@@ -10,9 +10,6 @@ data class HistoryOpenResult(
     val warning: String? = null,
 )
 
-/**
- * Private JSONL history store matching `linux/src/history.rs` (DECISIONS.md D22, D26).
- */
 /** How many of [items] a shorter [keep] deletes: starred ones stay, whatever their age. */
 fun expiring(items: List<Dictation>, keep: Keep, nowEpochSeconds: Long): Int =
     items.count { expired(it, keep, nowEpochSeconds) }
@@ -22,6 +19,9 @@ private fun expired(item: Dictation, keep: Keep, nowEpochSeconds: Long): Boolean
     return !item.starred && nowEpochSeconds - item.at >= maxAge
 }
 
+/**
+ * Private JSONL history store matching `linux/src/history.rs` (DECISIONS.md D22, D26).
+ */
 class HistoryStore(private val file: File) {
     private val json = Json {
         ignoreUnknownKeys = true
