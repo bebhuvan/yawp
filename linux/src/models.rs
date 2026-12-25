@@ -22,6 +22,8 @@ pub struct Model {
     pub name: &'static str,
     pub title: &'static str,
     pub summary: &'static str,
+    /// It writes nothing but English, so words can be compared by their English sound.
+    pub english: bool,
 }
 
 pub const MODELS: [Model; 3] = [
@@ -29,16 +31,19 @@ pub const MODELS: [Model; 3] = [
         name: "parakeet-110m",
         title: "Parakeet Fast",
         summary: "English · fastest and smallest",
+        english: true,
     },
     Model {
         name: "parakeet-v2",
         title: "Parakeet Accurate",
         summary: "English · most accurate, a little slower",
+        english: true,
     },
     Model {
         name: "parakeet-v3",
         title: "Parakeet Multilingual",
         summary: "25 European languages, detected automatically",
+        english: false,
     },
 ];
 

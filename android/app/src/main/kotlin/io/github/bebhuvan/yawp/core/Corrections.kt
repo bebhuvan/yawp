@@ -135,6 +135,9 @@ object Corrections {
         return if (worthIt) Correction(heard, word) else null
     }
 
+    /** Whether [word], in lowercase, is too ordinary to be taken for a name. */
+    internal fun isCommon(word: String): Boolean = word in COMMON
+
     private fun fold(word: String) = TextProcessor.trimmed(word).lowercase(Locale.ROOT)
 
     /** [word] without its "'s"; null when it has none. */

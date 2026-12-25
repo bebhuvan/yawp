@@ -12,6 +12,8 @@ data class CuratedModel(
     val title: String,
     val summary: String,
     val isRecommended: Boolean = false,
+    /** It writes nothing but English, so words can be compared by their English sound. */
+    val english: Boolean = true,
 )
 
 /** One download: an archive holding a whole model, or a single file of one. */
@@ -182,6 +184,7 @@ object ModelCatalog {
             name = "parakeet-v3",
             title = "Parakeet Multilingual",
             summary = "25 European languages, detected automatically",
+            english = false,
         ),
     )
 

@@ -177,7 +177,8 @@ fn possessive(word: &str) -> Option<&str> {
         .filter(|rest| !rest.is_empty())
 }
 
-fn is_common(word: &str) -> bool {
+/// Whether `word`, in lowercase, is too ordinary to be taken for a name.
+pub(crate) fn is_common(word: &str) -> bool {
     COMMON.split_whitespace().any(|common| common == word)
 }
 

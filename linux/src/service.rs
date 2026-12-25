@@ -29,7 +29,7 @@ use std::{
 };
 
 use yawp_core::{
-    Engine, EngineError, FILLERS, Live, PhraseDetector, PhraseRules, SAMPLE_RATE,
+    Engine, EngineError, FILLERS, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, SoundAlike,
     apply_spoken_commands, for_typing, read_wav, replace_words,
 };
 use yawp_ctl::Command;
@@ -155,6 +155,15 @@ pub struct Config {
     pub vocabulary: Vec<String>,
 }
 
+/// What is written instead of what the model heard.
+#[derive(Debug, Default)]
+pub struct WordRules {
+    /// Exact words or phrases, and what replaces them.
+    pub replacements: Vec<(String, String)>,
+    /// The vocabulary, by sound.
+    pub names: SoundAlike,
+}
+
 /// Settings for opt-in AI Auto-clean after local transcription finishes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AutoCleanOptions {
@@ -181,7 +190,7 @@ enum Job {
     End(Sender<Result<(String, usize, String), String>>),
     Abort,
     /// Words to replace in every finished dictation from now on.
-    Words(Vec<(String, String)>),
+    Words(WordRules),
     /// Deterministic text cleanups applied when a dictation finishes.
     TextOptions {
         spoken_commands: bool,
@@ -326,8 +335,8 @@ impl Service {
         self.for_page.store(true, Ordering::Release);
     }
 
-    /// Replaces these words in every dictation that finishes from now on.
-    pub fn set_words(&self, words: Vec<(String, String)>) {
+    /// Applies these rules to every dictation that finishes from now on.
+    pub fn set_words(&self, words: WordRules) {
         if self.jobs.send(Job::Words(words)).is_err() {
             eprintln!("yawp: {TRANSCRIBER_GONE}");
         }
@@ -1008,7 +1017,7 @@ struct Transcriber<'a> {
     fault: Option<String>,
     /// A change that arrives mid-dictation waits for it to end, so it is not lost.
     pending: Option<Config>,
-    words: Vec<(String, String)>,
+    words: WordRules,
     spoken_commands: bool,
     drop_fillers: bool,
     auto_clean: AutoCleanOptions,
@@ -1038,7 +1047,7 @@ impl<'a> Transcriber<'a> {
             spool: None,
             fault: None,
             pending: None,
-            words: Vec::new(),
+            words: WordRules::default(),
             spoken_commands: true,
             drop_fillers: false,
             auto_clean: AutoCleanOptions::default(),
@@ -1358,12 +1367,7 @@ impl<'a> Transcriber<'a> {
     }
 }
 
-fn tidy_text(
-    raw: &str,
-    words: &[(String, String)],
-    spoken_commands: bool,
-    drop_fillers: bool,
-) -> String {
+fn tidy_text(raw: &str, words: &WordRules, spoken_commands: bool, drop_fillers: bool) -> String {
     let after_commands = if spoken_commands {
         apply_spoken_commands(raw, drop_fillers)
     } else if drop_fillers {
@@ -1371,15 +1375,16 @@ fn tidy_text(
     } else {
         raw.to_owned()
     };
-    if words.is_empty() {
+    let replaced = if words.replacements.is_empty() {
         after_commands
     } else {
         after_commands
             .split('\n')
-            .map(|line| replace_words(line, words))
+            .map(|line| replace_words(line, &words.replacements))
             .collect::<Vec<_>>()
             .join("\n")
-    }
+    };
+    words.names.apply(&replaced)
 }
 
 /// The message for a recording that is on disk but not yet as a WAV file.
@@ -1393,7 +1398,8 @@ fn left_behind(why: &str, e: &io::Error) -> String {
 mod tests {
     use std::io;
 
-    use super::{Event, Failure, Outcome, Step, decide, deliver, loudness};
+    use super::{Event, Failure, Outcome, Step, WordRules, decide, deliver, loudness, tidy_text};
+    use yawp_core::SoundAlike;
     use yawp_ctl::Command;
 
     const READY: Result<(), String> = Ok(());
@@ -1546,7 +1552,7 @@ mod tests {
             vocabulary: Vec::new(),
         }));
         assert!(transcriber.loaded.is_some(), "model loads");
-        transcriber.words = vec![("proprietor".into(), "owner".into())];
+        transcriber.words.replacements = vec![("proprietor".into(), "owner".into())];
 
         transcriber.handle(Job::Begin(1, std::sync::mpsc::channel().0));
         transcriber.handle(Job::Audio(audio));
@@ -1921,5 +1927,17 @@ mod tests {
         drop(slow);
         let _ = std::fs::remove_dir_all(dir);
         Ok(())
+    }
+
+    #[test]
+    fn exact_replacements_go_before_names_by_sound() {
+        let words = WordRules {
+            replacements: vec![("EAP".into(), "Yawp".into())],
+            names: SoundAlike::new(&["Yawp".into(), "Zerodha".into()]),
+        };
+        assert_eq!(
+            tidy_text("I opened EAP at Zeroda", &words, true, false),
+            "I opened Yawp at Zerodha"
+        );
     }
 }

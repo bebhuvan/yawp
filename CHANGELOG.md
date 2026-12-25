@@ -7,6 +7,9 @@
   a replacement that writes a word of your vocabulary is now shown with that word.
 - Linux and Android: when you correct a name in a page right after saying it, yawp offers to remember it. It adds
   nothing unless you choose Remember.
+- Linux and Android, with the two English models: a name from your vocabulary is written right when the model spelled it
+  another way that sounds the same, such as "Zeroda" for "Zerodha", and "open code" becomes "OpenCode". Only a word the
+  model wrote with a capital in the middle of a sentence is taken for a name, so "yawn" stays "yawn".
 - Android: messages in a page show above the keyboard. They were hidden behind it.
 
 ## 1.1.1 (2026-12-25)

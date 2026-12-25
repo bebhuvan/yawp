@@ -17,6 +17,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `LivePhrasePlanner.kt` (VAD rules, the 0.25 s margin, audible-energy check for quiet speech)
   - `JoinedPhrases.kt` (decodes neighbouring phrases together until 8 s of speech settles; D43)
   - `Hotwords.kt` (the vocabulary terms Parakeet can spell, in the engine's form; D44)
+  - `SoundAlike.kt` (writes a vocabulary name where the model spelled it another way that sounds the same; D86)
   - `WavCodec.kt` (16 kHz mono 16-bit PCM WAV read/write)
 - `data/` — Private app storage & settings (`filesDir/yawp/`):
   - `SettingsStore.kt` (`settings.json` with validation and `.damaged` backup on parse/range error)

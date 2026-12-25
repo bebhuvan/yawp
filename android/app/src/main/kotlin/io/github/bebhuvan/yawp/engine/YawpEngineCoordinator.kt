@@ -21,6 +21,7 @@ import io.github.bebhuvan.yawp.core.LivePhrasePlanner
 import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.core.ModelFamily
 import io.github.bebhuvan.yawp.core.ResolvedModelSpec
+import io.github.bebhuvan.yawp.core.SoundAlike
 import io.github.bebhuvan.yawp.core.TextProcessor
 import io.github.bebhuvan.yawp.core.WavCodec
 import io.github.bebhuvan.yawp.data.AtomicFileOps
@@ -1300,6 +1301,8 @@ class YawpEngineCoordinator(private val context: Context) {
             rules = settings.replacements,
             spokenCommands = settings.spokenCommands,
             dropFillers = settings.dropFillers,
+            // In another language the same spelling sounds different.
+            names = if (ModelCatalog.findCurated(settings.model)?.english == true) SoundAlike(settings.vocabulary) else null,
         )
     }
 

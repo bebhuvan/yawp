@@ -1334,3 +1334,32 @@ in the vocabulary makes decoding slower (D44).
 
 Rejected: a new list in the settings file, which an older yawp would drop; and replacing by likeness alone, without a
 rule, as "yawn" is closer to "Yawp" (0.88) than "EAP" is.
+
+## D86. Names are also matched by how they sound, more strictly than in Hex
+
+A name in the vocabulary still came out as "Zeroda" or "Buvan" when the model did not follow it (D44), and nobody lists
+every such spelling. `core/src/sound.rs` is adapted from Hex (MIT, `licenses/hex.txt`), which compares words by a rough
+key of their English sound. It runs after the exact replacements, which are the user's own words.
+
+- **Only what the model shows it guessed at:** a word it capitalized in the middle of a sentence, which sounds the same
+  as a listed name and is at most two letters away. Two names that fit equally well change nothing. Addresses, paths and
+  common words are left alone.
+- **Two or three words become a listed compound** ("open code", "OpenCode") only when they spell it exactly.
+- **Only with the models that write nothing but English.** German, for one, gives every noun a capital.
+
+Measured with 58 names and terms on 1.2 million words of ordinary English (the Bible and Debian's `fortunes`), with
+Hex's code and with this:
+
+| | Hex at 9490dfa | Here |
+| --- | --- | --- |
+| Changed passages, of 16,811 | 307 | 258 |
+| Ordinary words among them | "Any" to "Anna", "way and" to "wayland", "you to be" to "YouTube" | "Seen" to "Sean", "Grow" to "Groww", after a dash or a quotation mark |
+
+Nearly all of the 258 are other people's names: with "Jon" in the vocabulary, "John" becomes "Jon". That is the price
+of the rule, and the reason to list only names you use. The phone's copy gave the same text as this one for all
+1,721 lines that changed in a test with 1,500 names.
+
+Not mended by it: "EAP" for "Yawp" (that needs a mishearing, D85), a name in lowercase or at the start of a sentence.
+How much it helps in real dictations is not measured; the examples were typed.
+
+Rejected: Hex's rules for the start of a sentence and for compounds that only sound right, for the changes above.

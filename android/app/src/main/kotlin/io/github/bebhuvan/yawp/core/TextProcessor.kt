@@ -96,24 +96,29 @@ object TextProcessor {
     }
 
     /**
-     * Runs spoken commands, optional filler stripping, and line-preserving word replacements
-     * in the same order as `linux/src/service.rs::tidy_text`.
+     * Runs spoken commands, optional filler stripping, line-preserving word replacements and, with
+     * [names], the vocabulary by sound, in the same order as `linux/src/service.rs::tidy_text`.
      */
     fun tidyText(
         raw: String,
         rules: List<WordReplacement>,
         spokenCommands: Boolean,
         dropFillers: Boolean,
+        names: SoundAlike? = null,
     ): String {
         val afterCommands = when {
             spokenCommands -> applySpokenCommands(raw, dropFillers)
             dropFillers -> replaceWords(raw, FILLER_RULES)
             else -> raw
         }
-        if (rules.isEmpty()) return afterCommands
-        return afterCommands
-            .split('\n')
-            .joinToString("\n") { line -> replaceWords(line, rules) }
+        val replaced = if (rules.isEmpty()) {
+            afterCommands
+        } else {
+            afterCommands
+                .split('\n')
+                .joinToString("\n") { line -> replaceWords(line, rules) }
+        }
+        return names?.apply(replaced) ?: replaced
     }
 
     /**

@@ -18,13 +18,13 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use yawp_core::Correction;
+use yawp_core::{Correction, SoundAlike};
 use yawp_ctl::Command;
 
 use crate::{
     history::History,
     models, paths, save,
-    service::{AutoCleanOptions, Config, Event, Outcome, Service},
+    service::{AutoCleanOptions, Config, Event, Outcome, Service, WordRules},
     settings::{Appearance, Settings},
     sounds::{self, Cue},
     typing, ui,
@@ -286,12 +286,17 @@ fn show_appearance(appearance: Appearance) {
     });
 }
 
-fn words(settings: &Settings) -> Vec<(String, String)> {
-    settings
-        .replacements
-        .iter()
-        .map(|r| (r.from.clone(), r.to.clone()))
-        .collect()
+fn words(settings: &Settings) -> WordRules {
+    // In another language the same spelling sounds different.
+    let english = models::model(&settings.model).is_some_and(|model| model.english);
+    WordRules {
+        replacements: settings
+            .replacements
+            .iter()
+            .map(|r| (r.from.clone(), r.to.clone()))
+            .collect(),
+        names: SoundAlike::new(if english { &settings.vocabulary } else { &[] }),
+    }
 }
 
 fn auto_clean_options(settings: &Settings) -> AutoCleanOptions {
@@ -567,7 +572,10 @@ impl App {
         if after.keep != before.keep {
             self.prune_history();
         }
-        if after.replacements != before.replacements {
+        if after.replacements != before.replacements
+            || after.vocabulary != before.vocabulary
+            || after.model != before.model
+        {
             self.service.set_words(words(&after));
         }
         if after.spoken_commands != before.spoken_commands
