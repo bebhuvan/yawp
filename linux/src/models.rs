@@ -168,7 +168,12 @@ pub fn installed(name: &str) -> io::Result<bool> {
     if !crate::settings::is_valid_model_name(name) {
         return Ok(false);
     }
-    Ok(paths::models()?.join(name).join("kind").is_file())
+    Ok(is_complete(&paths::models()?.join(name)))
+}
+
+/// Whether `dir` holds a whole model. After a power cut `kind` can be there without its text.
+fn is_complete(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("kind")).is_ok_and(|kind| !kind.trim().is_empty())
 }
 
 /// Bytes the installed model takes on disk.
@@ -400,6 +405,7 @@ fn install_one(
     }
     let ready = single_directory(&unpacked)?;
     fs::write(ready.join("kind"), format!("{}\n", asset.kind))?;
+    sync_all(&ready)?;
     stop_if_cancelled(cancel)?;
     let dest = models.join(&asset.name);
     let previous = staging.join("previous");
@@ -413,6 +419,20 @@ fn install_one(
             eprintln!("yawp: could not restore the previous {}: {e}", asset.name);
         }
     })
+}
+
+/// Forces every file in `dir` to the disk, so that a power cut after it is moved into
+/// place cannot leave them empty.
+fn sync_all(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            sync_all(&path)?;
+        } else {
+            fs::File::open(&path)?.sync_all()?;
+        }
+    }
+    fs::File::open(dir)?.sync_all()
 }
 
 /// The last part of `url`, if it can be a file's name.
@@ -763,8 +783,14 @@ mod tests {
         assert!(!held.exists(), "a wrong file must not be tried again");
         assert!(!dir.join("m").exists());
 
+        // What a power cut right after an install left: `kind` was there, but empty.
+        fs::create_dir_all(dir.join("m"))?;
+        fs::write(dir.join("m/kind"), "")?;
+        assert!(!is_complete(&dir.join("m")));
+
         fs::write(&held, "a 0\n")?;
         assert_eq!(run()?, 4);
+        assert!(is_complete(&dir.join("m")));
         assert_eq!(fs::read_to_string(dir.join("m/tokens.txt"))?, "a 0\n");
         assert_eq!(fs::read_to_string(dir.join("m/kind"))?, "parakeet\n");
         fs::remove_dir_all(dir)

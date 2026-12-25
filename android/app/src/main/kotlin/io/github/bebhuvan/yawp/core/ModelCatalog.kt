@@ -292,7 +292,13 @@ object ModelCatalog {
 
     fun isInstalled(modelsDir: File, name: String): Boolean {
         if (!isValidModelName(name)) return false
-        return File(File(modelsDir, name), "kind").isFile
+        return isComplete(File(modelsDir, name))
+    }
+
+    /** Whether [dir] holds a whole model. After a power cut `kind` can be there without its text. */
+    fun isComplete(dir: File): Boolean {
+        val kind = File(dir, "kind")
+        return kind.isFile && runCatching { kind.readText().isNotBlank() }.getOrDefault(false)
     }
 
     fun customModelsIn(modelsDir: File): List<CustomModel> {

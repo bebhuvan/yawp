@@ -1373,6 +1373,9 @@ it away: up to 671 MB on a slow line. And while one model came, no other could b
   `assets.tsv` is never continued with half of the old one; such leftovers are deleted at the next install. Every file
   is still checked as a whole before it is used, and one that fails is deleted. A model still arrives whole or not at
   all.
+- **A new model is forced to the disk before it is moved into place, and an empty `kind` no longer counts as
+  installed.** After a restart about a minute after an install, an Android emulator had `kind` without its text, and
+  yawp could not open the model. The list now offers such a model for download again.
 - **Resume and delete are the user's to press.** yawp does not go on by itself at the next start, as it may be on a paid
   connection by then. Unfinished downloads are not deleted by age; the list shows them with their size.
 - **Downloads wait in line** instead of running together, which would make each slower and the first one later.

@@ -1144,6 +1144,7 @@ class YawpEngineCoordinator(private val context: Context) {
                         threads = _state.value.settings.threads,
                     )
                     copyFiles(resolver, files, staging)
+                    AtomicFileOps.syncAll(staging)
                     if (destDir.exists()) destDir.deleteRecursively()
                     if (!staging.renameTo(destDir)) {
                         throw IOException("Cannot finalize imported model")
@@ -1378,7 +1379,7 @@ class YawpEngineCoordinator(private val context: Context) {
         val sizes = HashMap<String, Long>()
         for (curated in ModelCatalog.MODELS) {
             val dir = resolveModelDir(curated.name)
-            if (dir != null && File(dir, "kind").isFile) {
+            if (dir != null) {
                 installed.add(curated.name)
                 sizes[curated.name] = ModelCatalog.diskUsage(dir)
             }
@@ -1410,11 +1411,11 @@ class YawpEngineCoordinator(private val context: Context) {
     private fun resolveModelDir(name: String): File? {
         if (!ModelCatalog.isValidModelName(name)) return null
         val internal = File(modelsDir, name)
-        if (File(internal, "kind").isFile) return internal
+        if (ModelCatalog.isComplete(internal)) return internal
         // Files on shared storage were never checked, so they may not pass for a checked download.
         if (ModelCatalog.isPinned(name)) return null
         val external = externalModelsDir?.let { File(it, name) }
-        if (external != null && File(external, "kind").isFile) return external
+        if (external != null && ModelCatalog.isComplete(external)) return external
         return null
     }
 

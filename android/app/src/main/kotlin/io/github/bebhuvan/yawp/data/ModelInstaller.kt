@@ -369,6 +369,7 @@ class ModelInstaller(
 
         // Write `kind` last so presence of `kind` means the whole verified directory arrived.
         File(readyDir, "kind").writeText("${asset.kind}\n", Charsets.UTF_8)
+        AtomicFileOps.syncAll(readyDir)
         checkCancelled(cancel)
 
         val dest = File(modelsDir, asset.name)

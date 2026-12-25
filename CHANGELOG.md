@@ -17,6 +17,7 @@
   has arrived and how long it still takes, and you can ask for several: they come one after another. When one is ready,
   one tap switches to it.
 - A model download survives closing yawp or stopping it. What has arrived is kept, and Resume goes on from there.
+- A phone or computer that loses power right after a model has arrived no longer ends up with one that will not open.
 
 ## 1.1.1 (2026-12-25)
 

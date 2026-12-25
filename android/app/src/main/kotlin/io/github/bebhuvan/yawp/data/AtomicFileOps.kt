@@ -78,6 +78,13 @@ internal object AtomicFileOps {
         }
     }
 
+    /** Forces every file in [dir] to the disk, so that a power cut after a move cannot leave them empty. */
+    fun syncAll(dir: File) {
+        for (file in dir.walkTopDown().filter { it.isFile }) {
+            FileOutputStream(file, true).use { it.fd.sync() }
+        }
+    }
+
     fun moveReplacing(source: File, target: File) {
         try {
             Files.move(

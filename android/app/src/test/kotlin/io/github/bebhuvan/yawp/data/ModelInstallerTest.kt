@@ -195,6 +195,26 @@ class ModelInstallerTest {
         assertFalse(ModelCatalog.isInstalled(modelsDir, detector.name))
     }
 
+    /** What a power cut right after an install left: `kind` was there, but empty. */
+    @Test
+    fun aModelWithAnEmptyKindIsNotInstalledAndCanBeFetchedAgain() {
+        val modelsDir = temp.newFolder("power-cut")
+        val broken = File(modelsDir, "m").apply { mkdirs() }
+        File(broken, "kind").writeText("")
+        File(broken, "tokens.txt").writeText("")
+        assertFalse(ModelCatalog.isInstalled(modelsDir, "m"))
+
+        val text = File(temp.root, "whole-tokens.txt").apply { writeText("a 0\n") }
+        val pin = PinnedFile(ModelInstaller.sha256(text), 4L, "https://example.com/tokens.txt")
+        val arrived = temp.newFolder("power-cut-arrived")
+        text.copyTo(File(arrived, pin.sha256))
+        val staging = File(modelsDir, ".fetch.m").apply { mkdirs() }
+        ModelInstaller(modelsDir)
+            .installOne(PinnedAsset("m", "parakeet", listOf(pin)), staging, arrived, {}, AtomicBoolean(false))
+        assertTrue(ModelCatalog.isInstalled(modelsDir, "m"))
+        assertEquals("a 0\n", File(broken, "tokens.txt").readText())
+    }
+
     @Test
     fun aFileThatIsHereAlreadyIsNotAskedForAgain() {
         val arrived = temp.newFolder("whole")
