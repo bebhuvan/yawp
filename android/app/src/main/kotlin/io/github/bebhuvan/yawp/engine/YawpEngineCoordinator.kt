@@ -705,7 +705,10 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    private fun transcribeSlice(rec: OfflineRecognizer, samples: FloatArray): String {
+    private fun transcribeSlice(rec: OfflineRecognizer, samples: FloatArray): String =
+        LivePhrasePlanner.hear(samples) { transcribeOnce(rec, it) }
+
+    private fun transcribeOnce(rec: OfflineRecognizer, samples: FloatArray): String {
         val stream = if (hotwords.isEmpty()) rec.createStream() else rec.createStream(hotwords)
         return try {
             stream.acceptWaveform(samples, WavCodec.SAMPLE_RATE)

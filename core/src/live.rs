@@ -221,7 +221,7 @@ impl Live {
             {
                 continue;
             }
-            match transcribe(&self.audio[self.open_from..to]) {
+            match hear(&self.audio[self.open_from..to], &mut transcribe) {
                 // A joined decode that hears nothing must not erase words already heard.
                 Ok(text) if text.trim().is_empty() => {}
                 Ok(text) => self.open = text,
@@ -276,7 +276,7 @@ impl Live {
             let end = (self.decoded_until + CHUNK).min(to);
             let audio = &self.audio[self.decoded_until..end];
             if has_audible_energy(audio) {
-                match transcribe(audio) {
+                match hear(audio, transcribe) {
                     Ok(text) => self.push_settled(&text),
                     Err(error) => self.error = Some(error),
                 }
@@ -299,24 +299,77 @@ fn drain_segment_ends(detector: &mut PhraseDetector) -> Vec<usize> {
     ends
 }
 
+/// Below this, a result with hardly any words is believed.
+const MIN_RETRIED: usize = SAMPLE_RATE as usize * 6;
+
+/// Transcribes `audio`, not believing a long audible stretch with hardly a word in it:
+/// Parakeet sometimes returns nothing at all, or one word, for many seconds of clear
+/// speech, and finds the rest when the same audio comes in two parts (DECISIONS.md D66).
+fn hear<F>(audio: &[f32], transcribe: &mut F) -> Result<String, EngineError>
+where
+    F: FnMut(&[f32]) -> Result<String, EngineError>,
+{
+    let text = transcribe(audio)?;
+    let words = text.split_whitespace().count();
+    // Even slow speech has more than a word every three seconds of sound.
+    if audio.len() < MIN_RETRIED || words * 3 * SAMPLE_RATE as usize >= audible_samples(audio) {
+        return Ok(text);
+    }
+    let (first, second) = audio.split_at(quietest(audio));
+    let first = hear(first, transcribe)?;
+    let second = hear(second, transcribe)?;
+    let parts = format!("{} {}", first.trim(), second.trim());
+    if parts.split_whitespace().count() > words {
+        Ok(parts.trim().to_owned())
+    } else {
+        Ok(text)
+    }
+}
+
+/// The middle of the quietest 100 ms in the middle half of `audio`: the place least
+/// likely to cut a word in two.
+fn quietest(audio: &[f32]) -> usize {
+    let from = audio.len() / 4;
+    audio[from..audio.len() - from]
+        .as_chunks::<ENERGY_WINDOW>()
+        .0
+        .iter()
+        .map(|window| loudness(window))
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(audio.len() / 2, |(i, _)| {
+            from + i * ENERGY_WINDOW + ENERGY_WINDOW / 2
+        })
+}
+
+const ENERGY_WINDOW: usize = SAMPLE_RATE as usize / 10;
+
 /// Returns `true` when at least one 100 ms window has RMS loudness above a
 /// minimal floor (-46 dBFS), distinguishing quiet speech from digital silence.
 fn has_audible_energy(samples: &[f32]) -> bool {
-    const WINDOW: usize = SAMPLE_RATE as usize / 10;
+    audible_samples(samples) > 0
+}
+
+/// How much of `samples` lies in 100 ms windows louder than that floor.
+fn audible_samples(samples: &[f32]) -> usize {
     const FLOOR: f32 = 0.005;
-    samples.chunks(WINDOW).any(|window| {
-        if window.is_empty() {
-            return false;
-        }
-        #[expect(clippy::cast_precision_loss, reason = "window is 1600 samples")]
-        let mean = window.iter().map(|s| s * s).sum::<f32>() / window.len() as f32;
-        mean.sqrt() >= FLOOR
-    })
+    samples
+        .chunks(ENERGY_WINDOW)
+        .filter(|window| loudness(window) >= FLOOR)
+        .map(<[f32]>::len)
+        .sum()
+}
+
+/// RMS loudness; `window` is never empty.
+fn loudness(window: &[f32]) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "window is 1600 samples")]
+    let mean = window.iter().map(|s| s * s).sum::<f32>() / window.len() as f32;
+    mean.sqrt()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{EngineError, Live, MARGIN, SAMPLE_RATE, has_audible_energy};
+    use super::{EngineError, Live, MARGIN, SAMPLE_RATE, has_audible_energy, hear};
 
     const SECOND: usize = SAMPLE_RATE as usize;
 
@@ -400,6 +453,98 @@ mod tests {
         live.decode_phrases(&[8 * SECOND], 12 * SECOND, |_| Ok(" ".into()));
         live.settle();
         assert_eq!(live.settled(), "4s ");
+    }
+
+    #[test]
+    fn speech_the_model_returned_nothing_for_is_heard_in_parts() {
+        // 20 s of sound with a quiet moment at 8 s, which the model only hears in parts.
+        let mut audio = vec![0.1; 20 * SECOND];
+        audio[8 * SECOND..8 * SECOND + SECOND / 2].fill(0.0);
+        let mut live = Live {
+            audio,
+            ..Live::default()
+        };
+        let mut lengths = Vec::new();
+        live.decode_phrases(&[20 * SECOND], 30 * SECOND, |audio| {
+            lengths.push(audio.len());
+            Ok(if audio.len() > 15 * SECOND {
+                String::new()
+            } else {
+                format!("all the words of part {}", lengths.len())
+            })
+        });
+        assert_eq!(live.open, "all the words of part 2 all the words of part 3");
+        assert_eq!(lengths.len(), 3);
+        assert_eq!(lengths[1] + lengths[2], 20 * SECOND);
+        assert!((8 * SECOND..=8 * SECOND + SECOND / 2).contains(&lengths[1]));
+    }
+
+    #[test]
+    fn one_word_for_many_seconds_of_speech_is_not_believed() {
+        let audio = vec![0.1; 20 * SECOND];
+        let mut heard = [
+            "Creep.",
+            "Creep in twixt vows",
+            "and change decrees of kings",
+        ]
+        .into_iter();
+        let text = hear(&audio, &mut |_: &[f32]| {
+            Ok(heard.next().unwrap_or_default().into())
+        });
+        assert_eq!(
+            text.ok().as_deref(),
+            Some("Creep in twixt vows and change decrees of kings")
+        );
+    }
+
+    #[test]
+    fn a_word_is_kept_when_its_parts_hold_no_more() {
+        let audio = vec![0.1; 20 * SECOND];
+        let text = hear(&audio, &mut |audio: &[f32]| {
+            Ok(if audio.len() == 20 * SECOND {
+                "Hm."
+            } else {
+                ""
+            }
+            .into())
+        });
+        assert_eq!(text.ok().as_deref(), Some("Hm."));
+    }
+
+    #[test]
+    fn a_few_words_among_long_pauses_are_believed() {
+        let mut audio = vec![0.0; 20 * SECOND];
+        audio[..5 * SECOND].fill(0.1);
+        let mut decodes = 0;
+        let text = hear(&audio, &mut |_: &[f32]| {
+            decodes += 1;
+            Ok("Well, yes".into())
+        });
+        assert_eq!((text.ok().as_deref(), decodes), (Some("Well, yes"), 1));
+    }
+
+    #[test]
+    fn silence_and_short_sounds_without_words_are_believed_at_once() {
+        for audio in [vec![0.0; 20 * SECOND], vec![0.1; 5 * SECOND]] {
+            let mut decodes = 0;
+            let text = hear(&audio, &mut |_: &[f32]| {
+                decodes += 1;
+                Ok(String::new())
+            });
+            assert_eq!(text.ok().as_deref(), Some(""));
+            assert_eq!(decodes, 1);
+        }
+    }
+
+    #[test]
+    fn long_noise_without_words_costs_a_bounded_number_of_decodes() {
+        let mut decoded = 0;
+        let text = hear(&vec![0.1; 30 * SECOND], &mut |audio: &[f32]| {
+            decoded += audio.len();
+            Ok(String::new())
+        });
+        assert_eq!(text.ok().as_deref(), Some(""));
+        assert!(decoded <= 5 * 30 * SECOND, "{} s", decoded / SECOND);
     }
 
     #[test]

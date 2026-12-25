@@ -1041,6 +1041,32 @@ no longer matched, so every new install of either would have been refused, in th
 `parakeet-110m` and the voice detector stay on GitHub: their files there have not changed since they were pinned.
 Rejected: a copy of the models in yawp's own releases, which would be ours to keep and to license-check for good.
 
+## D66. A long passage with hardly a word in it is heard again in two parts
+
+Parakeet Accurate sometimes returns nothing at all, or one word, for many seconds of clear speech. In one test dictation
+it dropped a passage of 27.7 s, 45 words, without an error. The same audio cut into fixed lengths (14 minutes) shows
+that length brings it on: none of 105 passages of 8 s, none of 60 of 14 s, 1 of 42 of 20 s, 1 of 30 of 28 s. Fast did
+not do it at any length.
+
+- **Six seconds or more of audio with less than a word for every three seconds of sound is not believed.** It is cut
+  at the quietest moment in its middle half and each part is heard on its own, again in parts if need be. The parts are
+  kept only if they hold more words. Both apps do the same.
+- Replayed before and after, through the same phrase cutting as in the app:
+
+| | 24 dictations with pauses, 2,101 words | 40 clips of unbroken speech, 4,156 words |
+| --- | --- | --- |
+| `parakeet-v2` before | 4.71% wrong | 2.24% wrong |
+| `parakeet-v2` after | 2.57% wrong | 2.24% wrong |
+| `parakeet-110m` before and after | not run | 2.84% wrong |
+
+- **The whole gain is that one passage.** Every other text is the same to the letter, and so are the waits. This is a
+  rare fault made rarer, not a model that hears better.
+- Asking again could invent words. White, pink and brown noise, hum, typing and tones gave none, with either model. Ten
+  voices at once gave Fast six words where it had given none; Accurate already wrote words for them before.
+- Long loud noise costs up to five times the decoding, which happens in the background except for the last phrase.
+
+Rejected: shorter passages for everyone. That would cost accuracy in all speech to cure a fault in little of it.
+
 ## D67. The model stays out of swap, and is woken if it could not (amends D4)
 
 "No dictation ever waits for a model to load" was not true after a break. Linux swaps out memory unused for hours, and

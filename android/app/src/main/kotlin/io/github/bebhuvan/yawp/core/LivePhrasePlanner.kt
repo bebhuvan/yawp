@@ -42,26 +42,56 @@ object LivePhrasePlanner {
     fun quietAudioToDecode(retained: Int, total: Int): Int? =
         if (retained > SAMPLE_RATE * 60) total - SAMPLE_RATE * 30 else null
 
+    /** Below this, a result with hardly any words is believed. */
+    private const val MIN_RETRIED_SAMPLES = SAMPLE_RATE * 6
+
+    /**
+     * Transcribes [samples], not believing a long audible stretch with hardly a word in it, like
+     * `hear` in `core/src/live.rs`: Parakeet sometimes returns nothing at all, or one word, for many
+     * seconds of clear speech, and finds the rest when the same audio comes in two parts (D66).
+     */
+    fun hear(samples: FloatArray, transcribe: (FloatArray) -> String): String {
+        val text = transcribe(samples)
+        val words = wordCount(text)
+        // Even slow speech has more than a word every three seconds of sound.
+        if (samples.size < MIN_RETRIED_SAMPLES || words * 3 * SAMPLE_RATE >= audibleSamples(samples)) return text
+        val cut = quietest(samples)
+        val first = hear(samples.copyOfRange(0, cut), transcribe)
+        val second = hear(samples.copyOfRange(cut, samples.size), transcribe)
+        val parts = "${first.trim()} ${second.trim()}".trim()
+        return if (wordCount(parts) > words) parts else text
+    }
+
+    private fun wordCount(text: String): Int = text.split(' ', '\n').count { it.isNotBlank() }
+
+    /** The middle of the quietest 100 ms in the middle half: the place least likely to cut a word in two. */
+    private fun quietest(samples: FloatArray): Int {
+        val from = samples.size / 4
+        val windows = (samples.size - 2 * from) / ENERGY_WINDOW_SAMPLES
+        val best = (0 until windows).minBy { loudness(samples, from + it * ENERGY_WINDOW_SAMPLES) }
+        return from + best * ENERGY_WINDOW_SAMPLES + ENERGY_WINDOW_SAMPLES / 2
+    }
+
     /**
      * Returns `true` when at least one 100 ms window has RMS loudness >= -46 dBFS,
      * distinguishing quiet speech from digital silence so VAD misses are never dropped.
      */
-    fun hasAudibleEnergy(samples: FloatArray): Boolean {
-        var offset = 0
-        while (offset < samples.size) {
-            val end = minOf(offset + ENERGY_WINDOW_SAMPLES, samples.size)
-            val count = end - offset
-            if (count > 0) {
-                var sumSq = 0.0
-                for (i in offset until end) {
-                    val s = samples[i].toDouble()
-                    sumSq += s * s
-                }
-                val rms = sqrt(sumSq / count.toDouble()).toFloat()
-                if (rms >= AUDIBLE_RMS_FLOOR) return true
-            }
-            offset = end
+    fun hasAudibleEnergy(samples: FloatArray): Boolean = audibleSamples(samples) > 0
+
+    /** How much of [samples] lies in 100 ms windows louder than that floor. */
+    private fun audibleSamples(samples: FloatArray): Int =
+        (samples.indices step ENERGY_WINDOW_SAMPLES).sumOf { from ->
+            if (loudness(samples, from) >= AUDIBLE_RMS_FLOOR) minOf(ENERGY_WINDOW_SAMPLES, samples.size - from) else 0
         }
-        return false
+
+    /** RMS loudness of the 100 ms starting at [from], or what there is of it. */
+    private fun loudness(samples: FloatArray, from: Int): Float {
+        val end = minOf(from + ENERGY_WINDOW_SAMPLES, samples.size)
+        var sumSq = 0.0
+        for (i in from until end) {
+            val s = samples[i].toDouble()
+            sumSq += s * s
+        }
+        return sqrt(sumSq / (end - from)).toFloat()
     }
 }
