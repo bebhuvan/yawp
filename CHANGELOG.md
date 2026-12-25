@@ -10,6 +10,8 @@
 - Linux and Android, with the two English models: a name from your vocabulary is written right when the model spelled it
   another way that sounds the same, such as "Zeroda" for "Zerodha", and "open code" becomes "OpenCode". Only a word the
   model wrote with a capital in the middle of a sentence is taken for a name, so "yawn" stays "yawn".
+- Android: times follow the phone's 12 or 24-hour setting. They were always in 24 hours. Exported files keep them, so
+  they read the same everywhere.
 - Android: messages in a page show above the keyboard. They were hidden behind it.
 
 ## 1.1.1 (2026-12-25)

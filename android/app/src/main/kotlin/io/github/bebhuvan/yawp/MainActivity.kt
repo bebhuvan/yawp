@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
@@ -284,6 +285,7 @@ private fun YawpRoot(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasMicPermission = checkMicPermission(context)
+                Formatters.twentyFourHour = DateFormat.is24HourFormat(context)
                 imeStatus = checkImeStatus(context)
                 isAccessibilityEnabled = YawpAccessibilityService.isEnabledInSystem(context)
                 coordinator.refreshModelInventory()

@@ -1,5 +1,8 @@
 package io.github.bebhuvan.yawp.ui.theme
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.bebhuvan.yawp.data.PageEntry
 import java.time.Instant
 import java.time.LocalDate
@@ -10,7 +13,11 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 object Formatters {
-    private val clockFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+    /** Whether the phone is set to a 24-hour clock. What is on the screen follows it at once. */
+    var twentyFourHour by mutableStateOf(true)
+
+    private val clock24Fmt = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
+    private val clock12Fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
     private val fullTimeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
     private val dayNameDateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())
     private val dayNameFullDateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.getDefault())
@@ -18,16 +25,16 @@ object Formatters {
     private val dayMonthFmt = DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault())
     private val weekdayDayMonthFmt = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())
     private val fullDateFmt = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.getDefault())
-    private val unfinishedFmt = DateTimeFormatter.ofPattern("d MMMM, HH:mm", Locale.getDefault())
 
     fun clock(epochSeconds: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        Instant.ofEpochSecond(epochSeconds).atZone(zone).format(clockFmt)
+        Instant.ofEpochSecond(epochSeconds).atZone(zone).format(if (twentyFourHour) clock24Fmt else clock12Fmt)
 
+    /** For exported files, which read the same on every phone and on Linux. */
     fun fullTime(epochSeconds: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         Instant.ofEpochSecond(epochSeconds).atZone(zone).format(fullTimeFmt)
 
     fun unfinishedTime(epochSeconds: Long, zone: ZoneId = ZoneId.systemDefault()): String =
-        Instant.ofEpochSecond(epochSeconds).atZone(zone).format(unfinishedFmt)
+        "${Instant.ofEpochSecond(epochSeconds).atZone(zone).format(dayMonthFmt)}, ${clock(epochSeconds, zone)}"
 
     fun dayKey(epochSeconds: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
         Instant.ofEpochSecond(epochSeconds).atZone(zone).toLocalDate()
