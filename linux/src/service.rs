@@ -54,6 +54,9 @@ const MIN_UNHEARD: usize = 3;
 /// this it is busy with the last dictation, and the audio queues up behind it.
 const BEGIN_WAIT: Duration = Duration::from_millis(100);
 
+/// Unused for this long, the model may have been moved out of memory.
+const MAY_BE_SWAPPED: Duration = Duration::from_mins(5);
+
 /// How long a client gets to send its command once connected.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -887,6 +890,8 @@ struct Transcriber<'a> {
     /// Where recordings that failed are kept.
     unfinished: io::Result<PathBuf>,
     loaded: Option<Loaded>,
+    /// When the model was last loaded or used.
+    used: Instant,
     /// The number of the current recording.
     recording: u64,
     /// Why the current recording could not begin. The control thread waits only a
@@ -922,6 +927,7 @@ impl<'a> Transcriber<'a> {
             orders,
             unfinished,
             loaded: None,
+            used: Instant::now(),
             recording: 0,
             refused: None,
             live: None,
@@ -949,6 +955,19 @@ impl<'a> Transcriber<'a> {
             .and_then(|dir| unfinished::Spool::start(dir, now()))
             .map_err(|e| eprintln!("yawp: could not start recording spool: {e}"))
             .ok();
+    }
+
+    /// Reads a long unused model back into memory while the user starts to speak,
+    /// instead of after they stop. The login service never swaps (DECISIONS.md D67);
+    /// a yawp started by hand can.
+    fn wake(&mut self) {
+        if self.used.elapsed() >= MAY_BE_SWAPPED
+            && let Some(l) = &self.loaded
+            && let Err(e) = l.engine.transcribe(&vec![0.0; SAMPLE_RATE as usize])
+        {
+            eprintln!("yawp: waking the model: {e}");
+        }
+        self.used = Instant::now();
     }
 
     fn stop_recording(&self) {
@@ -989,6 +1008,7 @@ impl<'a> Transcriber<'a> {
                     Err(why)
                 };
                 drop(reply.send(started));
+                self.wake();
             }
             Job::Audio(piece) => self.hear(&piece),
             Job::Fault(message) => {
@@ -1072,6 +1092,7 @@ impl<'a> Transcriber<'a> {
                 Some(Ok(None)) | None => why,
             });
         };
+        self.used = Instant::now();
         let samples = dictation.samples();
         // Connecting overlaps with the last of the decoding.
         let connection = if self.auto_clean.active() && self.fault.is_none() {

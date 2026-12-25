@@ -145,6 +145,9 @@ pub fn run(show: bool) -> io::Result<()> {
             eprintln!("yawp: {notice}");
         }
     }
+    if let Err(e) = crate::login::stay_out_of_swap() {
+        eprintln!("yawp: the model may be swapped out while idle: {e}");
+    }
     let (events, inbox) = async_channel::unbounded();
     let service = Service::start(config(&settings), events)?;
     service.set_words(words(&settings));

@@ -33,6 +33,31 @@ pub fn set(enable: bool) -> io::Result<()> {
     }
 }
 
+/// Asks systemd to keep this service's memory out of swap. A speech model left unused
+/// for hours is the first thing Linux swaps out, and reading it back made the next
+/// dictation wait for seconds (DECISIONS.md D67). Asked at every start and not written
+/// to the unit, so installs from before this get it too.
+///
+/// # Errors
+/// When `systemctl` cannot be run or refuses.
+pub fn stay_out_of_swap() -> io::Result<()> {
+    // Started by hand, yawp shares its group with a terminal or the desktop.
+    if !is_own_service(&fs::read_to_string("/proc/self/cgroup")?) {
+        return Ok(());
+    }
+    check(
+        systemctl(&["set-property", "--runtime", UNIT, "MemorySwapMax=0"])?,
+        "set-property",
+    )
+}
+
+/// Whether `/proc/self/cgroup` says this process is the login service.
+fn is_own_service(cgroup: &str) -> bool {
+    cgroup
+        .lines()
+        .any(|line| line.rsplit('/').next() == Some(UNIT))
+}
+
 /// Where the running binary lives on disk. Replaced by an upgrade while it
 /// runs, Linux names it `PATH (deleted)`; the new binary is at `PATH`.
 fn installed_path(exe: &str) -> &str {
@@ -85,7 +110,7 @@ fn check(status: std::process::ExitStatus, what: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{installed_path, unit};
+    use super::{installed_path, is_own_service, unit};
 
     #[test]
     fn a_binary_replaced_while_running_is_found_at_its_path() {
@@ -94,6 +119,14 @@ mod tests {
             "/home/a/.local/bin/yawp"
         );
         assert_eq!(installed_path("/usr/bin/yawp"), "/usr/bin/yawp");
+    }
+
+    #[test]
+    fn only_the_login_service_manages_its_own_memory() {
+        let apps = "0::/user.slice/user-1000.slice/user@1000.service/app.slice";
+        assert!(is_own_service(&format!("{apps}/yawp.service\n")));
+        assert!(!is_own_service(&format!("{apps}/app-terminal.scope\n")));
+        assert!(!is_own_service(&format!("{apps}/not-yawp.service\n")));
     }
 
     #[test]

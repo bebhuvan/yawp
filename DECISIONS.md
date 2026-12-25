@@ -1037,3 +1037,38 @@ no longer matched, so every new install of either would have been refused, in th
 
 `parakeet-110m` and the voice detector stay on GitHub: their files there have not changed since they were pinned.
 Rejected: a copy of the models in yawp's own releases, which would be ours to keep and to license-check for good.
+
+## D67. The model stays out of swap, and is woken if it could not (amends D4)
+
+"No dictation ever waits for a model to load" was not true after a break. Linux swaps out memory unused for hours, and
+the model is most of yawp's. On the development laptop the service had 449 MB in swap, and dictations after a long gap
+took 1.0 to 1.8 s where 0.1 to 0.2 s is usual. Forced on purpose (`memory.reclaim` on a group holding only the test, 6 s of
+speech, 5 rounds, other work running):
+
+| | Usual | Swapped out | Swapped out, woken first | Swap not allowed |
+| --- | --- | --- | --- | --- |
+| `parakeet-110m` | 0.13 to 0.22 s | 0.96 to 2.1 s | 0.40 to 0.60 s | 0.12 to 0.16 s |
+| `parakeet-v2` | 0.47 to 0.68 s | 4.0 to 10.4 s | 1.0 to 1.5 s | 0.40 to 0.44 s |
+
+- **The login service asks systemd for `MemorySwapMax=0` at every start.** It takes 16 ms, needs no privilege and
+  also reaches installs whose service file is older. Writing to the control group directly was tried: systemd undoes it
+  at its next reload.
+- **A yawp started by hand cannot ask**, as it shares its group with other programs. It decodes a second of silence as
+  recording begins if it was unused for 5 minutes, so the model is read back while the user speaks. When nothing was
+  swapped this costs 0.03 to 0.14 s of work that nobody waits for.
+- The price is that the model always occupies memory: about 0.3 GB for Fast, 1.1 GB for Accurate.
+
+Rejected: `mlock`, which needs unsafe code and a limit most systems set at 8 MB.
+
+## D68. Not adopted: decoding ahead at the first short pause; more threads; a newer engine
+
+- **Decoding ahead.** The last phrase could be decoded at a pause of 0.2 or 0.3 s, in the hope that the speaker had
+  finished. Replayed with fixed decoding costs, so other work could not distort it (24 dictations, 14 minutes,
+  `parakeet-110m`): stopping 0.1 or 0.3 s after the last word gained nothing (median 307 ms either way), stopping
+  after 0.6 s gained 100 to 190 ms, and decoding work about doubled. For `parakeet-v2`, 0.3 s also gained nothing (793 ms either
+  way). Only 1 of the 42 dictations in the owner's log ended with a pause long enough to be decoded already. Not worth
+  the battery.
+- **Threads.** With `parakeet-v2`, 3, 6 and 8 threads were within the noise of 4, and keeping to the performance cores was
+  no better. 4 stays.
+- **sherpa-onnx 2.0.4** carries the same ONNX Runtime (1.28.2) as 2.0.3 and changes nothing in how Parakeet is decoded
+  offline, so no gain in speed is to be expected from it.
