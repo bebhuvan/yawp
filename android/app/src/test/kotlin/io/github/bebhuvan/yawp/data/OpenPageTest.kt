@@ -64,11 +64,34 @@ class OpenPageTest {
         assertEquals("mine, longer", File(temp.root, "Plan (yawp).md").readText())
 
         val other = open("Other", "old")
-        assertNull(other.changedElsewhere())
+        assertNull(other.changedElsewhere("old"))
         File(temp.root, "Other.md").writeText("new")
-        assertEquals("new", other.changedElsewhere())
+        assertEquals("new", other.changedElsewhere("old"))
+        other.adopt("new")
         other.save("Other", "new and mine")
         assertFalse("Other (yawp).md" in files())
+    }
+
+    @Test
+    fun typingWhileAnotherAppsChangeIsReadLosesNeither() {
+        val page = open("Plan", "mine")
+        File(temp.root, "Plan.md").writeText("theirs")
+        // Read, but not taken: something was typed before it came.
+        assertEquals("theirs", page.changedElsewhere("mine"))
+        page.save("Plan", "mine!")
+        assertEquals("theirs", File(temp.root, "Plan.md").readText())
+        assertEquals("mine!", File(temp.root, "Plan (yawp).md").readText())
+
+        val unsaved = open("Other", "old")
+        File(temp.root, "Other.md").writeText("new")
+        assertNull(unsaved.changedElsewhere("old, with typing not saved yet"))
+    }
+
+    @Test
+    fun aPageLeavesUnderANameFreeInBothFolders() {
+        val here = listOf("Plan.md", "Plan 2.md")
+        assertEquals("Plan", nameToMoveUnder("Plan", here, listOf("Other.md")))
+        assertEquals("Plan 3", nameToMoveUnder("Plan", here, listOf("Plan.md", "Plan 2 2.md")))
     }
 
     @Test
@@ -122,6 +145,7 @@ class OpenPageTest {
         assertEquals("Trip-2026", repo.createFolder(" Trip/2026 "))
         assertThrows(IOException::class.java) { repo.createFolder("trip-2026") }
         assertThrows(IOException::class.java) { repo.createFolder(" .. ") }
+        assertThrows(IOException::class.java) { repo.createFolder("journal") }
         File(temp.root, ".obsidian").mkdir()
         repo.createFolder("book")
         assertEquals(listOf("book", "Trip-2026"), repo.folders())

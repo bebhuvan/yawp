@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.ViewModel
 import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.data.JOURNAL
 import io.github.bebhuvan.yawp.data.OpenPage
@@ -25,10 +26,11 @@ import java.time.LocalDate
 
 /**
  * The pages and the one being edited. It outlives the Pages screen, so a page stays open while its
- * settings are looked at. Used on the main thread; files are touched only on the page thread.
+ * settings are looked at, and the activity, so words being spoken still find it. Used on the main
+ * thread; files are touched only on the page thread.
  */
 @Stable
-class PagesState(private val coordinator: YawpEngineCoordinator) {
+class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
     var pages by mutableStateOf<List<PageEntry>>(emptyList())
         private set
 
@@ -227,17 +229,27 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
         change("Couldn't move it to “$target”", { fromDictation(target, item.text, item.at) }) { page ->
             coordinator.removeHistory(item.id)
             onDone {
+                if (open?.entry?.id == page.id) {
+                    coordinator.emitToast("Couldn't undo: the page is open")
+                    return@onDone
+                }
                 coordinator.pageIo({
                     if (repo.read(page) != appendParagraph("", item.text)) {
                         throw IOException("the page has changed since")
                     }
-                    repo.delete(page)
                 }) { result ->
-                    result.onSuccess { coordinator.restoreHistory(item) }
+                    // Back in history first, so the words are never in neither place.
+                    result.onSuccess { coordinator.restoreHistory(item) { deleteQuietly(repo, page) } }
                         .onFailure { coordinator.emitToast("Couldn't undo: ${it.message}") }
-                    refresh()
                 }
             }
+        }
+    }
+
+    private fun deleteQuietly(repo: PagesRepository, page: PageEntry) {
+        coordinator.pageIo({ repo.delete(page) }) { result ->
+            result.onFailure { coordinator.emitToast("It is on Home again, but the page is still there: ${it.message}") }
+            refresh()
         }
     }
 
@@ -255,9 +267,11 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
         val page = open ?: return
         if (page.entry == null) return
         val seen = revision
-        coordinator.pageIo({ page.changedElsewhere() }) { result ->
+        val onScreen = text.text
+        coordinator.pageIo({ page.changedElsewhere(onScreen) }) { result ->
             val changed = result.getOrNull()
             if (changed != null && open === page && revision == seen) {
+                coordinator.pageIo({ page.adopt(changed) }) {}
                 edit(TextFieldValue(changed, TextRange(text.selection.end.coerceAtMost(changed.length))))
             }
         }
@@ -269,7 +283,11 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
         val from = text.selection.min
         val to = text.selection.max
         spokenTarget = SpokenTarget(from, to, text.text.substring(from, to))
-        return { outcome -> if (open === page) speak(outcome) else speakLate(page, outcome) }
+        return { outcome ->
+            // Left and opened again meanwhile, it is the same page; the words then go to its end.
+            val file = page.entry?.id
+            if (open === page || (file != null && open?.entry?.id == file)) speak(outcome) else speakLate(page, outcome)
+        }
     }
 
     private fun speak(outcome: DictationOutcome) {

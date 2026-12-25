@@ -92,7 +92,9 @@ import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 import java.time.LocalDate
+import kotlinx.coroutines.delay
 
+private const val MIDNIGHT_CHECK_MS = 60_000L
 private const val PAGE_SIZE = 150
 
 internal sealed interface HistoryListItem {
@@ -200,6 +202,10 @@ fun DeskHistoryScreen(
     LifecycleResumeEffect(Unit) {
         today = LocalDate.now()
         onPauseOrDispose {}
+    }
+    LaunchedEffect(today) {
+        while (LocalDate.now() == today) delay(MIDNIGHT_CHECK_MS)
+        today = LocalDate.now()
     }
 
     val query = remember(searchText) { HistoryQuery(searchText) }

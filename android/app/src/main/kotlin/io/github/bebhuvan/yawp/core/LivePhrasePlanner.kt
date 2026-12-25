@@ -55,7 +55,7 @@ object LivePhrasePlanner {
         val letters = letterCount(text)
         // Even slow speech has more than a letter for every second of sound. Words cannot be
         // counted: not every language puts spaces between them.
-        if (samples.size < MIN_RETRIED_SAMPLES || letters * SAMPLE_RATE >= audibleSamples(samples)) return text
+        if (samples.size < MIN_RETRIED_SAMPLES || letters.toLong() * SAMPLE_RATE >= audibleSamples(samples)) return text
         val cut = quietest(samples)
         val first = hear(samples.copyOfRange(0, cut), transcribe)
         val second = hear(samples.copyOfRange(cut, samples.size), transcribe)

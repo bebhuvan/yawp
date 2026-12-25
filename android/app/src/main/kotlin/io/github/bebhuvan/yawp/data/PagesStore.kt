@@ -79,6 +79,8 @@ interface PagesRepository {
 /** A folder's name as typed, refusing one that is among [taken]. */
 private fun newFolderName(typed: String, taken: Collection<String>): String {
     val name = PageName.fromTyped(typed) ?: throw IOException("it needs a name")
+    // The app makes it when it is needed; any other folder of that name would be taken for it.
+    if (name.equals(JOURNAL, ignoreCase = true)) throw IOException("“$JOURNAL” is kept for your days")
     if (taken.any { it.equals(name, ignoreCase = true) }) throw IOException("“$name” is already there")
     return name
 }
@@ -138,6 +140,13 @@ object PageName {
         return generateSequence(2) { it + 1 }.map { "$title $it" }.first { !isTaken(it) }
     }
 }
+
+/**
+ * A name for a page called [title] going to a folder that holds [there] from one that holds [here].
+ * One that needs a number gets it before it leaves, so the name must then be free in both.
+ */
+internal fun nameToMoveUnder(title: String, here: Collection<String>, there: Collection<String>): String =
+    if (PageName.free(title, there) == title) title else PageName.free(title, there + here)
 
 object PageNameValidator {
     fun cleanSegment(raw: String): String {
@@ -448,12 +457,17 @@ class SafPagesRepository(
         if (page.folder == folder) return page
         val from = if (page.folder != null) findDir(page.folder) else rootDocId
         val to = if (folder != null) findOrCreateDir(rootDocId, folder) else rootDocId
-        val name = PageName.free(page.title, listChildren(to).map { it.name })
+        val name = nameToMoveUnder(page.title, listChildren(from).map { it.name }, listChildren(to).map { it.name })
         // Named first, as moving onto a taken name fails or picks a name of its own.
         val named = if (name == page.title) page else rename(page, name)
         fun uri(id: String) = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-        val moved = DocumentsContract.moveDocument(resolver, uri(named.id), uri(from), uri(to))
-            ?: throw IOException("Could not move ${page.title}")
+        val moved = try {
+            DocumentsContract.moveDocument(resolver, uri(named.id), uri(from), uri(to))
+                ?: throw IOException("Could not move ${page.title}")
+        } catch (e: Exception) {
+            if (named !== page) runCatching { rename(named, page.title) }
+            throw e
+        }
         return named.copy(id = DocumentsContract.getDocumentId(moved), folder = folder)
     }
 

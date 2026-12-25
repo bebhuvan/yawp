@@ -29,10 +29,18 @@ class OpenPage(
         return known
     }
 
-    /** The file's words if another app changed them since, else null. */
-    fun changedElsewhere(): String? {
-        val before = known
-        return read().takeIf { it != before }
+    /**
+     * The file's words if another app changed them since, else null. Also null while [onScreen] has
+     * typing the file lacks: saving then keeps both. The caller says with [adopt] that it took them.
+     */
+    fun changedElsewhere(onScreen: String): String? {
+        if (onScreen != known) return null
+        return file?.let(repo::read)?.takeIf { it != known }
+    }
+
+    /** [text], which another app wrote, is now what the screen shows. */
+    fun adopt(text: String) {
+        known = text
     }
 
     /**

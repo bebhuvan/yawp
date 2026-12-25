@@ -19,6 +19,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -104,6 +106,9 @@ private class ToastState(
 
 class MainActivity : ComponentActivity() {
     private val appDictation: AppDictation by viewModels()
+    private val pages: PagesState by viewModels {
+        viewModelFactory { initializer { PagesState((application as YawpApplication).coordinator) } }
+    }
     private val requestedRoute = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,6 +149,7 @@ class MainActivity : ComponentActivity() {
                 YawpRoot(
                     coordinator = coordinator,
                     appDictation = appDictation,
+                    pages = pages,
                     pendingRoute = pendingRoute,
                     onConsumedPendingRoute = { requestedRoute.value = null },
                     onCopyText = ::copyToClipboard,
@@ -215,6 +221,7 @@ class MainActivity : ComponentActivity() {
 private fun YawpRoot(
     coordinator: YawpEngineCoordinator,
     appDictation: AppDictation,
+    pages: PagesState,
     pendingRoute: String?,
     onConsumedPendingRoute: () -> Unit,
     onCopyText: (String) -> Unit,
@@ -262,7 +269,6 @@ private fun YawpRoot(
 
     // Home leaves the screen when something opens over it, and is found again as it was.
     val homeState = rememberSaveableStateHolder()
-    val pages = remember { PagesState(coordinator) }
     var resumes by remember { mutableIntStateOf(0) }
     // Pages may be changed by a sync or another app, or the folder chosen anew.
     LaunchedEffect(currentRoute == YawpRoute.DESK, resumes, state.settings.pagesTreeUri) {

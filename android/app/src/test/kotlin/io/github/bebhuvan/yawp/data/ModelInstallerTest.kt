@@ -294,4 +294,11 @@ class ModelInstallerTest {
         ModelInstaller.sweepStaleDirs(modelsDir)
         assertEquals(listOf("parakeet-110m"), modelsDir.list()?.toList())
     }
+
+    @Test
+    fun aDownloadCutOffAfterItsLastByteIsWhole() {
+        assertTrue(hasItAll(416, 100L))
+        assertFalse(hasItAll(416, 0L))
+        assertFalse(hasItAll(404, 100L))
+    }
 }

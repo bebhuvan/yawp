@@ -18,8 +18,9 @@ import io.github.bebhuvan.yawp.MainActivity
 import io.github.bebhuvan.yawp.R
 
 /**
- * Keeps an in-app voice note recording alive when the user locks the screen or switches apps,
- * showing a quiet ongoing microphone notification so recording is never hidden.
+ * Keeps an in-app voice note recording alive when the user locks the screen or switches apps. From
+ * Android 13 its notification is only listed among the active apps, as yawp does not ask to send
+ * notifications; the system's own microphone indicator shows either way.
  */
 class RecordingForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -27,10 +28,6 @@ class RecordingForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
         ensureNotificationChannel()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -41,8 +38,12 @@ class RecordingForegroundService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
             true
         }.getOrDefault(false)
-        if (!started) {
-            stopSelf()
+        val wanted = synchronized(lock) {
+            inForeground = started
+            recording != null
+        }
+        if (!started || !wanted) {
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         acquireWakeLock()
@@ -50,6 +51,7 @@ class RecordingForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(lock) { inForeground = false }
         releaseWakeLock()
         runCatching {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -117,21 +119,39 @@ class RecordingForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "yawp_note_recording"
         private const val NOTIFICATION_ID = 4103
-        private const val ACTION_STOP = "io.github.bebhuvan.yawp.action.STOP_NOTE_SERVICE"
         private const val WAKE_LOCK_TIMEOUT_MS = 65L * 60L * 1000L
 
-        fun start(context: Context) {
-            runCatching {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, RecordingForegroundService::class.java),
-                )
+        private val lock = Any()
+
+        /** The dictation this service is for. */
+        private var recording: Long? = null
+        private var inForeground = false
+
+        fun start(context: Context, token: Long) {
+            synchronized(lock) {
+                recording = token
+                runCatching {
+                    ContextCompat.startForegroundService(
+                        context,
+                        Intent(context, RecordingForegroundService::class.java),
+                    )
+                }
             }
         }
 
-        fun stop(context: Context) {
-            runCatching {
-                context.stopService(Intent(context, RecordingForegroundService::class.java))
+        /**
+         * Ends it when the dictation started as [token] is over. Android closes an app whose service
+         * is stopped before it came to the foreground, so one still on its way there ends itself.
+         */
+        fun stop(context: Context, token: Long) {
+            synchronized(lock) {
+                if (recording != token) return
+                recording = null
+                if (!inForeground) return
+                inForeground = false
+                runCatching {
+                    context.stopService(Intent(context, RecordingForegroundService::class.java))
+                }
             }
         }
     }

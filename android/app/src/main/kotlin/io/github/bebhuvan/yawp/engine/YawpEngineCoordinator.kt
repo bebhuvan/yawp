@@ -209,22 +209,24 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     init {
-        // Load settings, history, and model inventory off the main thread so startup never
-        // blocks UI rendering or triggers ANRs on large histories.
+        yawpRoot.mkdirs()
+        // Before anything can change them: a change made on top of the defaults would be saved
+        // over the real settings. It is one small file.
+        val settingsResult = settingsStore.load()
+        _state.update { it.copy(settings = settingsResult.settings) }
+        // Load history and model inventory off the main thread so startup never blocks UI
+        // rendering or triggers ANRs on large histories.
         settingsExecutor.execute {
-            yawpRoot.mkdirs()
             modelsDir.mkdirs()
             defaultPagesDir.mkdirs()
-            val settingsResult = settingsStore.load()
             val historyWarning = orWarn("Couldn't read your history", null) { historyStore.open().warning }
             orWarn("Couldn't clear out old history", 0) {
-                historyStore.prune(settingsResult.settings.keep, System.currentTimeMillis() / 1000L)
+                historyStore.prune(_state.value.settings.keep, System.currentTimeMillis() / 1000L)
             }
             val historyNewest = historyStore.itemsNewestFirst()
 
             _state.update {
                 it.copy(
-                    settings = settingsResult.settings,
                     history = historyNewest,
                     lastDictationText = historyNewest.firstOrNull()?.text,
                     unfinished = unfinishedStore.list(),
@@ -236,7 +238,7 @@ class YawpEngineCoordinator(private val context: Context) {
             historyWarning?.let { _toasts.trySend(it) }
 
             worker.execute {
-                configureEngine(settingsResult.settings)
+                configureEngine(_state.value.settings)
                 // Copying a long recording takes seconds, too long for the main thread. No dictation
                 // can start before this is done, so a spool found here is never one still in use.
                 recoverInterruptedRecordings()
@@ -293,7 +295,7 @@ class YawpEngineCoordinator(private val context: Context) {
         if (isNote) {
             // Start while the Activity is in the foreground so Android 14+ allows microphone FGS
             // and long voice notes continue cleanly if the screen locks or the user switches apps.
-            RecordingForegroundService.start(context)
+            RecordingForegroundService.start(context, token)
         }
         _state.update {
             if (it.status is EngineStatus.Ready) {
@@ -327,12 +329,12 @@ class YawpEngineCoordinator(private val context: Context) {
         val rec = recognizer
         val detector = vad
         if (rec == null || detector == null || currentModel == null) {
-            gate.end(token)
             val reason = when (val s = _state.value.status) {
                 is EngineStatus.Unavailable -> s.reason
                 is EngineStatus.Loading -> "${ModelCatalog.displayTitle(s.model)} is getting ready"
                 else -> "No speech model is ready"
             }
+            endStart(token)
             onMain { callbacks.onFailed(token, reason) }
             return
         }
@@ -405,7 +407,7 @@ class YawpEngineCoordinator(private val context: Context) {
     /** A dictation that never got going is over; the engine is as it was before it. */
     private fun endStart(token: Long) {
         gate.end(token)
-        RecordingForegroundService.stop(context)
+        RecordingForegroundService.stop(context, token)
         _state.update {
             // Another status means the engine is busy with something else and will say so itself.
             if (it.status is EngineStatus.Starting) {
@@ -656,7 +658,7 @@ class YawpEngineCoordinator(private val context: Context) {
     /** The next dictation may begin; always after the caller has had its news of this one. */
     private fun endSession(session: ActiveSession) {
         gate.end(session.token)
-        RecordingForegroundService.stop(context)
+        RecordingForegroundService.stop(context, session.token)
         _state.update {
             it.copy(
                 status = readyOrUnavailableStatus(),
@@ -883,11 +885,13 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    fun restoreHistory(item: Dictation) {
+    /** Puts [item] back; [onRestored] is called on the main thread once it is saved. */
+    fun restoreHistory(item: Dictation, onRestored: () -> Unit = {}) {
         settingsExecutor.execute {
             orWarn("Couldn't bring that dictation back", Unit) {
                 historyStore.restore(item)
                 _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
+                onMain(onRestored)
             }
         }
     }
@@ -1206,6 +1210,7 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
+    /** Asks the AI service to rework [text]; [onResult] is called on the main thread. */
     fun polishText(
         instruction: String,
         text: String,
@@ -1216,7 +1221,7 @@ class YawpEngineCoordinator(private val context: Context) {
             val res = runCatching {
                 TextTransformer.run(config, instruction, text)
             }
-            onResult(res)
+            onMain { onResult(res) }
         }
     }
 

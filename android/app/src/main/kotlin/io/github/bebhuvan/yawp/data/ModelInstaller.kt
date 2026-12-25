@@ -71,6 +71,9 @@ internal fun resuming(
     }
 }
 
+/** Whether a server asked for the rest of a file says there is none: all of it is here already. */
+internal fun hasItAll(code: Int, from: Long): Boolean = code == 416 && from > 0L
+
 /** Waits, but not for longer than it takes to notice a cancel. */
 private fun rest(ms: Long, cancel: AtomicBoolean) {
     var left = ms
@@ -138,6 +141,8 @@ object HttpsDownloadTransport : DownloadTransport {
                     redirects += 1
                     continue
                 }
+                // The checksum tells whether it is the right file.
+                if (hasItAll(code, from)) return
                 if (code == 408 || code == 429 || code >= 500) throw IOException("HTTP $code from server")
                 if (code !in 200..299) {
                     throw RefusedException("HTTP $code from server")
