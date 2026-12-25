@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -234,6 +235,14 @@ fun DeskHistoryScreen(
 
     val groupedRows = remember(selected, selectedPages, visibleLimit, today) {
         groupByDay(selected, selectedPages, visibleLimit, System.currentTimeMillis() / 1000L)
+    }
+    // At its top, the list stays there when something new arrives. It would otherwise keep what was
+    // first in place, with the newest out of sight above it.
+    DisposableEffect(groupedRows) {
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            listState.requestScrollToItem(0)
+        }
+        onDispose {}
     }
 
     Column(

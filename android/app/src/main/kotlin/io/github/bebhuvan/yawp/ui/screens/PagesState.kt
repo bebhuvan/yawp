@@ -24,6 +24,8 @@ import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import java.io.IOException
 import java.time.LocalDate
 
+enum class PageField { TITLE, TEXT }
+
 /**
  * The pages and the one being edited. It outlives the Pages screen, so a page stays open while its
  * settings are looked at, and the activity, so words being spoken still find it. Used on the main
@@ -49,7 +51,8 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
     /** Whether the open page was reached from Home, which is then where Back leads. */
     var fromHome = false
         private set
-    var isNew = false
+    /** Where the cursor goes when the open page is shown; nowhere when it was opened to be read. */
+    var startsIn: PageField? = null
         private set
     var title by mutableStateOf("")
 
@@ -113,13 +116,13 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
         shownFolder = JOURNAL
         coordinator.pageIo({ repo.journalEntry(today) }) { result ->
             result.onSuccess { begun ->
-                if (begun != null) return@onSuccess openPage(begun)
+                if (begun != null) return@onSuccess openPage(begun) { startsIn = PageField.TEXT }
                 val name = today.toString()
                 present(OpenPage(repo, null, JOURNAL, given = name), "", home = false)
                 folder = JOURNAL
                 title = name
                 // It has its name already.
-                isNew = false
+                startsIn = PageField.TEXT
             }.onFailure { coordinator.emitToast("Couldn't open the journal: ${it.message}") }
         }
     }
@@ -137,7 +140,7 @@ class PagesState(private val coordinator: YawpEngineCoordinator) : ViewModel() {
     private fun present(page: OpenPage, content: String, home: Boolean) {
         open = page
         fromHome = home
-        isNew = page.entry == null
+        startsIn = if (page.entry == null) PageField.TITLE else null
         folder = page.entry?.folder
         title = page.entry?.title?.takeUnless(PageName::isUntitled).orEmpty()
         text = TextFieldValue(content, TextRange(content.length))

@@ -450,7 +450,11 @@ private fun PageEditorView(
 
     // A new page starts at its name, and the keyboard's Next goes on to the text.
     LaunchedEffect(pages.open) {
-        if (pages.isNew) titleFocus.requestFocus()
+        when (pages.startsIn) {
+            PageField.TITLE -> titleFocus.requestFocus()
+            PageField.TEXT -> textFocus.requestFocus()
+            null -> Unit
+        }
     }
 
     val isRecording = state.status is EngineStatus.Recording

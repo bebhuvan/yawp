@@ -19,6 +19,9 @@
 - Android: Home is as you left it when you come back, and Back closes a search.
 - Android: Undo stays for at least 7 seconds.
 - Android: TalkBack says what is chosen in the settings.
+- Linux: a click on a dictation copies it. It only worked from the keyboard.
+- Android: something new on Home is in sight. It could be hidden just above the top of the list.
+- Android: today's journal opens ready to type in, as on Linux.
 - Undo after moving a dictation to a folder brings it back before the page is deleted, so it is never lost in between.
 - Linux: words still being written when you leave a new, empty page go to a page of their own, not into the next one.
 - Linux: Bluetooth earbuds can be chosen as the microphone. They were missing from the list, and choosing them by name
