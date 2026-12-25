@@ -17,6 +17,8 @@
 - Linux: messages show on top of Preferences.
 - Linux: `~` works in the pages folder's address. If 1.0.0 put pages in a folder really called `~`, yawp points them out.
 - Android: Home is as you left it when you come back, and Back closes a search.
+- Android: shorter waits. yawp uses 3 processor threads instead of 4, and wakes a model that lay idle as you start to
+  speak. If you had chosen another number of threads, please choose it again.
 - Android: Undo stays for at least 7 seconds.
 - Android: TalkBack says what is chosen in the settings.
 - Linux: a click on a dictation copies it. It only worked from the keyboard.

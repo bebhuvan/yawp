@@ -1176,3 +1176,26 @@ had used the keyboard, so nothing noticed.
 
 Rejected: a click gesture beside the keyboard signal. That is two ways to do one thing, and a click on a button in the
 row would count twice.
+
+## D78. The phone decodes with 3 threads, and wakes the model as recording begins (amends D47, D67)
+
+In 63 dictations on the owner's Pixel 9 Pro XL the usual wait was 1.0 s, and 21 waits passed 1.5 s. The same engine
+and model, timed on that phone outside the app, showed two causes (`parakeet-v2`, medians of 7 runs, screen locked):
+
+| 10 s of speech | 2 threads | 3 threads | 4 threads | 6 threads |
+| --- | --- | --- | --- | --- |
+| All cores | 0.76 s | 0.59 s | 0.56 s | 1.14 s |
+| Without the fastest core, two rounds | 1.28, 1.38 s | **1.07, 1.05 s** | 1.47, 1.45 s | not run |
+
+- **3 threads, not 4.** This phone keeps its fastest core for the app in front (other visible work gets cores 0-6), and
+  yawp mostly types into other apps. That leaves three middle cores, and a fourth thread on a slow core holds them up.
+  D47 found no difference, most likely because yawp was in front.
+- **The setting has a new name in `settings.json`, `decoder_threads`.** 1.0.0 wrote its default of 4 for everyone, so
+  a 4 there says nothing about a choice. Someone who did choose a number has to choose it again.
+- **The model is woken as recording begins** if it was unused for a minute, as Linux does after five (D67). Moved out of
+  memory on purpose, it needed 0.7 to 1.0 s for 3 s of speech instead of 0.2 to 0.26 s. After a second of silence,
+  decoded while the user speaks, it was back to 0.23 to 0.25 s in 3 of 4 rounds. In the owner's timings, recordings of
+  up to 8 s waited 1.6 s after a break of 5 minutes or more, and 0.4 s soon after another. Android offers apps no way to
+  forbid swapping.
+
+Measured on one phone. On others the number of middle cores differs, so the setting stays.

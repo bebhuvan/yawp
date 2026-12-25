@@ -58,7 +58,9 @@ data class Settings(
     val keep: Keep = Keep.MONTH,
     @SerialName("pause_seconds")
     val pauseSeconds: Float = 0.8f,
-    val threads: Int = 4,
+    /** Not `threads`, which 1.0.0 wrote for everyone with its slower default, 4 (DECISIONS.md D78). */
+    @SerialName("decoder_threads")
+    val threads: Int = 3,
     val appearance: Appearance = Appearance.SYSTEM,
     val replacements: List<WordReplacement> = emptyList(),
     val vocabulary: List<String> = emptyList(),

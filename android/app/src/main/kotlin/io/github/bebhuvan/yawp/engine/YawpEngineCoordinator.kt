@@ -175,6 +175,8 @@ class YawpEngineCoordinator(private val context: Context) {
     private var loadedModelName: String? = null
     private var loadedThreads: Int = 0
     private var loadedPauseSeconds: Float = 0f
+    /** When the model was last loaded or used. */
+    private var modelUsedAtMs = 0L
     /** What the loaded model can spell; empty when it takes no vocabulary. */
     private var loadedTokens = ""
     private var hotwords = ""
@@ -395,6 +397,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     recordingStartedAtMs = SystemClock.elapsedRealtime(),
                 )
             }
+            wakeModel(rec)
         }.onFailure { err ->
             session.spool?.discard()
             activeSession = null
@@ -402,6 +405,20 @@ class YawpEngineCoordinator(private val context: Context) {
             val msg = err.message ?: "Could not open the microphone"
             onMain { callbacks.onFailed(token, msg) }
         }
+    }
+
+    /**
+     * Reads a model Android may have moved out of memory back in while the user starts to speak,
+     * instead of after they stop. The microphone is open by then, and its sound waits its turn.
+     */
+    private fun wakeModel(rec: OfflineRecognizer) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - modelUsedAtMs >= MAY_BE_SWAPPED_MS) {
+            runCatching { transcribeOnce(rec, FloatArray(WavCodec.SAMPLE_RATE)) }
+                .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
+                .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
+        }
+        modelUsedAtMs = now
     }
 
     /** A dictation that never got going is over; the engine is as it was before it. */
@@ -657,6 +674,7 @@ class YawpEngineCoordinator(private val context: Context) {
 
     /** The next dictation may begin; always after the caller has had its news of this one. */
     private fun endSession(session: ActiveSession) {
+        modelUsedAtMs = SystemClock.elapsedRealtime()
         gate.end(session.token)
         RecordingForegroundService.stop(context, session.token)
         _state.update {
@@ -1407,6 +1425,7 @@ class YawpEngineCoordinator(private val context: Context) {
             loadedModelName = config.model
             loadedThreads = config.threads
             loadedPauseSeconds = config.pauseSeconds
+            modelUsedAtMs = SystemClock.elapsedRealtime()
             _state.update { it.copy(status = EngineStatus.Ready(config.model)) }
         } catch (e: Throwable) {
             releaseEngine()
@@ -1476,6 +1495,9 @@ class YawpEngineCoordinator(private val context: Context) {
 
     companion object {
         /** How much of a kept recording is read at a time: a tenth of a second. */
+        /** Unused for this long, the model may have been moved out of memory (DECISIONS.md D78). */
+        private const val MAY_BE_SWAPPED_MS = 60_000L
+
         private const val RETRY_BLOCK_SAMPLES = WavCodec.SAMPLE_RATE / 10
 
         const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 3600 // 60 minutes

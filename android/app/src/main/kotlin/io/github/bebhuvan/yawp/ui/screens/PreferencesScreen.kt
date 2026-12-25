@@ -337,7 +337,7 @@ fun PreferencesScreen(
             )
             YawpStepperRow(
                 title = "Processor threads",
-                detail = "4 is fastest on most phones",
+                detail = "3 is a good start. Keep another number only if Speed gets better",
                 valueLabel = settings.threads.toString(),
                 canDecrease = settings.threads > Settings.THREADS_MIN,
                 canIncrease = settings.threads < Settings.THREADS_MAX,

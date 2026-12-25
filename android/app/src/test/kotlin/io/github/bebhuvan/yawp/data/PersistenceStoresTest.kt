@@ -51,10 +51,23 @@ class PersistenceStoresTest {
         assertNotNull(r1.warning)
         assertTrue(File(temp.root, "settings.json.damaged").exists())
 
-        broken.writeText("""{"threads": 0}""")
+        broken.writeText("""{"decoder_threads": 0}""")
         val r2 = SettingsStore(broken).load()
         assertNotNull(r2.warning)
         assertTrue(File(temp.root, "settings.json.damaged-2").exists())
+    }
+
+    @Test
+    fun theOldDefaultOfFourThreadsIsLeftBehindButAChoiceMadeSinceIsKept() {
+        val file = File(temp.root, "settings.json")
+        file.writeText("""{"keep": "week", "threads": 4}""")
+        val old = SettingsStore(file).load()
+        assertNull(old.warning)
+        assertEquals(3, old.settings.threads)
+        assertEquals(Keep.WEEK, old.settings.keep)
+
+        SettingsStore(file).save(old.settings.copy(threads = 4))
+        assertEquals(4, SettingsStore(file).load().settings.threads)
     }
 
     @Test
