@@ -80,7 +80,7 @@ fun PreferencesScreen(
     onOpenPolish: () -> Unit,
     onOpenAbout: () -> Unit,
     onExport: (List<Dictation>, ExportFormat) -> Unit,
-    onCopyText: (String) -> Unit,
+    onCopySpeeds: (String) -> Unit,
     onUpdateSettings: ((Settings) -> Settings) -> Unit,
     onClearHistory: () -> Unit,
     onRetryUnfinished: (UnfinishedRecording) -> Unit,
@@ -333,7 +333,7 @@ fun PreferencesScreen(
                 value = SpeedLog.summary(state.speeds, settings.model)
                     ?: "Shown after your first dictation with this model",
                 chevron = false,
-                onClick = { if (state.speeds.isNotEmpty()) onCopyText(SpeedLog.table(state.speeds)) },
+                onClick = { if (state.speeds.isNotEmpty()) onCopySpeeds(SpeedLog.table(state.speeds)) },
             )
             YawpStepperRow(
                 title = "Processor threads",

@@ -496,7 +496,10 @@ private fun YawpRoot(
                         pendingExport = items to format
                         exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
                     },
-                    onCopyText = onCopyText,
+                    onCopySpeeds = { table ->
+                        onCopyText(table)
+                        showToast("Speed table copied")
+                    },
                     onUpdateSettings = coordinator::updateSettings,
                     onClearHistory = coordinator::clearHistory,
                     onRetryUnfinished = coordinator::retryUnfinished,
