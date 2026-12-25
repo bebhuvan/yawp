@@ -59,12 +59,14 @@ import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.core.HistoryExporter
 import io.github.bebhuvan.yawp.data.Appearance
+import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.RecordingCallbacks
 import io.github.bebhuvan.yawp.engine.YawpEngineCoordinator
 import io.github.bebhuvan.yawp.ime.YawpInputMethodService
 import io.github.bebhuvan.yawp.overlay.YawpAccessibilityService
+import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpToastPill
 import io.github.bebhuvan.yawp.ui.screens.AboutScreen
 import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
@@ -296,6 +298,8 @@ private fun YawpRoot(
         }
     }
 
+    var forgetting by remember { mutableStateOf<UnfinishedRecording?>(null) }
+
     var pendingExport by remember { mutableStateOf<Pair<List<Dictation>, ExportFormat>?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*"),
@@ -451,7 +455,7 @@ private fun YawpRoot(
                             exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
                         },
                         onRetryUnfinished = { coordinator.retryUnfinished(it) },
-                        onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
+                        onDeleteUnfinished = { forgetting = it },
                     )
                 }
 
@@ -490,7 +494,7 @@ private fun YawpRoot(
                     onUpdateSettings = coordinator::updateSettings,
                     onClearHistory = coordinator::clearHistory,
                     onRetryUnfinished = coordinator::retryUnfinished,
-                    onDeleteUnfinished = coordinator::deleteUnfinished,
+                    onDeleteUnfinished = { forgetting = it },
                 )
 
                 YawpRoute.POLISH -> PolishScreen(
@@ -548,6 +552,21 @@ private fun YawpRoot(
                 startedAtElapsedMs = state.recordingStartedAtMs,
                 onDone = ::toggleNoteRecording,
                 onDiscard = { coordinator.cancelDictation() },
+            )
+        }
+
+        // Nothing else has its words, and there is no Undo (DECISIONS.md D75).
+        forgetting?.let { recording ->
+            YawpConfirmDialog(
+                title = "Delete this recording?",
+                body = "What you said in it was never written down, so it is gone for good.",
+                confirmLabel = "Delete",
+                destructive = true,
+                onConfirm = {
+                    forgetting = null
+                    coordinator.deleteUnfinished(recording)
+                },
+                onDismiss = { forgetting = null },
             )
         }
 
