@@ -1,15 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 (2026-12-25)
 
-- Linux: when the microphone you chose gives no sound at all for 5 seconds, as earbuds do when their Bluetooth link
-  breaks, yawp goes on with the system's default microphone and says so. It used to stay on "Wait for it".
-- Fewer capitals and full stops in the middle of a sentence. In a dictation longer than about 8 seconds they came where
-  yawp joins two parts; where a join looks wrong, it now listens across it.
+Fixes for the first day of 1.1.0. The Android app goes over 1.1.0 and keeps everything in it.
+
+- Fewer stray capitals and full stops in the middle of a sentence, though not none. In a dictation longer than about 8
+  seconds they came where yawp joins two parts; where a join looks wrong, it now listens across it. Some long
+  dictations take a little longer to appear.
 - Android: the first dictation into an empty WhatsApp message no longer starts with the word "Message". That was the
   box's grey hint, which WhatsApp reports as if it were text.
 - Android: dictation is written into the reply box in X, and into fields of other apps built the same way, instead of
-  only being copied.
+  only being copied. To find the field, yawp may look through the page around it; it keeps and sends nothing of it, and
+  the [privacy page](https://bebhuvan.github.io/yawp/privacy.html) says so.
+- Linux: when the microphone you chose gives no sound at all for 5 seconds, as earbuds do when their Bluetooth link
+  breaks, yawp goes on with the system's default microphone and says so. It used to stay on "Wait for it".
 
 ## 1.1.0 (2026-12-25)
 
