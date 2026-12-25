@@ -15,7 +15,8 @@ week. Only the latest release gets fixes.
   text, and Auto-clean also sends your vocabulary, to the provider you chose. Plain HTTP is refused except
   to your own device.
 - **Logs hold durations and sizes, never words.**
-- **Downloads** are checked against the SHA-256 in `assets.tsv` before they are unpacked.
+- **Downloads** are checked, file by file, against the SHA-256 in `assets.tsv` before they are unpacked or used.
+  They come from GitHub and Hugging Face.
 - **History, settings and kept audio** can be read only by your user account.
 
 ## What it does not protect against

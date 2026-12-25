@@ -89,8 +89,10 @@ scripts/install                   # copies it into ~/.local, for you only
 
 ### First run
 
-Open **yawp** from your app launcher. It offers to download a speech model: **Parakeet Accurate** (480 MB,
-uses about 1.5 GB of memory) or **Parakeet Fast** (110 MB, about 0.5 GB). Then, in Preferences:
+Open **yawp** from your app launcher. It offers to download a speech model: **Parakeet Accurate** (661 MB,
+uses about 1.5 GB of memory) or **Parakeet Fast** (108 MB, about 0.5 GB). A download that is cut off for a
+moment goes on where it stopped. While yawp runs, the model itself stays in memory (about 1.1 GB for Accurate,
+0.3 GB for Fast), so the first dictation after a long break is as quick as the rest. Then, in Preferences:
 
 - **General › Start at login** keeps yawp ready in the background.
 - **Shortcut** lists the commands to bind, with copy buttons.
@@ -124,7 +126,7 @@ using Start at login. `journalctl --user -u yawp` shows what happened, never you
 ## Install on Android
 
 A voice keyboard, a floating button that types into any app, and a quick-note tile. It needs Android 8 or
-newer and a 64-bit ARM phone; Parakeet Accurate wants about 2 GB of free memory.
+newer and a 64-bit ARM phone; Parakeet Accurate is a 661 MB download and wants about 2 GB of free memory.
 
 There is no ready-made download yet: [android/README.md](android/README.md) says how to build it. Once
 installed, yawp walks you through the microphone, a model, and switching on the keyboard.
@@ -157,7 +159,8 @@ Preferences:
   not connected, such as switched-off earbuds, falls back to the system default; the desk names the one in use while
   it listens); soft sounds (**Make a little noise**)
   when recording starts and stops; spoken commands (**Take orders**: `new paragraph`, `new line`, `scratch that`)
-  and optional filler-word removal (**Lose the ums**: `um`, `uh`, `er`, `hmm`); how long history is kept;
+  and optional filler-word removal (**Lose the ums**: `um`, `uh`, `er`, `hmm`); how long history is kept (yawp asks
+  before a shorter time deletes anything);
   **appearance** (light, dark or the desktop's); start at login; decoder threads.
 - **Unfinished recordings** (under General, when there are any): live recordings spool to disk
   every ~2 s (`0600`) and are deleted on clean finish or cancel. If the microphone drops out,

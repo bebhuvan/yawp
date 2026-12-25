@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Parakeet Accurate and Parakeet Multilingual can be installed again. The files 1.0.0 downloads were replaced at their
+  source on 24 December, and 1.0.0 is built to refuse files that changed. yawp now gets the tested files from
+  addresses whose contents cannot change. Models you already have are not affected.
+- A model download that is cut off goes on where it stopped, instead of starting again.
+- Linux: the first dictation after a long break is no longer slow. The model stays in memory: about 1.1 GB for Accurate,
+  0.3 GB for Fast.
+- Parakeet Accurate could, rarely, lose a long passage spoken without a pause. yawp now notices and hears it again in
+  parts.
+- yawp asks before a shorter history deletes anything, and says how many dictations would go. It also asks before it
+  deletes an unfinished recording.
+- "Today" is right in a window or app left open past midnight.
+- Linux: the list of dictations keeps your place when you star or delete one.
+- Linux: messages show on top of Preferences.
+- Linux: `~` works in the pages folder's address. If 1.0.0 put pages in a folder really called `~`, yawp points them out.
+- Android: Home is as you left it when you come back, and Back closes a search.
+- Android: Undo stays for at least 7 seconds.
+- Android: TalkBack says what is chosen in the settings.
 - Linux: Bluetooth earbuds can be chosen as the microphone. They were missing from the list, and choosing them by name
   recorded what they were playing.
 - Linux: while it listens, yawp names the microphone it hears you through. It says "Wait for it", and holds the chirp,

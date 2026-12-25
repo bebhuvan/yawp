@@ -29,14 +29,14 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `EarlyClean.kt` (cleans settled sentences while you are still speaking; D45)
   - `SpeedLog.kt` (`speed.jsonl`: how long the last 200 dictations kept you waiting, never any words; shown under Settings › Advanced › Speed; D46)
   - `ImportCheck.kt` (refuses a picked folder that is not a loadable model before copying it)
-  - `ModelInstaller.kt` (HTTPS-only manual-redirect download, SHA-256 verification before extraction, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
+  - `ModelInstaller.kt` (HTTPS-only manual-redirect download, resuming a dropped download, SHA-256 verification of every file before it is unpacked or used, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
 - `engine/` — Single-process speech runtime:
   - `SherpaConfigBuilder.kt` (maps all 8 `yawp-core` families: `parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`)
   - `MemoryGuard.kt` (`ActivityManager.MemoryInfo` + `/proc/meminfo` safety check before loading)
   - `AudioRecorder.kt` (16 kHz mono `AudioRecord`, RMS loudness, reads out the last buffered words after a stop)
   - `SessionGate.kt` (one dictation at a time; who may stop or cancel it, and what may be kept of it)
   - `CuePlayer.kt` (70 ms rising/falling E5/A5 sine cues via `AudioTrack`)
-  - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, retry of unfinished WAVs, pending config queue, 60-minute recording limit)
+  - `YawpEngineCoordinator.kt` (single-threaded recognizer lifecycle, preload, warm-up decode, live Silero VAD decoding, a second hearing of long passages that come back nearly empty (D66), retry of unfinished WAVs, pending config queue, 60-minute recording limit)
 - `ime/` — Android `InputMethodService`:
   - `YawpInputMethodService.kt` (Compose-hosted voice keyboard with `LifecycleOwner` + `SavedStateRegistryOwner`, tap-to-toggle or hold-to-talk, live `setComposingText` previews, batch `commitText` with trailing space, quick switch/space/backspace/enter controls)
 - `ui/` — Jetpack Compose UI matching D55 (white, ink and one soft yellow):
