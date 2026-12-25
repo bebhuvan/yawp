@@ -280,6 +280,10 @@ fun YawpSectionTitle(
     )
 }
 
+/** How long a message stays: long enough to read it, and to reach for its Undo. */
+internal fun toastMillis(message: String, hasAction: Boolean): Long =
+    maxOf(if (hasAction) 7_000L else 3_000L, message.length * 65L)
+
 @Composable
 fun YawpToastPill(
     message: String,

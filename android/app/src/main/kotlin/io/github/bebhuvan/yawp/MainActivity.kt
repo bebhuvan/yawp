@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,7 @@ import io.github.bebhuvan.yawp.ime.YawpInputMethodService
 import io.github.bebhuvan.yawp.overlay.YawpAccessibilityService
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
 import io.github.bebhuvan.yawp.ui.components.YawpToastPill
+import io.github.bebhuvan.yawp.ui.components.toastMillis
 import io.github.bebhuvan.yawp.ui.screens.AboutScreen
 import io.github.bebhuvan.yawp.ui.screens.DeskHistoryScreen
 import io.github.bebhuvan.yawp.ui.screens.ListeningScreen
@@ -93,7 +95,8 @@ private enum class YawpRoute {
     ABOUT,
 }
 
-private data class ToastState(
+/** Not a data class: the same words shown again are a new message, with their time from the start. */
+private class ToastState(
     val message: String,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
@@ -348,11 +351,14 @@ private fun YawpRoot(
             activeToast = ToastState(msg)
         }
     }
+    val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(activeToast) {
-        if (activeToast != null) {
-            delay(3000)
-            activeToast = null
-        }
+        val shown = activeToast ?: return@LaunchedEffect
+        val hasAction = shown.onAction != null
+        val millis = toastMillis(shown.message, hasAction)
+        // Longer still for someone who asked Android for more time to act.
+        delay(accessibility?.calculateRecommendedTimeoutMillis(millis, containsText = true, containsControls = hasAction) ?: millis)
+        activeToast = null
     }
 
     fun showToast(
