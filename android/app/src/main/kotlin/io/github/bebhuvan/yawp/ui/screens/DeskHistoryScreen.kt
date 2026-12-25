@@ -2,6 +2,7 @@
 
 package io.github.bebhuvan.yawp.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,11 +165,31 @@ fun DeskHistoryScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
-    var searchOpen by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
-    var starredOnly by remember { mutableStateOf(false) }
+    // Saveable, so opening something found and coming back does not lose the search.
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchText by rememberSaveable { mutableStateOf("") }
+    var starredOnly by rememberSaveable { mutableStateOf(false) }
+    var visibleLimit by rememberSaveable { mutableIntStateOf(PAGE_SIZE) }
     var exportDialogOpen by remember { mutableStateOf(false) }
-    var visibleLimit by remember { mutableIntStateOf(PAGE_SIZE) }
+    // The keyboard comes up for a search just opened, not for one come back to.
+    var searchJustOpened by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+
+    /** Another search is another list, read from its top. */
+    fun search(text: String, starred: Boolean) {
+        searchText = text
+        starredOnly = starred
+        visibleLimit = PAGE_SIZE
+        listState.requestScrollToItem(0)
+    }
+
+    fun closeSearch() {
+        searchOpen = false
+        search("", starred = false)
+    }
+
+    BackHandler(enabled = searchOpen, onBack = ::closeSearch)
 
     val query = remember(searchText) { HistoryQuery(searchText) }
     val selected = remember(state.history, query, starredOnly) {
@@ -227,11 +250,11 @@ fun DeskHistoryScreen(
                 activeBackground = searchOpen,
                 tint = colors.ink,
                 onClick = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) {
-                        searchText = ""
-                        starredOnly = false
-                        visibleLimit = PAGE_SIZE
+                    if (searchOpen) {
+                        closeSearch()
+                    } else {
+                        searchJustOpened = true
+                        searchOpen = true
                     }
                 },
             )
@@ -246,15 +269,10 @@ fun DeskHistoryScreen(
         AnimatedVisibility(visible = searchOpen) {
             SearchLine(
                 query = searchText,
-                onQueryChange = {
-                    searchText = it
-                    visibleLimit = PAGE_SIZE
-                },
+                takeFocus = searchJustOpened,
+                onQueryChange = { search(it, starredOnly) },
                 starredOnly = starredOnly,
-                onToggleStarred = {
-                    starredOnly = !starredOnly
-                    visibleLimit = PAGE_SIZE
-                },
+                onToggleStarred = { search(searchText, !starredOnly) },
             )
         }
 
@@ -269,6 +287,7 @@ fun DeskHistoryScreen(
                 else -> 40.dp
             } + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = bottomRoom),
                 modifier = Modifier
                     .widthIn(max = 680.dp)
@@ -465,6 +484,7 @@ fun DeskHistoryScreen(
 @Composable
 private fun SearchLine(
     query: String,
+    takeFocus: Boolean,
     onQueryChange: (String) -> Unit,
     starredOnly: Boolean,
     onToggleStarred: () -> Unit,
@@ -474,7 +494,7 @@ private fun SearchLine(
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+        if (takeFocus) focusRequester.requestFocus()
     }
 
     Box(

@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
@@ -254,6 +255,8 @@ private fun YawpRoot(
         popBack()
     }
 
+    // Home leaves the screen when something opens over it, and is found again as it was.
+    val homeState = rememberSaveableStateHolder()
     val pages = remember { PagesState(coordinator) }
     var resumes by remember { mutableIntStateOf(0) }
     // Pages may be changed by a sync or another app, or the folder chosen anew.
@@ -398,57 +401,59 @@ private fun YawpRoot(
         val aboveKeyboard = if (currentRoute == YawpRoute.DESK) Modifier else Modifier.imePadding()
         Box(Modifier.fillMaxSize().windowInsetsPadding(room).then(aboveKeyboard)) {
             when (currentRoute) {
-                YawpRoute.DESK -> DeskHistoryScreen(
-                    state = state,
-                    pages = pages,
-                    hasMicPermission = hasMicPermission,
-                    isImeEnabled = imeStatus.first,
-                    isImeSelected = imeStatus.second,
-                    onToggleNote = ::toggleNoteRecording,
-                    onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                    onOpenImeSettings = onOpenImeSettings,
-                    onShowImePicker = onShowImePicker,
-                    onOpenPages = { navigate(YawpRoute.PAGES) },
-                    onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
-                    onOpenModels = { navigate(YawpRoute.MODELS) },
-                    onOpenSettings = { navigate(YawpRoute.PREFERENCES) },
-                    onCopyDictation = { item ->
-                        onCopyText(item.text)
-                        showToast("Copied")
-                    },
-                    onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
-                    onFileAway = { item, folder ->
-                        pages.fileAway(item, folder) { undo ->
-                            showToast(
-                                message = "Now a page in “$folder”",
-                                actionLabel = "Undo",
-                                onAction = {
-                                    undo()
-                                    activeToast = null
-                                },
-                            )
-                        }
-                    },
-                    onDeleteDictation = { item ->
-                        val removed = coordinator.removeHistory(item.id)
-                        if (removed != null) {
-                            showToast(
-                                message = "Dictation deleted",
-                                actionLabel = "Undo",
-                                onAction = {
-                                    coordinator.restoreHistory(removed)
-                                    activeToast = null
-                                },
-                            )
-                        }
-                    },
-                    onExport = { items, format ->
-                        pendingExport = items to format
-                        exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
-                    },
-                    onRetryUnfinished = { coordinator.retryUnfinished(it) },
-                    onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
-                )
+                YawpRoute.DESK -> homeState.SaveableStateProvider(YawpRoute.DESK.name) {
+                    DeskHistoryScreen(
+                        state = state,
+                        pages = pages,
+                        hasMicPermission = hasMicPermission,
+                        isImeEnabled = imeStatus.first,
+                        isImeSelected = imeStatus.second,
+                        onToggleNote = ::toggleNoteRecording,
+                        onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onOpenImeSettings = onOpenImeSettings,
+                        onShowImePicker = onShowImePicker,
+                        onOpenPages = { navigate(YawpRoute.PAGES) },
+                        onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
+                        onOpenModels = { navigate(YawpRoute.MODELS) },
+                        onOpenSettings = { navigate(YawpRoute.PREFERENCES) },
+                        onCopyDictation = { item ->
+                            onCopyText(item.text)
+                            showToast("Copied")
+                        },
+                        onToggleStar = { item -> coordinator.setStarred(item.id, !item.starred) },
+                        onFileAway = { item, folder ->
+                            pages.fileAway(item, folder) { undo ->
+                                showToast(
+                                    message = "Now a page in “$folder”",
+                                    actionLabel = "Undo",
+                                    onAction = {
+                                        undo()
+                                        activeToast = null
+                                    },
+                                )
+                            }
+                        },
+                        onDeleteDictation = { item ->
+                            val removed = coordinator.removeHistory(item.id)
+                            if (removed != null) {
+                                showToast(
+                                    message = "Dictation deleted",
+                                    actionLabel = "Undo",
+                                    onAction = {
+                                        coordinator.restoreHistory(removed)
+                                        activeToast = null
+                                    },
+                                )
+                            }
+                        },
+                        onExport = { items, format ->
+                            pendingExport = items to format
+                            exportLauncher.launch("yawp-dictations-${LocalDate.now()}.${format.extension}")
+                        },
+                        onRetryUnfinished = { coordinator.retryUnfinished(it) },
+                        onDeleteUnfinished = { coordinator.deleteUnfinished(it) },
+                    )
+                }
 
                 YawpRoute.PAGES -> PagesScreen(
                     state = state,
