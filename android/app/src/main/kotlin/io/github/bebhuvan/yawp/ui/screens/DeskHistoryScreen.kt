@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.core.ExportFormat
@@ -191,6 +192,13 @@ fun DeskHistoryScreen(
 
     BackHandler(enabled = searchOpen, onBack = ::closeSearch)
 
+    // Left open overnight, "Today" would go on meaning yesterday.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose {}
+    }
+
     val query = remember(searchText) { HistoryQuery(searchText) }
     val selected = remember(state.history, query, starredOnly) {
         state.history.filter { item ->
@@ -215,7 +223,7 @@ fun DeskHistoryScreen(
     val showSheet = showSpeak && firstRun && !noModel
     val latestState by rememberUpdatedState(state)
 
-    val groupedRows = remember(selected, selectedPages, visibleLimit) {
+    val groupedRows = remember(selected, selectedPages, visibleLimit, today) {
         groupByDay(selected, selectedPages, visibleLimit, System.currentTimeMillis() / 1000L)
     }
 
