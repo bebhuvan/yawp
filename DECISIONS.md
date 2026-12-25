@@ -1109,6 +1109,23 @@ Rejected: `mlock`, which needs unsafe code and a limit most systems set at 8 MB.
 - **sherpa-onnx 2.0.4** carries the same ONNX Runtime (1.28.2) as 2.0.3 and changes nothing in how Parakeet is decoded
   offline, so no gain in speed is to be expected from it.
 
+## D69. Not adopted: Parakeet Redux as a faster Accurate
+
+Redux, a model by Moondream (CC BY 4.0), was published in the engine's format on 2026-12-24. Measured on
+the development laptop, on 130 recordings and 7,651 words, through the app's own phrase cutting:
+
+| | Words wrong | 6 s of speech | 15 s of speech |
+| --- | --- | --- | --- |
+| `parakeet-v2` (Accurate) | 169 (2.2%) | 0.48 s | 0.99 s |
+| Redux | 211 (2.8%) | 0.57 s | 1.15 s |
+| `parakeet-110m` (Fast) | 204 (2.7%) | 0.19 s | 0.33 s |
+
+- Its file is as large as Accurate's (652 MB), it was no faster, and it made as many mistakes as Fast.
+- Times are the best of 6 runs, taken in turns, with other work on the laptop. Accurate includes the change of D66.
+- So Fast does trade accuracy for speed: about a third of Accurate's time, and about a fifth more mistakes. Both stay.
+
+Its sister model Ultra was not compared: the connection was too slow to fetch it.
+
 ## D75. What cannot be undone is asked about first, with the number
 
 Choosing a shorter time under "Keep dictations" deleted everything older at once, without a word: one slip in a
