@@ -353,8 +353,9 @@ impl Inner {
             .filter(|page| {
                 query.is_empty()
                     || query.matches(&format!(
-                        "{} {} {}",
+                        "{} {} {} {}",
                         page.title,
+                        page_name(page),
                         page.folder.as_deref().unwrap_or_default(),
                         pages::read(&page.path).unwrap_or_default()
                     ))
@@ -879,9 +880,26 @@ impl Desk {
     }
 }
 
+/// What a page is called in lists: a journal entry by its day in words.
+fn page_name(page: &Page) -> String {
+    pages::journal_day(page.folder.as_deref(), &page.title)
+        .and_then(|(year, month, day)| {
+            let day = glib::DateTime::from_local(year, month, day, 0, 0, 0.0).ok()?;
+            let this_year = format(now(), "%Y") == year.to_string();
+            let pattern = if this_year {
+                "%A %-d %B"
+            } else {
+                "%A %-d %B %Y"
+            };
+            day.format(pattern).ok()
+        })
+        .map_or_else(|| page.title.clone(), String::from)
+}
+
 /// A page in a list: `when` it was last written, its name, how it begins and
 /// its folder, which gives way to `menu` under the pointer.
 pub fn page_row(page: &Page, when: &str, menu: Option<&gtk::MenuButton>) -> gtk::ListBoxRow {
+    let name = page_name(page);
     let words = gtk::Box::new(gtk::Orientation::Vertical, 2);
     words.set_hexpand(true);
     let line = |text: &str, class: &str| {
@@ -893,7 +911,7 @@ pub fn page_row(page: &Page, when: &str, menu: Option<&gtk::MenuButton>) -> gtk:
         label.add_css_class(class);
         label
     };
-    words.append(&line(&page.title, "page-name"));
+    words.append(&line(&name, "page-name"));
     if !page.preview.is_empty() {
         words.append(&line(&page.preview, "page-start"));
     }
@@ -918,10 +936,7 @@ pub fn page_row(page: &Page, when: &str, menu: Option<&gtk::MenuButton>) -> gtk:
     } else {
         block.append(&place);
     }
-    row.update_property(&[gtk::accessible::Property::Label(&format!(
-        "Page: {}",
-        page.title
-    ))]);
+    row.update_property(&[gtk::accessible::Property::Label(&format!("Page: {name}"))]);
     row
 }
 

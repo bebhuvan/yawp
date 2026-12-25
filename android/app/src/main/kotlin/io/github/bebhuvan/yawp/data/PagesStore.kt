@@ -5,6 +5,8 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
 /**
  * A plain Markdown page in either the default app folder or a user-chosen SAF folder
@@ -15,7 +17,24 @@ data class PageEntry(
     val folder: String?,
     val title: String,
     val modifiedEpochSeconds: Long,
-)
+) {
+    /** The day a journal entry is for; null for any other page. */
+    val journalDay: LocalDate?
+        get() = title.takeIf { folder == JOURNAL }?.let {
+            try {
+                LocalDate.parse(it)
+            } catch (_: DateTimeParseException) {
+                null
+            }
+        }
+}
+
+/** The folder that keeps one page for each day. */
+const val JOURNAL = "Journal"
+
+/** The journal's pages, the latest day first whenever each was last written, then any others. */
+fun journalOrder(pages: List<PageEntry>): List<PageEntry> =
+    pages.sortedByDescending { it.journalDay ?: LocalDate.MIN }
 
 interface PagesRepository {
     fun displayLocation(): String
@@ -29,7 +48,9 @@ interface PagesRepository {
 
     /** [page] under the name [title], or that with a number after it if another page has it. */
     fun rename(page: PageEntry, title: String): PageEntry
-    fun todayJournal(dateIso: String): PageEntry = createOrOpen("Journal", dateIso)
+
+    /** The journal entry of [day], if one was begun. */
+    fun journalEntry(day: LocalDate): PageEntry? = list().firstOrNull { it.journalDay == day }
     fun delete(page: PageEntry)
 
     /** The folders, empty ones too, by name. */

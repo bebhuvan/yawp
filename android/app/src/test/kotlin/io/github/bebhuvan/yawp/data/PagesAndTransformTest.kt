@@ -22,7 +22,7 @@ class PagesAndTransformTest {
         val root = temp.newFolder("pages")
         val repo = FilePagesRepository(root)
 
-        val journal = repo.todayJournal("2026-12-13")
+        val journal = repo.createOrOpen(JOURNAL, "2026-12-13")
         repo.write(journal, appendParagraph(repo.read(journal), "First thought."))
         assertEquals("First thought.\n", repo.read(journal))
         assertEquals("First thought.\n\nSecond thought.\n", appendParagraph(repo.read(journal), " Second thought. "))

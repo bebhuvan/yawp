@@ -181,7 +181,7 @@ fun DeskHistoryScreen(
     val selectedPages = when {
         starredOnly -> emptyList()
         query.isEmpty -> pages.pages
-        else -> pages.pages.filter { query.matches("${it.title}\n${it.folder.orEmpty()}\n${pages.wordsOf(it)}") }
+        else -> pages.pages.filter { query.matches("${it.title}\n${Formatters.pageName(it)}\n${it.folder.orEmpty()}\n${pages.wordsOf(it)}") }
     }
     val found = selected.size + selectedPages.size
     val showDesk = query.isEmpty && !starredOnly
@@ -819,7 +819,7 @@ private fun PageRow(page: PageEntry, pages: PagesState, onOpen: () -> Unit) {
             .padding(vertical = 12.dp),
     ) {
         Text(
-            text = page.title,
+            text = Formatters.pageName(page),
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold,
             color = colors.ink,

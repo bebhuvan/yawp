@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.data
 
+import io.github.bebhuvan.yawp.ui.theme.Formatters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +11,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.time.LocalDate
 
 class OpenPageTest {
     @get:Rule
@@ -147,5 +149,31 @@ class OpenPageTest {
         assertEquals("Shopping", page.folder)
         assertEquals(1_700_000_000, page.modifiedEpochSeconds)
         assertEquals("Buy eggs.\n", repo.read(page))
+    }
+
+    @Test
+    fun lookingAtTodaysJournalLeavesNothingBehind() {
+        val day = LocalDate.of(2026, 12, 25)
+        val looked = OpenPage(repo, null, JOURNAL, given = "$day")
+        looked.save("$day", "")
+        assertEquals(emptyList<String>(), repo.folders())
+        looked.save("$day", "Woke early.")
+        assertEquals("Woke early.", repo.read(repo.journalEntry(day)!!))
+
+        val late = OpenPage(repo, null, JOURNAL, given = "2026-12-26")
+        late.append("Said while leaving.")
+        assertEquals("Said while leaving.\n", repo.read(repo.journalEntry(day.plusDays(1))!!))
+    }
+
+    @Test
+    fun theJournalGoesByDayNotByLastChange() {
+        for (title in listOf("Loose idea", "2025-12-31", "2026-12-24", "2026-01-02")) repo.create(JOURNAL, title)
+        val inOrder = journalOrder(repo.list())
+        assertEquals(listOf("2026-12-24", "2026-01-02", "2025-12-31", "Loose idea"), inOrder.map { it.title })
+        val today = LocalDate.of(2026, 12, 25)
+        assertEquals(LocalDate.of(2026, 1, 2), inOrder[1].journalDay)
+        assertEquals("Loose idea", Formatters.pageName(inOrder[3], today))
+        assertTrue(Formatters.pageName(inOrder[2], today).endsWith("2025"))
+        assertEquals("2026-12-24", Formatters.pageName(inOrder[0].copy(folder = "Book"), today))
     }
 }

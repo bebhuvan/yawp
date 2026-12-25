@@ -168,6 +168,8 @@ Preferences:
   A new page opens at once as "Untitled"; its title is its file's name and can change at any time.
   Folders are optional and one level deep: real folders beside your pages, which any page, or a dictation
   from Home, can be moved into. Deleting a folder keeps its pages.
+  **Today's journal** opens the page for today, kept as `Journal/<date>.md`; "Journal" above the list of pages
+  shows every day, the latest first.
   Home shows each page once, among your dictations, and what you say into a page is kept only there.
   Recording a note while a Page is open puts the words where the cursor was when you began, or
   over the selection; at the end of the page they are a new paragraph. **Undo** takes back the last

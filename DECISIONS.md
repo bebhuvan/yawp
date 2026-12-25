@@ -1006,3 +1006,16 @@ could not make, rename or empty one.
   two things, one of them invisible outside yawp.
 - **Deleting a folder never deletes writing.** Its pages move out. If it holds anything that is not a page, nothing is
   moved and yawp says what is there. A name that is taken is refused, not merged.
+
+## D64. The journal is always in sight in Pages (amends D36, D63)
+
+The owner liked Today's journal and could not find where its entries went. They were in the `Journal` folder, behind a
+button that looked like any other folder and was missing until the first entry existed.
+
+- **"Journal" is always there, first after "All pages"**, and going back from today's entry shows it. Its pages go by
+  the day they are for, not by last change, and are called by that day in words. The files keep names like
+  `2026-12-24.md`, which sort by themselves and match Obsidian's daily notes.
+- **It cannot be renamed or deleted from yawp**, or Today's journal would start a second one beside it.
+- **Looking at today and leaving keeps no file.** A name yawp gave is no reason to make one; D62 already said so of
+  "Untitled".
+- Rejected: a calendar, and a Journal button on Home. Home already shows each entry, and one place to look is enough.

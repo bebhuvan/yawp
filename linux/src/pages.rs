@@ -26,6 +26,8 @@ pub struct Page {
     pub preview: String,
 }
 
+/// The folder that keeps one page for each day.
+pub const JOURNAL: &str = "Journal";
 /// The name of a page nobody has named yet.
 pub const UNTITLED: &str = "Untitled";
 /// How much of a page is read to find its first line.
@@ -365,7 +367,28 @@ pub fn page_path(root: &Path, folder: Option<&str>, title: &str) -> io::Result<P
 /// # Errors
 /// When `date` is invalid.
 pub fn today_journal_path(root: &Path, date: &str) -> io::Result<PathBuf> {
-    page_path(root, Some("Journal"), date)
+    page_path(root, Some(JOURNAL), date)
+}
+
+/// The year, month and day a journal entry is for; `None` for any other page.
+pub fn journal_day(folder: Option<&str>, title: &str) -> Option<(i32, i32, i32)> {
+    let dashes = |(at, b): (usize, u8)| (b == b'-') == matches!(at, 4 | 7);
+    let digits = title.bytes().all(|b| b == b'-' || b.is_ascii_digit());
+    if folder != Some(JOURNAL)
+        || title.len() != 10
+        || !digits
+        || !title.bytes().enumerate().all(dashes)
+    {
+        return None;
+    }
+    let part = |range: std::ops::Range<usize>| title.get(range)?.parse().ok();
+    Some((part(0..4)?, part(5..7)?, part(8..10)?))
+}
+
+/// Puts the pages of the journal in order: the latest day first, whenever each
+/// was last written, then the pages that are not a day's.
+pub fn sort_journal(pages: &mut [Page]) {
+    pages.sort_by_key(|page| std::cmp::Reverse(journal_day(page.folder.as_deref(), &page.title)));
 }
 
 fn clean_segment(raw: &str) -> io::Result<&str> {
@@ -758,6 +781,31 @@ mod tests {
                 .any(|p| p.folder.as_deref() == Some("Book") && p.title == "Chapter 1")
         );
         fs::remove_dir_all(root)
+    }
+
+    #[test]
+    fn the_journal_goes_by_day_not_by_last_change() {
+        let page = |folder: Option<&str>, title: &str| Page {
+            path: PathBuf::new(),
+            folder: folder.map(Into::into),
+            title: title.into(),
+            modified: 0,
+            preview: String::new(),
+        };
+        let journal = Some(JOURNAL);
+        let mut pages = ["Loose idea", "2025-12-31", "2026-12-24", "2026-01-02"]
+            .map(|title| page(journal, title));
+        sort_journal(&mut pages);
+        assert_eq!(
+            pages.map(|page| page.title),
+            ["2026-12-24", "2026-01-02", "2025-12-31", "Loose idea"]
+        );
+        assert_eq!(journal_day(journal, "2026-12-24"), Some((2026, 12, 24)));
+        for title in ["2026-12-24 2", "2026-12-+4", "20261-2-24", "2026-12-é"] {
+            assert_eq!(journal_day(journal, title), None, "{title}");
+        }
+        assert_eq!(journal_day(Some("Book"), "2026-12-24"), None);
+        assert_eq!(journal_day(None, "2026-12-24"), None);
     }
 
     #[test]

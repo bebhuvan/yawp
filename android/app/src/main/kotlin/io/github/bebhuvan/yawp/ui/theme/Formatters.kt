@@ -1,5 +1,6 @@
 package io.github.bebhuvan.yawp.ui.theme
 
+import io.github.bebhuvan.yawp.data.PageEntry
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -12,6 +13,7 @@ object Formatters {
     private val clockFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
     private val fullTimeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
     private val dayNameDateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())
+    private val dayNameFullDateFmt = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.getDefault())
     private val weekdayFmt = DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())
     private val dayMonthFmt = DateTimeFormatter.ofPattern("d MMMM", Locale.getDefault())
     private val weekdayDayMonthFmt = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())
@@ -50,6 +52,12 @@ object Formatters {
             date.year == today.year -> dt.format(weekdayDayMonthFmt) to ""
             else -> dt.format(fullDateFmt) to ""
         }
+    }
+
+    /** What [page] is called in lists: a journal entry by its day in words, as on Linux. */
+    fun pageName(page: PageEntry, today: LocalDate = LocalDate.now()): String {
+        val day = page.journalDay ?: return page.title
+        return day.format(if (day.year == today.year) dayNameDateFmt else dayNameFullDateFmt)
     }
 
     fun duration(seconds: Float): String {

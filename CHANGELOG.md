@@ -18,6 +18,9 @@
   pages between them from the list or the open page. A dictation on Home can be moved to a folder too, where it
   becomes a page (on Android, hold it and choose Folder).
   Folders are optional, one level deep, and real folders on your disk; deleting one keeps its pages.
+- Linux and Android: the journal has a place of its own. "Journal" is always there above the list of pages, with a page
+  for each day, the latest first and called by its date in words. Going back from today's entry shows the others.
+- Linux and Android: looking at today's journal and leaving it no longer keeps an empty entry.
 - Linux: opening a page puts the cursor in its text. It selected the title, so typing at once replaced the page's name.
 - Linux: the Tab key reaches your dictations on Home.
 - Android: the Undo message sits where it should on Home when only pages are left there.

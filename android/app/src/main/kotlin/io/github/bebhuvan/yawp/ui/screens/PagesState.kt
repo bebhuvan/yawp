@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import io.github.bebhuvan.yawp.core.Dictation
+import io.github.bebhuvan.yawp.data.JOURNAL
 import io.github.bebhuvan.yawp.data.OpenPage
 import io.github.bebhuvan.yawp.data.PageChange
 import io.github.bebhuvan.yawp.data.PageEntry
@@ -69,7 +70,7 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
                 pages = found
                 folders = dirs
                 // It may have been renamed or deleted in another app.
-                if (shownFolder !in dirs) shownFolder = null
+                if (shownFolder != JOURNAL && shownFolder !in dirs) shownFolder = null
                 listProblem = null
                 val current = found.mapTo(HashSet(), ::wordsKey)
                 words.keys.retainAll(current)
@@ -104,10 +105,20 @@ class PagesState(private val coordinator: YawpEngineCoordinator) {
     }
 
     fun openToday() {
-        val today = LocalDate.now().toString()
-        coordinator.pageIo({ coordinator.pagesRepository().todayJournal(today) }) { result ->
-            result.onSuccess { openPage(it) }
-                .onFailure { coordinator.emitToast("Couldn't open the journal: ${it.message}") }
+        val today = LocalDate.now()
+        val repo = coordinator.pagesRepository()
+        // Going back then shows the other days.
+        shownFolder = JOURNAL
+        coordinator.pageIo({ repo.journalEntry(today) }) { result ->
+            result.onSuccess { begun ->
+                if (begun != null) return@onSuccess openPage(begun)
+                val name = today.toString()
+                present(OpenPage(repo, null, JOURNAL, given = name), "", home = false)
+                folder = JOURNAL
+                title = name
+                // It has its name already.
+                isNew = false
+            }.onFailure { coordinator.emitToast("Couldn't open the journal: ${it.message}") }
         }
     }
 

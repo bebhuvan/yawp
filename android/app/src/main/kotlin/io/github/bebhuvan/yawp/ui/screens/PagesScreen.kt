@@ -65,7 +65,9 @@ import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.AppDictation
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.data.PageChange
+import io.github.bebhuvan.yawp.data.JOURNAL
 import io.github.bebhuvan.yawp.data.PageEntry
+import io.github.bebhuvan.yawp.data.journalOrder
 import io.github.bebhuvan.yawp.data.TransformPreset
 import io.github.bebhuvan.yawp.engine.DictationOutcome
 import io.github.bebhuvan.yawp.engine.EngineStatus
@@ -191,7 +193,8 @@ private fun PagesLibraryView(
     var pendingDelete by remember { mutableStateOf<PageEntry?>(null) }
 
     val visiblePages = remember(pages, shown) {
-        if (shown == null) pages else pages.filter { it.folder == shown }
+        val inFolder = if (shown == null) pages else pages.filter { it.folder == shown }
+        if (shown == JOURNAL) journalOrder(inFolder) else inFolder
     }
 
     Column(
@@ -249,15 +252,15 @@ private fun PagesLibraryView(
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
                         ) {
-                            if (folders.isNotEmpty()) {
-                                FolderChip("All", selected = shown == null, onClick = { state.shownFolder = null })
-                            }
-                            for (folder in folders) {
+                            FolderChip("All", selected = shown == null, onClick = { state.shownFolder = null })
+                            // Always there, so the entries are never hidden behind today's.
+                            for (folder in listOf(JOURNAL) + (folders - JOURNAL)) {
                                 FolderChip(folder, selected = shown == folder, onClick = { state.shownFolder = folder })
                             }
                             FolderChip("New folder…", selected = false, onClick = { naming = true })
                         }
-                        if (shown != null) {
+                        // Under another name, Today's journal would no longer find the journal.
+                        if (shown != null && shown != JOURNAL) {
                             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                                 YawpTextButton("Rename folder", { renaming = true }, color = colors.dim, fontSize = 13.5.sp)
                                 YawpTextButton(
@@ -283,7 +286,9 @@ private fun PagesLibraryView(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = if (shown == null) {
+                                text = if (shown == JOURNAL) {
+                                    "Your journal keeps a page for each day. Tap Today's journal to begin."
+                                } else if (shown == null) {
                                     "A page is for something longer: a post, an essay, a chapter. Start one, or open today's journal, and talk. Kept as plain Markdown files."
                                 } else {
                                     "A new page started here is kept in this folder. You can also move one in."
@@ -311,7 +316,7 @@ private fun PagesLibraryView(
                             ) {
                                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                                     Text(
-                                        text = page.title,
+                                        text = Formatters.pageName(page),
                                         fontSize = 18.sp,
                                         color = colors.ink,
                                         maxLines = 1,
@@ -344,7 +349,7 @@ private fun PagesLibraryView(
                                     var moving by remember { mutableStateOf(false) }
                                     YawpToolIconButton(
                                         iconRes = R.drawable.ic_folder,
-                                        description = "Move ${page.title} to a folder",
+                                        description = "Move ${Formatters.pageName(page)} to a folder",
                                         onClick = { moving = true },
                                     )
                                     FolderMenu(
@@ -357,7 +362,7 @@ private fun PagesLibraryView(
                                 }
                                 YawpToolIconButton(
                                     iconRes = R.drawable.ic_delete,
-                                    description = "Delete ${page.title}",
+                                    description = "Delete ${Formatters.pageName(page)}",
                                     onClick = { pendingDelete = page },
                                 )
                             }
@@ -410,7 +415,7 @@ private fun PagesLibraryView(
     val toDelete = pendingDelete
     if (toDelete != null) {
         YawpConfirmDialog(
-            title = "Delete \"${toDelete.title}\"?",
+            title = "Delete \"${Formatters.pageName(toDelete)}\"?",
             body = "This deletes its file for good.",
             confirmLabel = "Delete",
             destructive = true,

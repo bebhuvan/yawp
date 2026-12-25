@@ -253,6 +253,9 @@ impl Pages {
                 self.show_folders(&root, &folders);
                 if let Some(folder) = self.folder.borrow().as_ref() {
                     found.retain(|page| page.folder.as_ref() == Some(folder));
+                    if folder == pages::JOURNAL {
+                        pages::sort_journal(&mut found);
+                    }
                 }
                 found
             }
@@ -263,10 +266,14 @@ impl Pages {
         };
         if found.is_empty() {
             let empty = gtk::Label::builder()
-                .label(if self.folder.borrow().is_some() {
-                    "Nothing in this folder yet. Start a page here, or move one in."
-                } else {
-                    "A page is for something longer: a post, an essay, a chapter. Start one and talk."
+                .label(match self.folder.borrow().as_deref() {
+                    Some(pages::JOURNAL) => {
+                        "Your journal keeps a page for each day. Press Today's journal to begin."
+                    }
+                    Some(_) => "Nothing in this folder yet. Start a page here, or move one in.",
+                    None => {
+                        "A page is for something longer: a post, an essay, a chapter. Start one and talk."
+                    }
                 })
                 .wrap(true)
                 .xalign(0.0)
@@ -311,7 +318,7 @@ impl Pages {
         // It may have been renamed or deleted in another program.
         self.folder
             .borrow_mut()
-            .take_if(|shown| !folders.contains(shown));
+            .take_if(|shown| *shown != pages::JOURNAL && !folders.contains(shown));
         let shown = self.folder.borrow().clone();
         let library = &self.library;
         let place = shown
@@ -321,8 +328,10 @@ impl Pages {
             "Kept as plain Markdown files in {}",
             shortened(&place)
         ));
-        library.rename.set_visible(shown.is_some());
-        library.delete.set_visible(shown.is_some());
+        // Under another name, Today's journal would no longer find it.
+        let own = shown.as_ref().is_some_and(|shown| shown != pages::JOURNAL);
+        library.rename.set_visible(own);
+        library.delete.set_visible(own);
 
         while let Some(child) = library.folders.first_child() {
             library.folders.remove(&child);
@@ -342,10 +351,10 @@ impl Pages {
             });
             library.folders.append(&button);
         };
-        if !folders.is_empty() {
-            add("All pages", None);
-        }
-        for folder in folders {
+        add("All pages", None);
+        // Always there, so the entries are never hidden behind today's.
+        add(pages::JOURNAL, Some(pages::JOURNAL.to_owned()));
+        for folder in folders.iter().filter(|folder| *folder != pages::JOURNAL) {
             add(folder, Some(folder.clone()));
         }
         let new = gtk::Button::with_label("New folder…");
@@ -522,10 +531,11 @@ impl Pages {
         };
         self.commit_title();
         self.flush();
-        // A page with only a name is kept too.
+        // A page with only a name is kept too, if it was the user who named it.
         let path = self.path().unwrap_or(path);
         if !path.exists()
             && !pages::is_untitled(&stem(&path))
+            && pages::journal_day(self.folder_of(&path).as_deref(), &stem(&path)).is_none()
             && self.on_disk.get().is_none()
             && let Err(e) = pages::write(&path, "")
             && let Some(app) = self.app.upgrade()
@@ -791,6 +801,8 @@ impl Pages {
             .and_then(|date| pages::today_journal_path(&app.pages_root()?, &date));
         match opened {
             Ok(path) => {
+                // Going back then shows the other days.
+                self.folder.replace(Some(pages::JOURNAL.to_owned()));
                 self.open(&path);
                 // It has its name already.
                 self.write_in(true);

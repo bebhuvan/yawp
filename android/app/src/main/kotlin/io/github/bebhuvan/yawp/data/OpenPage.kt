@@ -12,6 +12,8 @@ class OpenPage(
     @Volatile private var file: PageEntry?,
     /** Where a page that has no file yet will be kept. */
     private var folder: String? = null,
+    /** The name yawp gave such a page. By itself it is no reason to make a file. */
+    private val given: String? = null,
 ) {
     /** The page as it is kept now; null while it is still only on the screen. */
     val entry: PageEntry? get() = file
@@ -41,7 +43,7 @@ class OpenPage(
         val name = PageName.fromTyped(title)
         var page = file
         if (page == null) {
-            if (name == null && text.isBlank()) return
+            if ((name == null || name == given) && text.isBlank()) return
             page = repo.create(folder, name ?: PageName.UNTITLED)
         } else if (name != null && name != asked && name != page.title) {
             page = repo.rename(page, name)
@@ -77,7 +79,7 @@ class OpenPage(
 
     /** Adds words that arrived after the page was closed. Fails if it was deleted meanwhile. */
     fun append(words: String): PageEntry {
-        val page = file ?: repo.create(folder, PageName.UNTITLED).also { file = it }
+        val page = file ?: repo.create(folder, given ?: PageName.UNTITLED).also { file = it }
         val text = appendParagraph(repo.read(page), words)
         repo.write(page, text)
         known = text
