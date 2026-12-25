@@ -3,6 +3,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    path::Path,
     rc::{Rc, Weak},
 };
 
@@ -178,19 +179,35 @@ impl Preferences {
             delete.update_property(&[gtk::accessible::Property::Label("Delete the recording")]);
             let weak = Rc::downgrade(app);
             let path = recording.path;
-            delete.connect_clicked(move |_| {
-                let Some(app) = weak.upgrade() else { return };
-                if let Err(e) = crate::unfinished::remove(&path) {
-                    app.toast(&format!("The recording could not be deleted. {e}"));
-                }
-                app.refresh_preferences();
-            });
+            delete.connect_clicked(move |button| confirm_forget(button, &weak, &path));
             row.add_suffix(&again);
             row.add_suffix(&delete);
             self.unfinished.add(&row);
             self.unfinished_rows.borrow_mut().push(row);
         }
     }
+}
+
+/// Asks before deleting an unfinished recording: nothing else has its words.
+fn confirm_forget(button: &gtk::Button, app: &Weak<App>, path: &Path) {
+    let confirm = adw::AlertDialog::builder()
+        .heading("Delete this recording?")
+        .body("What you said in it was never written down, so it is gone for good.")
+        .close_response("cancel")
+        .default_response("cancel")
+        .build();
+    confirm.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+    confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    let app = app.clone();
+    let path = path.to_owned();
+    confirm.connect_response(Some("delete"), move |_, _| {
+        let Some(app) = app.upgrade() else { return };
+        if let Err(e) = crate::unfinished::remove(&path) {
+            app.toast(&format!("The recording could not be deleted. {e}"));
+        }
+        app.refresh_preferences();
+    });
+    confirm.present(Some(button));
 }
 
 fn general(app: &Rc<App>) -> adw::PreferencesPage {
