@@ -26,6 +26,9 @@ git config core.hooksPath .githooks       # refuses commits that contain secrets
 - A new dependency needs a reason in DECISIONS.md, an exact version, and a release at least 7 days old.
 - Both apps follow the same rules for cutting, joining and tidying speech. Change one, and change the
   other or say why not.
+- A speech model to offer needs its files in `assets.tsv`, pinned to addresses whose contents cannot change, one entry
+  in `linux/src/models.rs`, and the same in `android/.../core/ModelCatalog.kt`. Tests compare the three. Say in
+  DECISIONS.md how it did in `scripts/bench`.
 - Never attach recordings or dictations with private words in them.
 
 Contributions are accepted under the project's [MIT licence](LICENSE).

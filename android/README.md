@@ -31,7 +31,7 @@ Because the host toolchain uses Arch Linux `rustc` without `rustup` Android stdl
   - `EarlyClean.kt` (cleans settled sentences while you are still speaking; D45)
   - `SpeedLog.kt` (`speed.jsonl`: how long the last 200 dictations kept you waiting, never any words; shown under Settings › Advanced › Speed; D46)
   - `ImportCheck.kt` (refuses a picked folder that is not a loadable model before copying it)
-  - `ModelInstaller.kt` (HTTPS-only manual-redirect download, resuming a dropped download, SHA-256 verification of every file before it is unpacked or used, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
+  - `ModelInstaller.kt` (HTTPS-only manual-redirect download, resuming a dropped or stopped download, SHA-256 verification of every file before it is unpacked or used, symlink/zip-slip refusal for `.tar.bz2`, atomic directory swap)
 - `engine/` — Single-process speech runtime:
   - `SherpaConfigBuilder.kt` (maps all 8 `yawp-core` families: `parakeet`, `nemo_ctc`, `canary`, `cohere_transcribe`, `whisper`, `moonshine` v1/v2, `sense_voice`, `qwen3_asr`)
   - `MemoryGuard.kt` (`ActivityManager.MemoryInfo` + `/proc/meminfo` safety check before loading)

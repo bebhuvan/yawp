@@ -38,6 +38,7 @@ import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.AlbertSans
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
+import kotlin.math.ceil
 
 @Composable
 fun ModelsScreen(
@@ -46,12 +47,13 @@ fun ModelsScreen(
     onSelectModel: (String) -> Unit,
     onDownloadModel: (String) -> Unit,
     onCancelDownload: (String) -> Unit,
+    onDiscardDownload: (String) -> Unit,
     onRemoveModel: (String) -> Unit,
     onImportFolder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
-    val anyDownloading = state.downloads.isNotEmpty()
+    val running = state.downloads.keys.firstOrNull()?.let(ModelCatalog::displayTitle)
 
     Column(
         modifier = modifier
@@ -91,12 +93,15 @@ fun ModelsScreen(
                         installed = installed,
                         selected = selected,
                         download = download,
-                        anyDownloading = anyDownloading,
+                        waitsFor = if (model.name in state.waitingDownloads) running ?: "the download before it" else null,
+                        arrivedBytes = state.arrivedBytes[model.name] ?: 0L,
+                        totalBytes = assetBytes,
                         error = if (!installed && download == null) error else null,
                         sizeText = if (installed) Formatters.size(installedSize) else Formatters.size(assetBytes),
                         onSelect = { if (installed) onSelectModel(model.name) },
                         onDownload = { onDownloadModel(model.name) },
                         onCancel = { onCancelDownload(model.name) },
+                        onDiscard = { onDiscardDownload(model.name) },
                         onRemove = { onRemoveModel(model.name) },
                     )
                 }
@@ -169,6 +174,23 @@ fun ModelsScreen(
     }
 }
 
+/** How far a download is, in the words `linux/src/ui/preferences.rs` uses. */
+internal fun downloadingText(done: Long, total: Long, secondsLeft: Double?): String {
+    val amount = "${Formatters.size(done)} of ${Formatters.size(total)}"
+    return if (secondsLeft == null) amount else "$amount · ${about(secondsLeft)} left"
+}
+
+/** A time to wait, no more exact than the guess it is. */
+private fun about(seconds: Double): String {
+    val minutes = ceil(seconds / 60.0).toLong()
+    return when {
+        minutes < 2L -> "under a minute"
+        minutes < 60L -> "about $minutes min"
+        minutes < 1440L -> "about ${minutes / 60L} h ${minutes % 60L} min"
+        else -> "more than a day"
+    }
+}
+
 @Composable
 private fun CuratedModelRow(
     title: String,
@@ -177,12 +199,15 @@ private fun CuratedModelRow(
     installed: Boolean,
     selected: Boolean,
     download: DownloadProgress?,
-    anyDownloading: Boolean,
+    waitsFor: String?,
+    arrivedBytes: Long,
+    totalBytes: Long,
     error: String?,
     sizeText: String,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
+    onDiscard: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val colors = LocalYawpColors.current
@@ -202,16 +227,22 @@ private fun CuratedModelRow(
                 color = colors.ink,
             )
             Spacer(Modifier.height(2.dp))
+            val stopped = !installed && download == null && waitsFor == null && arrivedBytes > 0L
+            val soFar = "Stopped at ${Formatters.size(arrivedBytes)} of ${Formatters.size(totalBytes)}"
             if (error != null) {
                 Text(
-                    text = "Download failed. $error",
+                    text = if (stopped) "$soFar. $error" else "Download failed. $error",
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     color = colors.warn,
                 )
             } else {
                 Text(
-                    text = summary,
+                    text = when {
+                        waitsFor != null -> "Next, after $waitsFor"
+                        stopped -> soFar
+                        else -> summary
+                    },
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
                     color = colors.dim,
@@ -221,7 +252,7 @@ private fun CuratedModelRow(
                 val pct = (download.fraction * 100f).toInt().coerceIn(0, 100)
                 val statusLabel = when (download.phase) {
                     InstallPhase.DOWNLOADING ->
-                        "Downloading · ${Formatters.size(download.doneBytes)} / ${Formatters.size(download.totalBytes)}"
+                        downloadingText(download.doneBytes, download.totalBytes, download.secondsLeft)
                     InstallPhase.VERIFYING -> "Checking fingerprint · $pct%"
                     InstallPhase.UNPACKING -> "Unpacking · $pct%"
                 }
@@ -250,10 +281,10 @@ private fun CuratedModelRow(
         }
 
         when {
-            download != null -> {
+            download != null || waitsFor != null -> {
                 YawpToolIconButton(
                     iconRes = R.drawable.ic_close,
-                    description = "Cancel download",
+                    description = "Stop downloading $title. What has arrived is kept",
                     onClick = onCancel,
                 )
             }
@@ -277,11 +308,20 @@ private fun CuratedModelRow(
                 )
             }
 
+            arrivedBytes > 0L -> {
+                YawpSoftButton(text = "Resume", onClick = onDownload)
+                Spacer(Modifier.width(4.dp))
+                YawpToolIconButton(
+                    iconRes = R.drawable.ic_delete,
+                    description = "Delete the unfinished download of $title",
+                    onClick = onDiscard,
+                )
+            }
+
             recommended -> {
                 YawpInkButton(
                     text = sizeText,
                     leadingIconRes = R.drawable.ic_download,
-                    enabled = !anyDownloading,
                     onClick = onDownload,
                 )
             }
@@ -290,7 +330,6 @@ private fun CuratedModelRow(
                 YawpSoftButton(
                     text = sizeText,
                     leadingIconRes = R.drawable.ic_download,
-                    enabled = !anyDownloading,
                     onClick = onDownload,
                 )
             }

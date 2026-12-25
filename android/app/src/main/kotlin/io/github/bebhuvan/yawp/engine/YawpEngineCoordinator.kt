@@ -34,6 +34,7 @@ import io.github.bebhuvan.yawp.data.ImportCheck
 import io.github.bebhuvan.yawp.data.InstallPhase
 import io.github.bebhuvan.yawp.data.ListedFile
 import io.github.bebhuvan.yawp.data.ModelInstaller
+import io.github.bebhuvan.yawp.data.Pace
 import io.github.bebhuvan.yawp.data.PagesRepository
 import io.github.bebhuvan.yawp.data.RecordingSpool
 import io.github.bebhuvan.yawp.data.SafPagesRepository
@@ -59,6 +60,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 sealed interface EngineStatus {
     data class Loading(val model: String) : EngineStatus
@@ -75,6 +77,8 @@ data class DownloadProgress(
     val doneBytes: Long,
     val totalBytes: Long,
     val phase: InstallPhase = InstallPhase.DOWNLOADING,
+    /** Seconds still to go, once that can be told. */
+    val secondsLeft: Double? = null,
 ) {
     val fraction: Float
         get() = if (totalBytes > 0L) (doneBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -109,6 +113,10 @@ data class YawpUiState(
     val modelSizes: Map<String, Long> = emptyMap(),
     val customModels: List<CustomModel> = emptyList(),
     val downloads: Map<String, DownloadProgress> = emptyMap(),
+    /** Models asked for while another downloads, in the order they will be fetched. */
+    val waitingDownloads: List<String> = emptyList(),
+    /** Bytes that unfinished downloads left, to go on from. */
+    val arrivedBytes: Map<String, Long> = emptyMap(),
     val installErrors: Map<String, String> = emptyMap(),
     val unfinished: List<UnfinishedRecording> = emptyList(),
     val recordingIsNote: Boolean = false,
@@ -172,6 +180,10 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private val _toasts = Channel<String>(capacity = 16)
     val toasts: Flow<String> = _toasts.receiveAsFlow()
+    private val _readyModels = Channel<String>(capacity = 16)
+
+    /** Models that have arrived while another is in use, for the interface to offer. */
+    val readyModels: Flow<String> = _readyModels.receiveAsFlow()
 
     // Owned exclusively by `worker`:
     private var loadedModelName: String? = null
@@ -932,21 +944,33 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     fun downloadModel(name: String) {
-        if (_state.value.downloads.isNotEmpty()) {
-            _toasts.trySend("Wait for the current download to finish")
-            return
-        }
         val cancel = AtomicBoolean(false)
         synchronized(downloadCancels) {
+            // It is downloading or waiting already.
+            if (name in downloadCancels) return
             downloadCancels[name] = cancel
         }
         _state.update { state ->
             state.copy(
-                downloads = state.downloads + (name to DownloadProgress(0L, 1L)),
+                waitingDownloads = state.waitingDownloads + name,
                 installErrors = state.installErrors - name,
             )
         }
+        // One thread, so the next begins when this one ends.
         downloadExecutor.execute {
+            if (cancel.get()) {
+                synchronized(downloadCancels) { downloadCancels.remove(name, cancel) }
+                return@execute
+            }
+            val arrived = _state.value.arrivedBytes[name] ?: 0L
+            _state.update { state ->
+                state.copy(
+                    waitingDownloads = state.waitingDownloads - name,
+                    downloads = state.downloads +
+                        (name to DownloadProgress(arrived, ModelCatalog.asset(name)?.bytes ?: 1L)),
+                )
+            }
+            var pace: Pace? = null
             var error: String? = null
             var lastProgressEmitMs = 0L
             var lastPhase: InstallPhase? = null
@@ -957,6 +981,12 @@ class YawpEngineCoordinator(private val context: Context) {
                     onPhaseProgress = { phase, done, total ->
                         val nowMs = System.currentTimeMillis()
                         val phaseChanged = phase != lastPhase
+                        val seconds = System.nanoTime() / 1e9
+                        val left = if (phase == InstallPhase.DOWNLOADING) {
+                            (pace ?: Pace(seconds, done).also { pace = it }).left(seconds, done, total)
+                        } else {
+                            null
+                        }
                         if (phaseChanged || done >= total || nowMs - lastProgressEmitMs >= 100L) {
                             lastProgressEmitMs = nowMs
                             lastPhase = phase
@@ -964,7 +994,7 @@ class YawpEngineCoordinator(private val context: Context) {
                                 if (name in state.downloads) {
                                     state.copy(
                                         downloads = state.downloads + (
-                                            name to DownloadProgress(done, total, phase)
+                                            name to DownloadProgress(done, total, phase, left)
                                             ),
                                     )
                                 } else {
@@ -979,7 +1009,7 @@ class YawpEngineCoordinator(private val context: Context) {
                 error = if (cancel.get()) null else e.message ?: "Download failed"
             } finally {
                 synchronized(downloadCancels) {
-                    downloadCancels.remove(name)
+                    downloadCancels.remove(name, cancel)
                 }
             }
 
@@ -999,7 +1029,8 @@ class YawpEngineCoordinator(private val context: Context) {
             if (error == null && !cancel.get()) {
                 val activeSettings = _state.value.settings
                 // Auto-select or reload if this was the selected model (or first installed model).
-                if (activeSettings.model == name || _state.value.status is EngineStatus.Unavailable) {
+                val starts = activeSettings.model == name || _state.value.status is EngineStatus.Unavailable
+                if (starts) {
                     if (activeSettings.model != name &&
                         !isModelInstalledAnywhere(activeSettings.model)
                     ) {
@@ -1008,14 +1039,35 @@ class YawpEngineCoordinator(private val context: Context) {
                         worker.execute { configureEngine(_state.value.settings) }
                     }
                 }
-                _toasts.trySend("${ModelCatalog.displayTitle(name)} ready")
+                if (starts || name == ModelCatalog.DETECTOR_NAME) {
+                    _toasts.trySend("${ModelCatalog.displayTitle(name)} ready")
+                } else {
+                    _readyModels.trySend(name)
+                }
             }
         }
     }
 
+    /** Stops a download, keeping what has arrived, or takes a waiting one out of the line. */
     fun cancelDownload(name: String) {
+        val waiting = name in _state.value.waitingDownloads
         synchronized(downloadCancels) {
             downloadCancels[name]?.set(true)
+            // It may be asked for again before its old turn comes, which then does nothing.
+            if (waiting) downloadCancels.remove(name)
+        }
+        _state.update { it.copy(waitingDownloads = it.waitingDownloads - name) }
+    }
+
+    /** Deletes what an unfinished download left. Not in the line behind a long download. */
+    fun discardDownload(name: String) {
+        if (synchronized(downloadCancels) { name in downloadCancels }) return
+        _state.update { it.copy(installErrors = it.installErrors - name) }
+        thread(name = "yawp-discard") {
+            runCatching { installer.discard(name) }.onFailure { e ->
+                _toasts.trySend("Couldn't delete the unfinished download: ${e.message}")
+            }
+            refreshModelInventory()
         }
     }
 
@@ -1331,6 +1383,10 @@ class YawpEngineCoordinator(private val context: Context) {
                 sizes[curated.name] = ModelCatalog.diskUsage(dir)
             }
         }
+        val arrived = ModelCatalog.MODELS
+            .mapNotNull { curated -> ModelCatalog.asset(curated.name) }
+            .associate { it.name to installer.arrivedBytes(it) }
+            .filterValues { it > 0L }
         val customs = LinkedHashMap<String, CustomModel>()
         val scanDirs = listOfNotNull(modelsDir, externalModelsDir)
         for (root in scanDirs) {
@@ -1345,6 +1401,7 @@ class YawpEngineCoordinator(private val context: Context) {
             it.copy(
                 installedModels = installed,
                 modelSizes = sizes,
+                arrivedBytes = arrived,
                 customModels = customs.values.sortedBy { c -> c.name },
             )
         }

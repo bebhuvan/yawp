@@ -3,6 +3,7 @@ package io.github.bebhuvan.yawp.data
 import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.core.PinnedAsset
 import io.github.bebhuvan.yawp.core.PinnedFile
+import io.github.bebhuvan.yawp.ui.screens.downloadingText
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
@@ -82,6 +83,7 @@ class ModelInstallerTest {
         installer.installOne(
             asset = goodAsset,
             staging = staging,
+            arrived = temp.newFolder("arrived-ok"),
             onBytes = { phases.add(InstallPhase.DOWNLOADING) },
             cancel = AtomicBoolean(false),
             onPhaseProgress = { phase, _, _ -> phases.add(phase) },
@@ -103,7 +105,7 @@ class ModelInstallerTest {
         val badStaging = File(modelsDir, ".fetch.custom-bad").apply { mkdirs() }
         var failed = false
         try {
-            installer.installOne(badAsset, badStaging, {}, AtomicBoolean(false))
+            installer.installOne(badAsset, badStaging, temp.newFolder("arrived-bad"), {}, AtomicBoolean(false))
         } catch (e: IOException) {
             failed = e.message?.contains("SHA-256") == true
         } finally {
@@ -146,15 +148,96 @@ class ModelInstallerTest {
         val tampered = asset.copy(files = asset.files.dropLast(1) + asset.files.last().copy(sha256 = "0".repeat(64)))
         val refused = File(modelsDir, ".fetch.refused").apply { mkdirs() }
         assertThrows(IOException::class.java) {
-            installer.installOne(tampered, refused, {}, AtomicBoolean(false))
+            installer.installOne(tampered, refused, temp.newFolder("arrived-refused"), {}, AtomicBoolean(false))
         }
         assertFalse(ModelCatalog.isInstalled(modelsDir, "by-file"))
 
         val staging = File(modelsDir, ".fetch.by-file").apply { mkdirs() }
-        installer.installOne(asset, staging, { progress.add(it) }, AtomicBoolean(false))
+        installer.installOne(asset, staging, temp.newFolder("arrived"), { progress.add(it) }, AtomicBoolean(false))
         assertTrue(ModelCatalog.isInstalled(modelsDir, "by-file"))
         assertEquals("enc", File(modelsDir, "by-file/encoder.int8.onnx").readText())
         assertEquals(listOf(3L, 7L), progress)
+    }
+
+    /** A first try is cut off, and a second one, after yawp was closed, goes on from there. */
+    @Test
+    fun aStoppedInstallIsGoneOnWith() {
+        val modelsDir = temp.newFolder("stopped")
+        val detector = ModelCatalog.asset(ModelCatalog.DETECTOR_NAME)!!
+        fun installer(transport: (File) -> Unit) = ModelInstaller(
+            modelsDir,
+            object : DownloadTransport {
+                override fun download(
+                    url: String,
+                    destination: File,
+                    onBytes: (Long) -> Unit,
+                    cancel: AtomicBoolean,
+                ) = transport(destination)
+            },
+        )
+        assertThrows(IOException::class.java) {
+            installer { file ->
+                file.writeText("half")
+                throw IOException("connection reset")
+            }.install(detector.name, AtomicBoolean(false))
+        }
+        assertEquals(4L, installer {}.arrivedBytes(detector))
+        var found = ""
+        assertThrows(IOException::class.java) {
+            installer { file ->
+                found = file.readText()
+                file.appendText(" and not the right rest")
+            }.install(detector.name, AtomicBoolean(false))
+        }
+        assertEquals("half", found)
+        // All of it came and it was wrong, so none of it is tried again.
+        assertEquals(0L, installer {}.arrivedBytes(detector))
+        assertFalse(ModelCatalog.isInstalled(modelsDir, detector.name))
+    }
+
+    @Test
+    fun aFileThatIsHereAlreadyIsNotAskedForAgain() {
+        val arrived = temp.newFolder("whole")
+        val text = File(temp.root, "tokens.txt").apply { writeText("a 0\n") }
+        val pin = PinnedFile(ModelInstaller.sha256(text), 4L, "https://example.com/tokens.txt")
+        text.copyTo(File(arrived, pin.sha256))
+        val modelsDir = temp.newFolder("whole-models")
+        val installer = ModelInstaller(
+            modelsDir,
+            object : DownloadTransport {
+                override fun download(
+                    url: String,
+                    destination: File,
+                    onBytes: (Long) -> Unit,
+                    cancel: AtomicBoolean,
+                ) = throw IOException("no network")
+            },
+        )
+        val staging = File(modelsDir, ".fetch.m").apply { mkdirs() }
+        installer.installOne(PinnedAsset("m", "parakeet", listOf(pin)), staging, arrived, {}, AtomicBoolean(false))
+        assertEquals("a 0\n", File(modelsDir, "m/tokens.txt").readText())
+    }
+
+    @Test
+    fun theTimeLeftFollowsTheSpeedOfTheLastMinute() {
+        // Half was here already: only what arrives now counts.
+        val pace = Pace(0.0, 500L)
+        assertEquals(null, pace.left(1.0, 510L, 1000L))
+        assertEquals(40.0, pace.left(10.0, 600L, 1000L)!!, 1e-9)
+        assertEquals(20.0, pace.left(30.0, 800L, 1000L)!!, 1e-9)
+        // It slows down to a tenth, and after a minute the early speed is forgotten.
+        assertEquals(170.0, pace.left(60.0, 830L, 1000L)!!, 1e-9)
+        assertEquals(null, Pace(0.0, 0L).left(20.0, 0L, 1000L))
+    }
+
+    @Test
+    fun aDownloadSaysHowFarItIs() {
+        fun at(left: Double?) = downloadingText(312_000_000L, 661_000_000L, left)
+        assertEquals("312 MB of 661 MB", at(null))
+        assertEquals("312 MB of 661 MB · under a minute left", at(20.0))
+        assertEquals("312 MB of 661 MB · about 4 min left", at(200.0))
+        assertEquals("312 MB of 661 MB · about 1 h 5 min left", at(3900.0))
+        assertEquals("312 MB of 661 MB · more than a day left", at(Double.MAX_VALUE))
     }
 
     @Test
@@ -290,8 +373,18 @@ class ModelInstallerTest {
         File(modelsDir, ".fetch.parakeet-v2/unpacked").mkdirs()
         File(modelsDir, "parakeet-v3.removing").mkdirs()
         File(modelsDir, "parakeet-110m").mkdirs()
+        // Half a download stays, unless the file it belongs to is no longer the pinned one.
+        val partial = File(modelsDir, ".partial.parakeet-v2").apply { mkdirs() }
+        val accurate = ModelCatalog.asset("parakeet-v2")!!
+        File(partial, accurate.files[0].sha256).writeText("half")
+        File(partial, "f".repeat(64)).writeText("replaced at its source")
 
         ModelInstaller.sweepStaleDirs(modelsDir)
+        assertEquals(setOf("parakeet-110m", ".partial.parakeet-v2"), modelsDir.list()?.toSet())
+        assertEquals(1, partial.list()?.size)
+        assertEquals(4L, ModelInstaller(modelsDir).arrivedBytes(accurate))
+
+        ModelInstaller(modelsDir).discard("parakeet-v2")
         assertEquals(listOf("parakeet-110m"), modelsDir.list()?.toList())
     }
 

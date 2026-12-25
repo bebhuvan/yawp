@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.bebhuvan.yawp.core.Dictation
 import io.github.bebhuvan.yawp.core.ExportFormat
 import io.github.bebhuvan.yawp.core.HistoryExporter
+import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.data.Appearance
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.DictationOutcome
@@ -359,6 +360,14 @@ private fun YawpRoot(
             activeToast = ToastState(msg)
         }
     }
+    LaunchedEffect(Unit) {
+        coordinator.readyModels.collect { name ->
+            activeToast = ToastState("${ModelCatalog.displayTitle(name)} is ready", "Use it") {
+                activeToast = null
+                coordinator.updateSettings { it.copy(model = name) }
+            }
+        }
+    }
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(activeToast) {
         val shown = activeToast ?: return@LaunchedEffect
@@ -551,6 +560,7 @@ private fun YawpRoot(
                     },
                     onDownloadModel = coordinator::downloadModel,
                     onCancelDownload = coordinator::cancelDownload,
+                    onDiscardDownload = coordinator::discardDownload,
                     onRemoveModel = coordinator::removeModel,
                     onImportFolder = { importModelLauncher.launch(null) },
                 )

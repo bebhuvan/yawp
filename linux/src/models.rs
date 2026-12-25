@@ -1,7 +1,8 @@
 //! The models yawp offers, and installing them: download over HTTPS with
 //! `curl`, refuse anything whose SHA-256 differs from `assets.tsv`, unpack with
 //! `tar` beside the destination, and move into place in one step. A model
-//! directory holding a `kind` file is therefore complete and verified.
+//! directory holding a `kind` file is therefore complete and verified. What has
+//! arrived of an unfinished download is kept for the next try (DECISIONS.md D87).
 //! `scripts/fetch` follows the same rules for build inputs and datasets.
 
 use std::{
@@ -30,13 +31,13 @@ pub const MODELS: [Model; 3] = [
     Model {
         name: "parakeet-110m",
         title: "Parakeet Fast",
-        summary: "English · fastest and smallest",
+        summary: "English · quickest and smallest · 2.7 % of words wrong",
         english: true,
     },
     Model {
         name: "parakeet-v2",
         title: "Parakeet Accurate",
-        summary: "English · most accurate, a little slower",
+        summary: "English · fewest mistakes, a little slower · 2.3 % of words wrong",
         english: true,
     },
     Model {
@@ -209,9 +210,43 @@ pub fn remove(name: &str) -> io::Result<()> {
     fs::remove_dir_all(doomed)
 }
 
+/// Begins the name of a directory with what has arrived of a model. Not `.fetch.`,
+/// which `scripts/fetch` and earlier versions of yawp clear away.
+const PARTIAL: &str = ".partial.";
+
+/// How much of `name` an unfinished download left here, for the next one to go on from.
+pub fn arrived(name: &str) -> u64 {
+    match (paths::models(), asset(name)) {
+        (Ok(models), Ok(asset)) => arrived_in(&models, &asset),
+        _ => 0,
+    }
+}
+
+/// Only files the manifest still names count: each is stored under its checksum.
+fn arrived_in(models: &Path, asset: &Asset) -> u64 {
+    let dir = models.join(format!("{PARTIAL}{}", asset.name));
+    asset
+        .files
+        .iter()
+        .map(|file| fs::metadata(dir.join(&file.sha256)).map_or(0, |meta| meta.len()))
+        .sum()
+}
+
+/// Deletes what an unfinished download of `name` left here.
+///
+/// # Errors
+/// When it cannot be removed.
+pub fn discard(name: &str) -> io::Result<()> {
+    let models = paths::models()?;
+    let doomed = models.join(format!("{name}.removing"));
+    // Renamed first, so a download that begins meanwhile starts afresh.
+    fs::rename(models.join(format!("{PARTIAL}{name}")), &doomed)?;
+    fs::remove_dir_all(doomed)
+}
+
 /// Installs `name` (and the voice-activity model, if missing), reporting
-/// progress as (bytes so far, bytes in total). Returns early, removing partial
-/// files, once `cancel` is set.
+/// progress as (bytes so far, bytes in total). Returns early once `cancel` is
+/// set. After that or a failed download, the next install goes on from there.
 ///
 /// # Errors
 /// On a failed download, a checksum mismatch, an unexpected archive, a
@@ -237,7 +272,14 @@ pub fn install(
     wanted.push(asset(name)?);
     let total: u64 = wanted.iter().map(Asset::bytes).sum();
     let mut done = 0;
-    for asset in &wanted {
+    for (i, asset) in wanted.iter().enumerate() {
+        // Already here, so it counts from the start, though its turn comes later.
+        let later: u64 = wanted[i + 1..]
+            .iter()
+            .map(|asset| arrived_in(&models, asset))
+            .sum();
+        let arrived = models.join(format!("{PARTIAL}{}", asset.name));
+        fs::create_dir_all(&arrived)?;
         let staging = models.join(format!(".fetch.{}", asset.name));
         // Holding the lock, a staging directory left here is from an interrupted run.
         match fs::remove_dir_all(&staging) {
@@ -249,14 +291,16 @@ pub fn install(
             asset,
             &models,
             &staging,
+            &arrived,
             &mut |bytes| {
-                progress(done + bytes, total);
+                progress(done + bytes + later, total);
             },
             cancel,
         );
         let cleanup = fs::remove_dir_all(&staging);
         result?;
         cleanup?;
+        fs::remove_dir_all(&arrived)?;
         done += asset.bytes();
     }
     progress(total, total);
@@ -264,18 +308,30 @@ pub fn install(
 }
 
 /// Holding the lock, staging directories and half-removed models are left
-/// over from an interrupted run (up to half a gigabyte each): delete them.
+/// over from an interrupted run (up to half a gigabyte each): delete them. So is
+/// what arrived of a file the manifest no longer names.
 fn sweep(models: &Path) -> io::Result<()> {
     for entry in fs::read_dir(models)? {
         let path = entry?.path();
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned());
-        if name.is_some_and(|name| name.starts_with(".fetch.") || name.ends_with(".removing")) {
+        if name
+            .as_ref()
+            .is_some_and(|name| name.starts_with(".fetch.") || name.ends_with(".removing"))
+        {
             match fs::remove_dir_all(&path) {
                 // A removal finishing on another thread got there first.
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                 _ => {}
+            }
+        } else if let Some(name) = name.as_deref().and_then(|name| name.strip_prefix(PARTIAL)) {
+            let pinned = asset(name).map_or_else(|_| Vec::new(), |asset| asset.files);
+            for file in fs::read_dir(&path)? {
+                let file = file?;
+                if !pinned.iter().any(|pin| file.file_name() == *pin.sha256) {
+                    fs::remove_file(file.path())?;
+                }
             }
         }
     }
@@ -294,30 +350,40 @@ fn install_one(
     asset: &Asset,
     models: &Path,
     staging: &Path,
+    arrived: &Path,
     progress: &mut dyn FnMut(u64),
     cancel: &AtomicBool,
 ) -> io::Result<()> {
-    let unpacked = staging.join("unpacked");
-    let loose = unpacked.join(&asset.name);
-    fs::create_dir(&unpacked)?;
     let mut done = 0;
     for file in &asset.files {
-        let file_name = file_name(&file.url)
-            .ok_or_else(|| io::Error::other(format!("bad URL for {}", asset.name)))?;
-        let download = staging.join(file_name);
-        fetch(
-            &file.url,
-            &download,
-            &mut |bytes| progress(done + bytes),
-            cancel,
-        )?;
+        let download = arrived.join(&file.sha256);
+        let held = fs::metadata(&download).map_or(0, |meta| meta.len());
+        if held != file.bytes {
+            fetch(
+                &file.url,
+                &download,
+                &mut |bytes| progress(done + bytes),
+                cancel,
+            )?;
+        }
+        done += file.bytes;
+        progress(done);
         if sha256(&download)? != file.sha256 {
+            fs::remove_file(&download)?;
             return Err(io::Error::other(format!(
                 "{}: the download does not match its recorded checksum and was discarded",
                 asset.name
             )));
         }
         stop_if_cancelled(cancel)?;
+    }
+    let unpacked = staging.join("unpacked");
+    let loose = unpacked.join(&asset.name);
+    fs::create_dir(&unpacked)?;
+    for file in &asset.files {
+        let download = arrived.join(&file.sha256);
+        let file_name = file_name(&file.url)
+            .ok_or_else(|| io::Error::other(format!("bad URL for {}", asset.name)))?;
         if file_name.contains(".tar.") {
             run(Command::new("tar")
                 .arg("-xf")
@@ -331,7 +397,6 @@ fn install_one(
             fs::create_dir_all(&loose)?;
             fs::rename(&download, loose.join(file_name))?;
         }
-        done += file.bytes;
     }
     let ready = single_directory(&unpacked)?;
     fs::write(ready.join("kind"), format!("{}\n", asset.kind))?;
@@ -355,6 +420,41 @@ fn file_name(url: &str) -> Option<&str> {
     url.rsplit('/')
         .next()
         .filter(|name| !matches!(*name, "" | "." | "..") && !name.contains(['?', '#']))
+}
+
+/// Tells how long a download still takes from how fast it went lately: over the last
+/// half to whole minute, as a connection's speed changes. The same as `Pace` on Android.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    /// Seconds and bytes at two moments in the past, the older first.
+    marks: [(f64, u64); 2],
+}
+
+impl Pace {
+    const WINDOW: f64 = 30.0;
+    /// Before this the speed is a guess.
+    const SOONEST: f64 = 3.0;
+
+    pub fn begin(now: f64, done: u64) -> Self {
+        Self {
+            marks: [(now, done); 2],
+        }
+    }
+
+    /// Seconds left at time `now` with `done` of `total` bytes here, once that can be told.
+    pub fn left(&mut self, now: f64, done: u64, total: u64) -> Option<f64> {
+        if now - self.marks[1].0 >= Self::WINDOW {
+            self.marks = [self.marks[1], (now, done)];
+        }
+        let (then, had) = self.marks[0];
+        let (passed, came) = (now - then, done.saturating_sub(had));
+        if passed < Self::SOONEST || came == 0 {
+            return None;
+        }
+        #[expect(clippy::cast_precision_loss, reason = "an estimate")]
+        let left = total.saturating_sub(done) as f64 * passed / came as f64;
+        Some(left)
+    }
 }
 
 /// How many tries in a row may bring nothing new: about four minutes with the rests in
@@ -391,7 +491,8 @@ fn persist(
     mut rest: impl FnMut(Duration) -> io::Result<()>,
     mut attempt: impl FnMut() -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut most = 0;
+    let before = held();
+    let mut most = before;
     let mut failures = 0;
     loop {
         let Err(error) = attempt() else { return Ok(()) };
@@ -408,7 +509,7 @@ fn persist(
             failures = 0;
         }
         failures += 1;
-        if failures >= if most == 0 { FIRST_TRIES } else { TRIES } {
+        if failures >= if most == before { FIRST_TRIES } else { TRIES } {
             return Err(error);
         }
         rest(Duration::from_secs(1 << failures).min(LONGEST_REST))?;
@@ -489,14 +590,20 @@ fn fetch_once(
                 }
                 _ => io::ErrorKind::Other,
             };
-            return Err(io::Error::new(
-                kind,
-                format!("download failed: {}", message.trim()),
-            ));
+            return Err(io::Error::new(kind, reason(&message)));
         }
         progress(fs::metadata(to).map_or(0, |meta| meta.len()));
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// What went wrong in curl's own words, without its name and error number.
+fn reason(message: &str) -> &str {
+    let message = message.trim();
+    message
+        .strip_prefix("curl: (")
+        .and_then(|rest| rest.split_once(") "))
+        .map_or(message, |(_, reason)| reason)
 }
 
 /// Whether an HTTP answer to asking for the rest of a file means that there is none.
@@ -596,14 +703,70 @@ mod tests {
             ".fetch.parakeet-v2/unpacked",
             "parakeet-v3.removing",
             "parakeet-110m",
+            ".partial.parakeet-v2",
         ] {
             fs::create_dir_all(dir.join(name))?;
         }
+        // Half a download stays, unless the file it belongs to is no longer the pinned one.
+        let accurate = asset("parakeet-v2")?;
+        let partial = dir.join(".partial.parakeet-v2");
+        fs::write(partial.join(&accurate.files[0].sha256), "half")?;
+        fs::write(partial.join("f".repeat(64)), "replaced at its source")?;
         sweep(&dir)?;
-        let left: Vec<_> = fs::read_dir(&dir)?
+        let mut left: Vec<_> = fs::read_dir(&dir)?
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<io::Result<_>>()?;
-        assert_eq!(left, ["parakeet-110m"]);
+        left.sort();
+        assert_eq!(left, [".partial.parakeet-v2", "parakeet-110m"]);
+        assert_eq!(fs::read_dir(&partial)?.count(), 1);
+        assert_eq!(arrived_in(&dir, &accurate), 4);
+        fs::remove_dir_all(dir)
+    }
+
+    /// What arrived before yawp was closed is used, and still has to match its checksum.
+    #[test]
+    fn an_install_goes_on_from_what_has_arrived() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("yawp-arrived-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (staging, arrived) = (dir.join(".fetch.m"), dir.join(".partial.m"));
+        fs::create_dir_all(&arrived)?;
+        let text = dir.join("text");
+        fs::write(&text, "a 0\n")?;
+        // Nothing listens there, so a file that is not used from disk fails.
+        let asset = Asset {
+            name: "m".into(),
+            kind: "parakeet".into(),
+            files: vec![AssetFile {
+                sha256: sha256(&text)?,
+                bytes: 4,
+                url: "https://127.0.0.1:1/tokens.txt".into(),
+            }],
+        };
+        let held = arrived.join(&asset.files[0].sha256);
+        let run = || {
+            let _ = fs::remove_dir_all(&staging);
+            fs::create_dir_all(&staging)?;
+            let mut seen = 0;
+            let cancel = AtomicBool::new(false);
+            let install = install_one(
+                &asset,
+                &dir,
+                &staging,
+                &arrived,
+                &mut |bytes| seen = bytes,
+                &cancel,
+            );
+            install.map(|()| seen)
+        };
+        fs::write(&held, "bad!")?;
+        assert!(run().is_err());
+        assert!(!held.exists(), "a wrong file must not be tried again");
+        assert!(!dir.join("m").exists());
+
+        fs::write(&held, "a 0\n")?;
+        assert_eq!(run()?, 4);
+        assert_eq!(fs::read_to_string(dir.join("m/tokens.txt"))?, "a 0\n");
+        assert_eq!(fs::read_to_string(dir.join("m/kind"))?, "parakeet\n");
         fs::remove_dir_all(dir)
     }
 
@@ -611,7 +774,7 @@ mod tests {
     fn every_offered_model_is_pinned_in_the_manifest() -> io::Result<()> {
         for model in MODELS {
             let asset = asset(model.name)?;
-            assert_eq!(asset.kind, "parakeet");
+            assert!(!matches!(asset.kind.as_str(), "vad" | "build" | "dataset"));
             for file in &asset.files {
                 assert_eq!(file.sha256.len(), 64);
                 assert!(file.url.starts_with("https://"));
@@ -702,6 +865,27 @@ mod tests {
             assert_eq!(tries(99, 0, kind), (1, 0, false));
         }
         assert!(passes("503") && passes("429") && !passes("404") && !passes("403"));
+    }
+
+    #[test]
+    fn the_time_left_follows_the_speed_of_the_last_minute() {
+        // Half was here already: only what arrives now counts.
+        let mut pace = Pace::begin(0.0, 500);
+        assert_eq!(pace.left(1.0, 510, 1000), None);
+        assert_eq!(pace.left(10.0, 600, 1000), Some(40.0));
+        // It slows down to a tenth, and after a minute the early speed is forgotten.
+        assert_eq!(pace.left(30.0, 800, 1000), Some(20.0));
+        assert_eq!(pace.left(60.0, 830, 1000), Some(170.0));
+        // Nothing arrives at all: no promise.
+        let mut stalled = Pace::begin(0.0, 0);
+        assert_eq!(stalled.left(20.0, 0, 1000), None);
+    }
+
+    #[test]
+    fn a_failure_is_told_in_words() {
+        let offline = "curl: (6) Could not resolve host: github.com\n";
+        assert_eq!(reason(offline), "Could not resolve host: github.com");
+        assert_eq!(reason("anything else"), "anything else");
     }
 
     #[test]

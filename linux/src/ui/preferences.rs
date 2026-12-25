@@ -39,8 +39,11 @@ struct ModelRow {
     choose: gtk::CheckButton,
     download: gtk::Button,
     progress: gtk::ProgressBar,
+    /// Goes on with a download that stopped before its end.
+    resume: gtk::Button,
     cancel: gtk::Button,
     size: gtk::Label,
+    /// Deletes the model, or what an unfinished download left of it.
     remove: gtk::Button,
 }
 
@@ -89,37 +92,62 @@ impl Preferences {
         self.refresh_unfinished(&app);
         let chosen = app.settings().model;
         let downloads = app.downloads();
+        let running = downloads
+            .keys()
+            .find_map(|name| models::model(name))
+            .map_or("the voice detector", |model| model.title);
         for row in &self.models {
             let installed = models::installed(row.name).unwrap_or(false);
             let download = downloads.get(row.name);
+            let waiting = app.is_waiting(row.name);
+            let arrived = models::arrived(row.name);
+            let idle = !installed && download.is_none() && !waiting;
             row.choose.set_sensitive(installed);
             row.choose.set_active(installed && chosen == row.name);
-            row.download.set_visible(!installed && download.is_none());
-            // One install at a time: they share a lock.
-            row.download.set_sensitive(downloads.is_empty());
+            row.download.set_visible(idle && arrived == 0);
+            row.resume.set_visible(idle && arrived > 0);
             row.progress.set_visible(download.is_some());
-            row.cancel.set_visible(download.is_some());
-            if let Some(download) = download {
-                row.progress.set_fraction(download.fraction);
-            }
+            row.cancel.set_visible(download.is_some() || waiting);
             row.size.set_visible(installed);
             if installed {
                 row.size
                     .set_text(&models::disk_usage(row.name).map_or_else(|_| String::new(), size));
             }
-            let summary = models::model(row.name).map_or("", |model| model.summary);
-            match app.install_error(row.name) {
-                Some(error) if !installed && download.is_none() => {
-                    row.row.set_subtitle(&format!("Download failed. {error}"));
-                    row.row.add_css_class("failed");
-                }
-                _ => {
-                    row.row.set_subtitle(summary);
-                    row.row.remove_css_class("failed");
-                }
+            let total = models::asset(row.name).map_or(0, |asset| asset.bytes());
+            let error = app.install_error(row.name).filter(|_| idle);
+            let subtitle = if let Some(download) = download {
+                row.progress
+                    .set_fraction(fraction(download.done, download.total));
+                downloading(download.done, download.total, download.left)
+            } else if waiting {
+                format!("Next, after {running}")
+            } else if let Some(error) = &error
+                && arrived > 0
+            {
+                format!("Stopped at {} of {}. {error}", size(arrived), size(total))
+            } else if let Some(error) = &error {
+                format!("Download failed. {error}")
+            } else if idle && arrived > 0 {
+                format!("Stopped at {} of {}", size(arrived), size(total))
+            } else {
+                models::model(row.name).map_or_else(String::new, |model| model.summary.to_owned())
+            };
+            row.row.set_subtitle(&subtitle);
+            if error.is_some() {
+                row.row.add_css_class("failed");
+            } else {
+                row.row.remove_css_class("failed");
             }
-            row.remove.set_visible(installed);
-            row.remove.set_sensitive(chosen != row.name);
+            row.remove.set_visible(installed || (idle && arrived > 0));
+            row.remove.set_sensitive(!installed || chosen != row.name);
+            let remove = if installed {
+                "Remove from this computer"
+            } else {
+                "Delete the unfinished download"
+            };
+            row.remove.set_tooltip_text(Some(remove));
+            row.remove
+                .update_property(&[gtk::accessible::Property::Label(remove)]);
         }
         for row in &self.custom_models {
             let installed = models::installed(&row.name).unwrap_or(false);
@@ -660,21 +688,25 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
     progress.add_css_class("download");
     let cancel = gtk::Button::builder()
         .icon_name("window-close-symbolic")
-        .tooltip_text("Cancel download")
+        .tooltip_text("Stop. What has arrived is kept")
         .valign(gtk::Align::Center)
         .build();
+    cancel.update_property(&[gtk::accessible::Property::Label("Stop the download")]);
     cancel.add_css_class("flat");
     cancel.add_css_class("circular");
+    let resume = gtk::Button::builder()
+        .label("Resume")
+        .valign(gtk::Align::Center)
+        .build();
+    resume.add_css_class("download");
     let size_label = gtk::Label::new(None);
     size_label.add_css_class("size");
     let remove = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
-        .tooltip_text("Remove from this computer")
         .valign(gtk::Align::Center)
         .build();
     remove.add_css_class("flat");
     remove.add_css_class("circular");
-    remove.update_property(&[gtk::accessible::Property::Label("Remove model")]);
 
     let row = adw::ActionRow::builder()
         .use_markup(false)
@@ -687,6 +719,7 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
     for suffix in [
         download.upcast_ref::<gtk::Widget>(),
         progress.upcast_ref(),
+        resume.upcast_ref(),
         cancel.upcast_ref(),
         size_label.upcast_ref(),
         remove.upcast_ref(),
@@ -709,6 +742,12 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
         }
     });
     let weak = Rc::downgrade(app);
+    resume.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.download(name);
+        }
+    });
+    let weak = Rc::downgrade(app);
     cancel.connect_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
             app.cancel_download(name);
@@ -717,7 +756,11 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
     let weak = Rc::downgrade(app);
     remove.connect_clicked(move |_| {
         if let Some(app) = weak.upgrade() {
-            app.remove_model(name);
+            if models::installed(name).unwrap_or(false) {
+                app.remove_model(name);
+            } else {
+                app.discard_download(name);
+            }
         }
     });
     ModelRow {
@@ -726,6 +769,7 @@ fn model_row(app: &Rc<App>, model: &models::Model, group: Option<&gtk::CheckButt
         choose,
         download,
         progress,
+        resume,
         cancel,
         size: size_label,
         remove,
@@ -1148,9 +1192,56 @@ fn size(bytes: u64) -> String {
     }
 }
 
+fn fraction(done: u64, total: u64) -> f64 {
+    #[expect(clippy::cast_precision_loss, reason = "a progress bar")]
+    let fraction = done as f64 / total.max(1) as f64;
+    fraction
+}
+
+/// How far a download is, as on Android.
+fn downloading(done: u64, total: u64, left: Option<f64>) -> String {
+    if done >= total {
+        return "Checking and unpacking".to_owned();
+    }
+    let amount = format!("{} of {}", size(done), size(total));
+    left.map_or(amount.clone(), |left| {
+        format!("{amount} · {} left", about(left))
+    })
+}
+
+/// A time to wait, no more exact than the guess it is.
+fn about(seconds: f64) -> String {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "whole minutes, and a cast stops at the largest number"
+    )]
+    let minutes = (seconds / 60.0).ceil() as u64;
+    match minutes {
+        0 | 1 => "under a minute".to_owned(),
+        2..60 => format!("about {minutes} min"),
+        60..1440 => format!("about {} h {} min", minutes / 60, minutes % 60),
+        _ => "more than a day".to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::size;
+    use super::{downloading, size};
+
+    #[test]
+    fn a_download_says_how_far_it_is() {
+        let at = |left| downloading(312_000_000, 661_000_000, left);
+        assert_eq!(at(None), "312 MB of 661 MB");
+        assert_eq!(at(Some(20.0)), "312 MB of 661 MB · under a minute left");
+        assert_eq!(at(Some(200.0)), "312 MB of 661 MB · about 4 min left");
+        assert_eq!(at(Some(3900.0)), "312 MB of 661 MB · about 1 h 5 min left");
+        assert_eq!(
+            at(Some(f64::MAX)),
+            "312 MB of 661 MB · more than a day left"
+        );
+        assert_eq!(downloading(5, 5, Some(0.0)), "Checking and unpacking");
+    }
 
     #[test]
     fn sizes_read_naturally() {

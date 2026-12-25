@@ -29,7 +29,7 @@ class ModelCatalogAndConfigTest {
         for (model in ModelCatalog.MODELS) {
             val asset = ModelCatalog.asset(model.name)
             assertNotNull(asset)
-            assertEquals("parakeet", asset!!.kind)
+            assertNotNull(ModelFamily.parse(asset!!.kind))
             for (file in asset.files) {
                 assertEquals(64, file.sha256.length)
                 assertTrue(file.url.startsWith("https://"))
@@ -56,6 +56,19 @@ class ModelCatalogAndConfigTest {
         for (asset in ModelCatalog.ASSETS.values) {
             assertEquals(manifest[asset.name], asset.files)
         }
+    }
+
+    /** A model added on one side only, or described differently, is a mistake. */
+    @Test
+    fun bothAppsOfferTheSameModelsInTheSameWords() {
+        val desktop = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "linux/src/models.rs") }
+            .first { it.isFile }
+            .readText()
+            .substringAfter("pub const MODELS")
+            .substringBefore("];")
+        val quoted = Regex("\"([^\"]*)\"").findAll(desktop).map { it.groupValues[1] }.toList()
+        assertEquals(quoted, ModelCatalog.MODELS.flatMap { listOf(it.name, it.title, it.summary) })
     }
 
     @Test

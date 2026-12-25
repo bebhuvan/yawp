@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use adw::prelude::*;
@@ -59,12 +59,20 @@ pub enum Status {
 /// A model download in progress.
 #[derive(Debug, Clone)]
 pub struct Download {
-    pub fraction: f64,
+    pub done: u64,
+    pub total: u64,
+    /// Seconds still to go, once that can be told.
+    pub left: Option<f64>,
     cancel: Arc<AtomicBool>,
 }
 
 enum DownloadEvent {
-    Progress(String, f64),
+    Progress {
+        name: String,
+        done: u64,
+        total: u64,
+        left: Option<f64>,
+    },
     Finished(String, io::Result<()>),
 }
 
@@ -77,6 +85,8 @@ pub struct App {
     /// The engine's own state, kept apart so recording on top of it can end.
     engine: RefCell<Status>,
     downloads: RefCell<HashMap<String, Download>>,
+    /// Models asked for while another downloads, in the order they will be fetched.
+    waiting: RefCell<VecDeque<String>>,
     /// Why the last install of a model failed, shown on its row until the next try.
     install_errors: RefCell<HashMap<String, String>>,
     download_events: async_channel::Sender<DownloadEvent>,
@@ -104,6 +114,9 @@ pub struct App {
 
 /// How long an offer stays: it comes while the user is typing.
 const OFFER_SECONDS: u32 = 10;
+
+/// How often a download's row changes.
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 
 /// Problems kept for a closed window, newest last.
 const MAX_NOTICES: usize = 5;
@@ -342,6 +355,7 @@ impl App {
             status: RefCell::new(loading.clone()),
             engine: RefCell::new(loading),
             downloads: RefCell::new(HashMap::new()),
+            waiting: RefCell::default(),
             install_errors: RefCell::new(HashMap::new()),
             download_events,
             window: RefCell::new(None),
@@ -404,6 +418,17 @@ impl App {
             }
         });
         self.gtk.add_action(&retry);
+        let use_model = gio::SimpleAction::new("use-model", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        use_model.connect_activate(move |_, target| {
+            if let (Some(app), Some(name)) = (weak.upgrade(), target.and_then(String::from_variant))
+                && models::installed(&name).unwrap_or(false)
+            {
+                app.update_settings(|settings| settings.model = name);
+                app.refresh_preferences();
+            }
+        });
+        self.gtk.add_action(&use_model);
         action("quit", |app| {
             if let Some(pages) = app.pages() {
                 pages.leave();
@@ -979,18 +1004,29 @@ impl App {
         self.install_errors.borrow().get(name).cloned()
     }
 
+    /// Whether `name` waits for the running download to end.
+    pub fn is_waiting(&self, name: &str) -> bool {
+        self.waiting.borrow().iter().any(|other| other == name)
+    }
+
     /// Downloads a model on a worker thread; progress reaches the main thread as events.
+    /// While another downloads it waits its turn, as installs share one lock.
     pub fn download(self: &Rc<Self>, name: &str) {
-        // Installs share one lock; a second would fail, so it is not offered.
+        self.install_errors.borrow_mut().remove(name);
         if !self.downloads.borrow().is_empty() {
+            if !self.downloads.borrow().contains_key(name) && !self.is_waiting(name) {
+                self.waiting.borrow_mut().push_back(name.to_owned());
+            }
+            self.refresh_preferences();
             return;
         }
-        self.install_errors.borrow_mut().remove(name);
         let cancel = Arc::new(AtomicBool::new(false));
         self.downloads.borrow_mut().insert(
             name.to_owned(),
             Download {
-                fraction: 0.0,
+                done: models::arrived(name),
+                total: models::asset(name).map_or(0, |asset| asset.bytes()),
+                left: None,
                 cancel: Arc::clone(&cancel),
             },
         );
@@ -999,19 +1035,22 @@ impl App {
         let spawned = thread::Builder::new()
             .name("download".into())
             .spawn(move || {
-                let mut last = -1.0;
+                let begun = Instant::now();
+                let mut pace: Option<models::Pace> = None;
+                let mut told: Option<Instant> = None;
                 let mut progress = |done: u64, total: u64| {
-                    #[expect(
-                        clippy::cast_precision_loss,
-                        reason = "a progress bar needs no precision"
-                    )]
-                    let fraction = done as f64 / total.max(1) as f64;
-                    if fraction - last >= 0.005 {
-                        last = fraction;
-                        drop(
-                            events.try_send(DownloadEvent::Progress(worker_name.clone(), fraction)),
-                        );
+                    let now = begun.elapsed().as_secs_f64();
+                    let pace = pace.get_or_insert_with(|| models::Pace::begin(now, done));
+                    if done < total && told.is_some_and(|told| told.elapsed() < PROGRESS_EVERY) {
+                        return;
                     }
+                    told = Some(Instant::now());
+                    drop(events.try_send(DownloadEvent::Progress {
+                        name: worker_name.clone(),
+                        done,
+                        total,
+                        left: pace.left(now, done, total),
+                    }));
                 };
                 let result = models::install(&worker_name, &mut progress, &cancel);
                 drop(events.try_send(DownloadEvent::Finished(worker_name, result)));
@@ -1023,17 +1062,25 @@ impl App {
         self.refresh_preferences();
     }
 
+    /// Stops a download, keeping what has arrived, or takes a waiting one out of the line.
     pub fn cancel_download(&self, name: &str) {
+        self.waiting.borrow_mut().retain(|other| other != name);
         if let Some(download) = self.downloads.borrow().get(name) {
             download.cancel.store(true, Ordering::Relaxed);
         }
+        self.refresh_preferences();
     }
 
     fn on_download(self: &Rc<Self>, event: DownloadEvent) {
         match event {
-            DownloadEvent::Progress(name, fraction) => {
+            DownloadEvent::Progress {
+                name,
+                done,
+                total,
+                left,
+            } => {
                 if let Some(download) = self.downloads.borrow_mut().get_mut(&name) {
-                    download.fraction = fraction;
+                    (download.done, download.total, download.left) = (done, total, left);
                 }
             }
             DownloadEvent::Finished(name, result) => {
@@ -1044,11 +1091,11 @@ impl App {
                         self.service.configure(config(&self.settings()));
                     }
                     Ok(()) => {
-                        self.toast(&format!("{title} is ready"));
                         // A first model, or a model chosen before it was installed, starts now.
-                        if self.settings.borrow().model == name
-                            || matches!(*self.engine.borrow(), Status::Unavailable(_))
-                        {
+                        let starts = self.settings.borrow().model == name
+                            || matches!(*self.engine.borrow(), Status::Unavailable(_));
+                        self.say_ready(&name, title, starts);
+                        if starts {
                             self.update_settings(|settings| settings.model.clone_from(&name));
                             // Reconfiguring is idempotent, so a model already chosen loads now too.
                             self.service.configure(config(&self.settings()));
@@ -1060,7 +1107,51 @@ impl App {
                         self.install_errors.borrow_mut().insert(name, e.to_string());
                     }
                 }
+                self.download_next();
             }
+        }
+        self.refresh_preferences();
+    }
+
+    /// Starts the first waiting download that is still needed.
+    fn download_next(self: &Rc<Self>) {
+        loop {
+            let Some(next) = self.waiting.borrow_mut().pop_front() else {
+                return;
+            };
+            // The voice detector may have come with the model before it.
+            if !models::installed(&next).unwrap_or(false) {
+                self.download(&next);
+                return;
+            }
+        }
+    }
+
+    /// Says that a model has arrived and, unless it `starts` by itself, offers to switch to it.
+    fn say_ready(&self, name: &str, title: &str, starts: bool) {
+        let message = format!("{title} is ready");
+        if starts || (self.window.borrow().is_none() && self.preferences.borrow().is_none()) {
+            self.toast(&message);
+            return;
+        }
+        let toast = plain_toast(&message);
+        toast.set_button_label(Some("Use it"));
+        toast.set_action_name(Some("app.use-model"));
+        toast.set_action_target_value(Some(&name.to_variant()));
+        toast.set_timeout(0);
+        self.show_toast(toast);
+    }
+
+    /// Deletes what an unfinished download left.
+    pub fn discard_download(&self, name: &str) {
+        if self.downloads.borrow().contains_key(name) {
+            return;
+        }
+        self.install_errors.borrow_mut().remove(name);
+        if let Err(e) = models::discard(name) {
+            self.toast(&format!(
+                "The unfinished download could not be deleted: {e}"
+            ));
         }
         self.refresh_preferences();
     }

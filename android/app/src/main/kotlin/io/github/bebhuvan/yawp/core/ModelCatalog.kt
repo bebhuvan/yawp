@@ -172,13 +172,13 @@ object ModelCatalog {
         CuratedModel(
             name = "parakeet-110m",
             title = "Parakeet Fast",
-            summary = "English · fastest and smallest · 2.7 % word errors",
+            summary = "English · quickest and smallest · 2.7 % of words wrong",
             isRecommended = true,
         ),
         CuratedModel(
             name = "parakeet-v2",
             title = "Parakeet Accurate",
-            summary = "English · most accurate, a little slower · 2.3 % word errors",
+            summary = "English · fewest mistakes, a little slower · 2.3 % of words wrong",
         ),
         CuratedModel(
             name = "parakeet-v3",

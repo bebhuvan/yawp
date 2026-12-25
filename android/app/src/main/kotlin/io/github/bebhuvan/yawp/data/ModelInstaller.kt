@@ -37,6 +37,34 @@ interface DownloadTransport {
 /** Asking again would not help: the server said no, or there is nowhere to write. */
 class RefusedException(message: String) : IOException(message)
 
+/**
+ * Tells how long a download still takes from how fast it went lately: over the last half to whole
+ * minute, as a connection's speed changes. The same as `Pace` in `linux/src/models.rs`.
+ */
+internal class Pace(now: Double, done: Long) {
+    private var older = now to done
+    private var newer = older
+
+    /** Seconds left at time [now] with [done] of [total] bytes here, once that can be told. */
+    fun left(now: Double, done: Long, total: Long): Double? {
+        if (now - newer.first >= WINDOW) {
+            older = newer
+            newer = now to done
+        }
+        val passed = now - older.first
+        val came = done - older.second
+        if (passed < SOONEST || came <= 0L) return null
+        return (total - done).coerceAtLeast(0L) * passed / came
+    }
+
+    private companion object {
+        const val WINDOW = 30.0
+
+        /** Before this the speed is a guess. */
+        const val SOONEST = 3.0
+    }
+}
+
 /** How many tries in a row may bring nothing new, as in `linux/src/models.rs`. */
 private const val DOWNLOAD_TRIES = 9
 private const val FIRST_DOWNLOAD_TRIES = 5
@@ -53,7 +81,8 @@ internal fun resuming(
     pause: (Long) -> Unit,
     attempt: (from: Long) -> Unit,
 ) {
-    var most = 0L
+    val before = destination.length()
+    var most = before
     var failures = 0
     while (true) {
         try {
@@ -65,7 +94,7 @@ internal fun resuming(
                 failures = 0
             }
             failures += 1
-            if (failures >= if (most == 0L) FIRST_DOWNLOAD_TRIES else DOWNLOAD_TRIES) throw e
+            if (failures >= if (most == before) FIRST_DOWNLOAD_TRIES else DOWNLOAD_TRIES) throw e
             pause((1_000L shl failures).coerceAtMost(LONGEST_PAUSE_MS))
         }
     }
@@ -185,6 +214,24 @@ class ModelInstaller(
 ) {
     private val installLock = Any()
 
+    /** Where what has arrived of an unfinished download waits for the next try (DECISIONS.md D87). */
+    private fun arrivedDir(name: String) = File(modelsDir, "$PARTIAL$name")
+
+    /** How much of [asset] is here already. Each file is kept under its checksum, so only pinned ones count. */
+    internal fun arrivedBytes(asset: PinnedAsset): Long =
+        asset.files.sumOf { File(arrivedDir(asset.name), it.sha256).length() }
+
+    /** Deletes what an unfinished download of [name] left. Renamed first, so a new one starts afresh. */
+    fun discard(name: String) {
+        val arrived = arrivedDir(name)
+        if (!ModelCatalog.isPinned(name) || !arrived.exists()) return
+        val doomed = File(modelsDir, "$name.removing")
+        if (doomed.exists()) doomed.deleteRecursively()
+        if (!arrived.renameTo(doomed) || !doomed.deleteRecursively()) {
+            throw IOException("Cannot delete the unfinished download")
+        }
+    }
+
     fun install(
         name: String,
         cancel: AtomicBoolean,
@@ -209,7 +256,7 @@ class ModelInstaller(
             }
 
             val totalBytes = wanted.sumOf { it.bytes }.coerceAtLeast(1L)
-            val requiredSpace = wanted.sumOf { it.stagingBytes }
+            val requiredSpace = wanted.sumOf { (it.stagingBytes - arrivedBytes(it)).coerceAtLeast(0L) }
             val usableSpace = modelsDir.usableSpace
             if (usableSpace > 0L && usableSpace < requiredSpace) {
                 val needMb = (requiredSpace / (1024L * 1024L)).coerceAtLeast(1L)
@@ -217,18 +264,25 @@ class ModelInstaller(
                 throw IOException("Not enough storage space ($availMb MB free, needs ~$needMb MB)")
             }
             var doneBytes = 0L
-            for (asset in wanted) {
+            for ((i, asset) in wanted.withIndex()) {
+                // Already here, so it counts from the start, though its turn comes later.
+                val later = wanted.drop(i + 1).sumOf { arrivedBytes(it) }
                 val staging = File(modelsDir, ".fetch.${asset.name}")
                 if (staging.exists()) staging.deleteRecursively()
                 if (!staging.mkdirs()) {
                     throw IOException("Cannot create staging directory ${staging.name}")
                 }
+                val arrived = arrivedDir(asset.name)
+                if (!arrived.isDirectory && !arrived.mkdirs()) {
+                    throw IOException("Cannot create ${arrived.name}")
+                }
                 try {
                     installOne(
                         asset = asset,
                         staging = staging,
+                        arrived = arrived,
                         onBytes = { assetBytes ->
-                            onPhaseProgress(InstallPhase.DOWNLOADING, doneBytes + assetBytes, totalBytes)
+                            onPhaseProgress(InstallPhase.DOWNLOADING, doneBytes + assetBytes + later, totalBytes)
                         },
                         cancel = cancel,
                         onPhaseProgress = onPhaseProgress,
@@ -236,6 +290,7 @@ class ModelInstaller(
                 } finally {
                     staging.deleteRecursively()
                 }
+                arrived.deleteRecursively()
                 doneBytes += asset.bytes
             }
             onPhaseProgress(InstallPhase.UNPACKING, totalBytes, totalBytes)
@@ -261,21 +316,18 @@ class ModelInstaller(
     internal fun installOne(
         asset: PinnedAsset,
         staging: File,
+        arrived: File,
         onBytes: (Long) -> Unit,
         cancel: AtomicBoolean,
         onPhaseProgress: (phase: InstallPhase, doneBytes: Long, totalBytes: Long) -> Unit = { _, _, _ -> },
     ) {
-        val unpacked = File(staging, "unpacked")
-        if (!unpacked.mkdirs()) throw IOException("Cannot create unpack directory")
-        val loose = File(unpacked, asset.name)
         var doneBytes = 0L
         for (file in asset.files) {
-            val fileName = file.url.substringAfterLast('/')
-                .takeIf { it.isNotEmpty() && it != "." && it != ".." }
-                ?: throw IOException("Invalid URL for ${asset.name}")
-            val downloaded = File(staging, fileName)
+            val downloaded = File(arrived, file.sha256)
             val before = doneBytes
-            transport.download(file.url, downloaded, { onBytes(before + it) }, cancel)
+            if (downloaded.length() != file.bytes) {
+                transport.download(file.url, downloaded, { onBytes(before + it) }, cancel)
+            }
             checkCancelled(cancel)
 
             val fileBytes = downloaded.length().coerceAtLeast(1L)
@@ -290,8 +342,19 @@ class ModelInstaller(
                 )
             }
             checkCancelled(cancel)
+            doneBytes += file.bytes
+        }
 
+        val unpacked = File(staging, "unpacked")
+        if (!unpacked.mkdirs()) throw IOException("Cannot create unpack directory")
+        val loose = File(unpacked, asset.name)
+        for (file in asset.files) {
+            val downloaded = File(arrived, file.sha256)
+            val fileName = file.url.substringAfterLast('/')
+                .takeIf { it.isNotEmpty() && it != "." && it != ".." }
+                ?: throw IOException("Invalid URL for ${asset.name}")
             if (fileName.contains(".tar.")) {
+                val fileBytes = downloaded.length().coerceAtLeast(1L)
                 onPhaseProgress(InstallPhase.UNPACKING, 0L, fileBytes)
                 extractTarBz2Safely(downloaded, unpacked, cancel) { compressedRead ->
                     onPhaseProgress(InstallPhase.UNPACKING, compressedRead, fileBytes)
@@ -301,7 +364,6 @@ class ModelInstaller(
                 if (!loose.isDirectory && !loose.mkdirs()) throw IOException("Cannot create ${loose.name}")
                 AtomicFileOps.moveReplacing(downloaded, File(loose, fileName))
             }
-            doneBytes += file.bytes
         }
         val readyDir = singleDirectory(unpacked)
 
@@ -394,11 +456,19 @@ class ModelInstaller(
     }
 
     companion object {
+        /** Begins the name of a directory with what has arrived of a model. */
+        private const val PARTIAL = ".partial."
+
         fun sweepStaleDirs(modelsDir: File) {
             val entries = modelsDir.listFiles() ?: return
             for (entry in entries) {
                 if (entry.name.startsWith(".fetch.") || entry.name.endsWith(".removing")) {
                     entry.deleteRecursively()
+                } else if (entry.name.startsWith(PARTIAL)) {
+                    // What arrived of a file that is no longer the pinned one is no use.
+                    val pinned = ModelCatalog.asset(entry.name.removePrefix(PARTIAL))?.files.orEmpty()
+                    entry.listFiles()?.filter { file -> pinned.none { it.sha256 == file.name } }
+                        ?.forEach { it.delete() }
                 }
             }
         }

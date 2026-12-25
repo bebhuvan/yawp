@@ -13,6 +13,10 @@
 - Android: times follow the phone's 12 or 24-hour setting. They were always in 24 hours. Exported files keep them, so
   they read the same everywhere.
 - Android: messages in a page show above the keyboard. They were hidden behind it.
+- Speech models are easier to get. The list says how many words Fast and Accurate get wrong, a download shows how much
+  has arrived and how long it still takes, and you can ask for several: they come one after another. When one is ready,
+  one tap switches to it.
+- A model download survives closing yawp or stopping it. What has arrived is kept, and Resume goes on from there.
 
 ## 1.1.1 (2026-12-25)
 

@@ -1363,3 +1363,22 @@ Not mended by it: "EAP" for "Yawp" (that needs a mishearing, D85), a name in low
 How much it helps in real dictations is not measured; the examples were typed.
 
 Rejected: Hex's rules for the start of a sentence and for compounds that only sound right, for the changes above.
+
+## D87. An unfinished model download is kept, and downloads wait in line (amends D23)
+
+A download went on after a dropped connection, but stopping it, closing yawp or a phone that ended the app threw all of
+it away: up to 671 MB on a slow line. And while one model came, no other could be asked for.
+
+- **What has arrived is kept in `models/.partial.NAME/`, each file under its checksum.** So a file that is replaced in
+  `assets.tsv` is never continued with half of the old one; such leftovers are deleted at the next install. Every file
+  is still checked as a whole before it is used, and one that fails is deleted. A model still arrives whole or not at
+  all.
+- **Resume and delete are the user's to press.** yawp does not go on by itself at the next start, as it may be on a paid
+  connection by then. Unfinished downloads are not deleted by age; the list shows them with their size.
+- **Downloads wait in line** instead of running together, which would make each slower and the first one later.
+- **The time left** comes from the speed of the last half to whole minute, and is only shown after 3 s.
+- **A model that arrives while another is in use is offered, not switched to.** The first model still starts by itself.
+- **The list gives the share of words wrong from D58.** Multilingual has no such figure yet, so it shows none.
+
+Looked at: Muesli's model screen, which has several times as many models, sorted by use and language, with labels such
+as "Recommended" and "Experimental". With three models that would be more to read than to choose from.
