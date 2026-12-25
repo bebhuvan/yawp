@@ -1494,10 +1494,10 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     companion object {
-        /** How much of a kept recording is read at a time: a tenth of a second. */
         /** Unused for this long, the model may have been moved out of memory (DECISIONS.md D78). */
         private const val MAY_BE_SWAPPED_MS = 60_000L
 
+        /** How much of a kept recording is read at a time: a tenth of a second. */
         private const val RETRY_BLOCK_SAMPLES = WavCodec.SAMPLE_RATE / 10
 
         const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 3600 // 60 minutes
