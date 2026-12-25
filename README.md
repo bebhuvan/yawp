@@ -159,8 +159,8 @@ instead of being put back.
 Preferences:
 
 - **General**: the recording pill; the pause that ends a phrase; the **microphone** (one that is
-  not connected, such as switched-off earbuds, falls back to the system default; the desk names the one in use while
-  it listens); soft sounds (**Make a little noise**)
+  not connected, such as switched-off earbuds, falls back to the system default, and so does one that gives no sound
+  for 5 seconds; the desk names the one in use while it listens); soft sounds (**Make a little noise**)
   when recording starts and stops; spoken commands (**Take orders**: `new paragraph`, `new line`, `scratch that`)
   and optional filler-word removal (**Lose the ums**: `um`, `uh`, `er`, `hmm`); how long history is kept (yawp asks
   before a shorter time deletes anything);

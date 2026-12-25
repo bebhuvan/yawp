@@ -1213,3 +1213,16 @@ fit to keep for good. 1.1.0 has one.
 
 Rejected for now: Google Play, which needs an account and a review of the accessibility service, and F-Droid, which
 builds everything from source, the speech engine included.
+
+## D80. A chosen microphone that stays silent gives way to the default one
+
+The Bluetooth sound link of the owner's earbuds broke while they still counted as connected. yawp showed "Wait for it"
+for as long as it was left recording, and nothing was recorded.
+
+- **After 5 seconds without any sound, the recording goes on through the system's default microphone**, and a notice
+  names both. Earbuds that work were heard within 2 seconds.
+- **Only digital silence counts**, exact zeros or nothing at all: a working microphone in a quiet room gives noise.
+- **Only before the first sound.** Earbuds may send zeros in a pause, and changing microphones then would lose words.
+- **The setting stays**, so the next recording tries the chosen microphone again.
+- What was said in those 5 seconds is lost, so the notice asks for it again. Recording from both microphones at once
+  would save it, but would open one the user did not choose each time.

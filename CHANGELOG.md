@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Linux: when the microphone you chose gives no sound at all for 5 seconds, as earbuds do when their Bluetooth link
+  breaks, yawp goes on with the system's default microphone and says so. It used to stay on "Wait for it".
+
 ## 1.1.0 (2026-12-25)
 
 The Android app can now be downloaded, pages have folders and a journal, and Bluetooth earbuds work as the microphone on
