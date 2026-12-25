@@ -6,6 +6,8 @@
   breaks, yawp goes on with the system's default microphone and says so. It used to stay on "Wait for it".
 - Android: the first dictation into an empty WhatsApp message no longer starts with the word "Message". That was the
   box's grey hint, which WhatsApp reports as if it were text.
+- Android: dictation is written into the reply box in X, and into fields of other apps built the same way, instead of
+  only being copied.
 
 ## 1.1.0 (2026-12-25)
 

@@ -76,6 +76,20 @@ internal fun isHint(field: ReportedText): Boolean = field.showingHint ||
 
 private const val LONGEST_HINT = 40
 
+/**
+ * The first of [root] and everything inside it that is [wanted], nearest to the root first. Gives up after [limit], so
+ * that an app with an endless page cannot hold up the phone.
+ */
+internal fun <T : Any> firstInside(root: T, limit: Int, children: (T) -> List<T>, wanted: (T) -> Boolean): T? {
+    val waiting = ArrayDeque(listOf(root))
+    repeat(limit) {
+        val next = waiting.removeFirstOrNull() ?: return null
+        if (wanted(next)) return next
+        waiting += children(next)
+    }
+    return null
+}
+
 /** Which text field has the cursor, as far as Android lets another app tell. */
 internal data class FieldIdentity(val packageName: String?, val windowId: Int, val viewId: Int)
 

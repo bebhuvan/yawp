@@ -1241,3 +1241,16 @@ puts dictated words after the text it finds, so messages began with "Message". R
 - **All three must say "empty"**, and the text must be one line of at most 40 characters. A wrong guess would replace
   what somebody wrote, which is worse than a stray word.
 - Rejected: a list of known hints such as "Message". It differs by app and language, and is also a word people write.
+
+## D82. On Android, the field with the cursor is looked for inside what Android names
+
+In X, dictated replies were only copied. Asked what has the cursor, Android named the page around the reply box, which
+is not a field. X is made with Compose, which seems to know the field only after somebody has looked through its page:
+once a test tool had done that, Android named the box. yawp's own editor, also Compose, behaved the same when another
+copy of yawp dictated into it.
+
+- **When what is named is not a field, yawp looks inside it** for a field that says it has the cursor, and stops after
+  1000 parts. If there is none, the words are copied, as before.
+- **The words still go only into the field they were dictated for.** The box in X kept its identity while watched.
+- **Password fields in such apps are now recognised too**, so the button hides there as it does elsewhere.
+- For showing the button this is done only with a keyboard open, because it runs whenever the screen changes.

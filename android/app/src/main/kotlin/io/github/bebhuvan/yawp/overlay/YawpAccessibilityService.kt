@@ -235,7 +235,7 @@ class YawpAccessibilityService :
             isOwnAppForeground = activeAppPkg == packageName
         }
 
-        val focused = focusedNode()
+        val focused = focusedNode(lookInside = foundIme)
         if (focused != null) {
             hasEditableFocus = focused.isEditable
             isPasswordFocused = focused.isPassword
@@ -562,8 +562,20 @@ class YawpAccessibilityService :
         PASSWORD_BLOCKED,
     }
 
-    private fun focusedNode(): AccessibilityNodeInfo? =
-        runCatching { findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+    /**
+     * What has the cursor. Apps made with Compose, such as X, may name the page around the field until somebody has
+     * looked through that page, so with [lookInside] this does. That costs time, and without a keyboard it is no use.
+     */
+    private fun focusedNode(lookInside: Boolean = true): AccessibilityNodeInfo? = runCatching {
+        val named = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (named == null || named.isEditable || !lookInside) return@runCatching named
+        firstInside(
+            root = named,
+            limit = MOST_NODES_SEARCHED,
+            children = { node -> (0 until node.childCount).mapNotNull(node::getChild) },
+            wanted = { it.isEditable && it.isFocused },
+        ) ?: named
+    }.getOrNull()
 
     private fun identityOf(node: AccessibilityNodeInfo) = FieldIdentity(
         packageName = node.packageName?.toString(),
@@ -718,6 +730,7 @@ class YawpAccessibilityService :
         private const val NOTIFICATION_CHANNEL_ID = "yawp_recording"
         private const val RECORDING_NOTIFICATION_ID = 4102
         private const val CLIPBOARD_RESTORE_DELAY_MS = 350L
+        private const val MOST_NODES_SEARCHED = 1000
         private const val LISTENING_ELSEWHERE = "Already listening in yawp"
 
         fun isEnabledInSystem(context: Context): Boolean {

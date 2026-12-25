@@ -34,6 +34,21 @@ class TextInjectionHelperTest {
     }
 
     @Test
+    fun theFieldWithTheCursorIsFoundInsideThePageAroundIt() {
+        // As X's reply screen is built: the page is named, and the field is somewhere inside it.
+        val inside = mapOf("page" to listOf("post", "reply"), "reply" to listOf("other field", "field"))
+        fun find(wanted: String, limit: Int = 10) =
+            firstInside("page", limit, children = { inside[it].orEmpty() }, wanted = { it == wanted })
+
+        assertEquals("field", find("field"))
+        assertEquals("page", find("page"))
+        assertEquals(null, find("nothing like it"))
+        // The field is the fifth looked at.
+        assertEquals("field", find("field", limit = 5))
+        assertEquals(null, find("field", limit = 4))
+    }
+
+    @Test
     fun aHintTheAppDoesNotMarkIsNotText() {
         // As WhatsApp's empty message box describes itself on Android 16.
         val empty = ReportedText(
