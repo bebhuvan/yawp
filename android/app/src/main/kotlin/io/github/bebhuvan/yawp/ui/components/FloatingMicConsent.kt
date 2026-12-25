@@ -19,7 +19,7 @@ fun FloatingMicConsent(onAgree: () -> Unit, onDecline: () -> Unit) {
             "What it keeps: nothing it reads on your screen is saved or sent anywhere. Your dictations are kept in " +
             "yawp's history on this phone. If you turn on Auto-clean, the words you dictate go to the AI provider " +
             "you chose.\n\n" +
-            "You can turn this off at any time, here or in Android's Accessibility settings.",
+            "You can turn this off at any time, in yawp's Settings or in Android's Accessibility settings.",
         confirmLabel = "Agree",
         dismissLabel = "No thanks",
         scrolls = true,
