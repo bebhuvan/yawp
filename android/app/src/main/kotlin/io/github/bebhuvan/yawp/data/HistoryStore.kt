@@ -13,6 +13,15 @@ data class HistoryOpenResult(
 /**
  * Private JSONL history store matching `linux/src/history.rs` (DECISIONS.md D22, D26).
  */
+/** How many of [items] a shorter [keep] deletes: starred ones stay, whatever their age. */
+fun expiring(items: List<Dictation>, keep: Keep, nowEpochSeconds: Long): Int =
+    items.count { expired(it, keep, nowEpochSeconds) }
+
+private fun expired(item: Dictation, keep: Keep, nowEpochSeconds: Long): Boolean {
+    val maxAge = keep.maxAgeSeconds() ?: return false
+    return !item.starred && nowEpochSeconds - item.at >= maxAge
+}
+
 class HistoryStore(private val file: File) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -157,11 +166,8 @@ class HistoryStore(private val file: File) {
 
     @Synchronized
     fun prune(keep: Keep, nowEpochSeconds: Long): Int {
-        val maxAge = keep.maxAgeSeconds() ?: return 0
         val before = items.size
-        val kept = items.filter { item ->
-            item.starred || (nowEpochSeconds - item.at < maxAge)
-        }
+        val kept = items.filterNot { expired(it, keep, nowEpochSeconds) }
         val removed = before - kept.size
         if (removed > 0) {
             val snapshot = items.toList()
