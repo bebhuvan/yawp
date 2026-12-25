@@ -46,6 +46,8 @@ struct Inner {
     search: gtk::SearchEntry,
     starred_only: gtk::ToggleButton,
     results: gtk::Stack,
+    /// Shown when the search or the star filter finds nothing.
+    nothing: adw::StatusPage,
     more: gtk::Button,
     limit: Cell<usize>,
     desk: Desk,
@@ -107,10 +109,7 @@ impl Window {
         let listing = gtk::Box::new(gtk::Orientation::Vertical, 0);
         listing.append(&list);
         listing.append(&more);
-        let nothing = adw::StatusPage::builder()
-            .title("You never said that.")
-            .description("Try fewer or different words.")
-            .build();
+        let nothing = adw::StatusPage::new();
         nothing.add_css_class("compact");
         let empty = gtk::Label::builder()
             .label("What you say is kept here, to search, copy and export.")
@@ -165,6 +164,7 @@ impl Window {
             search,
             starred_only: top.starred_only,
             results,
+            nothing,
             more,
             limit: Cell::new(PAGE),
             desk,
@@ -405,6 +405,16 @@ impl Inner {
             (_, 0) => "nothing",
             _ => "list",
         };
+        let (title, hint) = if self.starred_only.is_active() && query.is_empty() {
+            (
+                "Nothing starred yet.",
+                "Point at anything you said, then press its star.",
+            )
+        } else {
+            ("You never said that.", "Try fewer or different words.")
+        };
+        self.nothing.set_title(title);
+        self.nothing.set_description(Some(hint));
         self.results.set_visible_child_name(page);
         self.refresh_status();
         place.restore(&self.list, &self.scrolled);
