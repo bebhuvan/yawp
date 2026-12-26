@@ -1,10 +1,11 @@
 //! The stop and the capital where two separately decoded passages meet (DECISIONS.md D83).
 //!
-//! The model often ends a passage with a full stop, or starts one with a capital, in
-//! the middle of a sentence. Where the two sides contradict each other, one of them is
-//! wrong; which one is decided by what is heard when both are decoded together.
+//! Decoded on its own, a passage often ends with a full stop and the next starts with a
+//! capital right in the middle of a sentence. Unless both sides agree the sentence goes on
+//! (no stop, small letter), what is heard when both are decoded together decides the stop
+//! and the capital.
 
-/// Whether one side says that a sentence ends here and the other that it goes on.
+/// Whether a seam has a sentence stop or a capital that separate decoding may have invented.
 pub fn looks_wrong(before: &str, after: &str) -> bool {
     let (Some(last), Some(first)) = (last_word(before), first_word(after)) else {
         return false;
@@ -12,7 +13,7 @@ pub fn looks_wrong(before: &str, after: &str) -> bool {
     match first.chars().find(|c| c.is_alphabetic()) {
         Some(letter) if letter.is_lowercase() => ends_sentence(last),
         Some(letter) if letter.is_uppercase() => {
-            !ends_sentence(last) && first != "I" && !first.starts_with("I'")
+            ends_sentence(last) || (first != "I" && !first.starts_with("I'"))
         }
         _ => false,
     }
@@ -110,10 +111,11 @@ mod tests {
     }
 
     #[test]
-    fn a_seam_looks_wrong_when_its_sides_disagree() {
+    fn a_seam_looks_wrong_unless_both_sides_continue_the_sentence() {
         assert!(looks_wrong("The kettle is. ", "very hot"));
         assert!(looks_wrong("I wonder ", "How it works"));
-        assert!(!looks_wrong("The kettle is hot. ", "Pour it"));
+        assert!(looks_wrong("The kettle is hot. ", "Pour it"));
+        assert!(looks_wrong("We can do it, but. ", "I need help"));
         assert!(!looks_wrong("The kettle ", "is hot"));
         assert!(!looks_wrong("Then ", "I left"));
         assert!(!looks_wrong("Then ", "I'll go"));
@@ -133,6 +135,25 @@ mod tests {
         assert_eq!(
             mended("I wonder ", "How it works", "wonder how it"),
             "I wonder |how it works"
+        );
+        // Abrupt full stop + capital in the middle of a sentence.
+        assert_eq!(
+            mended(
+                "accessible to. ",
+                "Researchers and",
+                "accessible to researchers and"
+            ),
+            "accessible to |researchers and"
+        );
+        // Abrupt full stop before "I" becomes a comma or bare word while keeping "I".
+        assert_eq!(
+            mended("for such projects. ", "I think", "such projects, I think"),
+            "for such projects, |I think"
+        );
+        // A genuine sentence break stays intact when confirmed across the seam.
+        assert_eq!(
+            mended("It is hot. ", "Pour it", "is hot. Pour it"),
+            "It is hot. |Pour it"
         );
         // The capital was right, and the stop was missing.
         assert_eq!(

@@ -11,10 +11,11 @@ class SeamsTest {
         Seams.mend(before, after, heard).let { (a, b) -> "$a|$b" }
 
     @Test
-    fun aSeamLooksWrongWhenItsSidesDisagree() {
+    fun aSeamLooksWrongUnlessBothSidesContinueTheSentence() {
         assertTrue(Seams.looksWrong("The kettle is. ", "very hot"))
         assertTrue(Seams.looksWrong("I wonder ", "How it works"))
-        assertFalse(Seams.looksWrong("The kettle is hot. ", "Pour it"))
+        assertTrue(Seams.looksWrong("The kettle is hot. ", "Pour it"))
+        assertTrue(Seams.looksWrong("We can do it, but. ", "I need help"))
         assertFalse(Seams.looksWrong("The kettle ", "is hot"))
         assertFalse(Seams.looksWrong("Then ", "I left"))
         assertFalse(Seams.looksWrong("Then ", "I'll go"))
@@ -28,6 +29,15 @@ class SeamsTest {
     fun aSeamIsMendedFromWhatIsHeardAcrossIt() {
         assertEquals("The kettle is |very hot", mended("The kettle is. ", "very hot", "kettle is very"))
         assertEquals("I wonder |how it works", mended("I wonder ", "How it works", "wonder how it"))
+        assertEquals(
+            "accessible to |researchers and",
+            mended("accessible to. ", "Researchers and", "accessible to researchers and"),
+        )
+        assertEquals(
+            "for such projects, |I think",
+            mended("for such projects. ", "I think", "such projects, I think"),
+        )
+        assertEquals("It is hot. |Pour it", mended("It is hot. ", "Pour it", "is hot. Pour it"))
         assertEquals("It is late. |We go", mended("It is late ", "We go", "is late. We go"))
         assertEquals("met Asha |and left", mended("met Asha. ", "and left", "met asha and"))
         assertEquals("we met |Asha there", mended("we met ", "Asha there", "met Asha there"))

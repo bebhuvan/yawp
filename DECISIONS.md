@@ -1410,3 +1410,33 @@ for people with disabilities call themselves accessibility tools. yawp helps som
 
 The website and Google Play get the same app, so there is one thing to test and explain. Rejected: a build for Google
 Play without the floating button. That is the way out if Google refuses the service, as the keyboard does not need it.
+
+## D89. Joins that end with a full stop and start with a capital are heard across too (amends D83)
+
+D83 left a full stop followed by a capital alone because its two sides agree, and on read-aloud LibriSpeech a 0.4 s
+pause usually fell at a real sentence end. In spontaneous phone dictations the opposite happened: decoded on its own, a
+passage that settled on a mid-sentence pause ended with a full stop and the next began with a capital. In 40 phone
+dictations of 8 s or more (`parakeet-v2`, 0.4 s pause, before D83), 16 had confirmed mid-sentence full-stop-and-capital
+breaks, against 0 in 66 shorter dictations. In whole-clip decodes of 5 test recordings with 0.5, 1.0 and 1.5 s pauses
+inserted mid-sentence, `parakeet-v2` inserted no false full stop at any length.
+
+- **A join is now heard across unless both sides say the sentence goes on** (no stop and a small letter, or `I` / `I'`
+  with no stop; scripts without capitals stay untouched). Genuine sentence endings are confirmed and kept; invented
+  stops are removed or become commas, and the next word becomes small.
+- **Listening across waits for 3 s after the join instead of 1 s** (`ENOUGH_AFTER_SEAM`), so a 1-second fragment is no
+  longer decoded once and cached before the clause develops. Once the user stops, `finish` still mends a shorter tail
+  with 3 s on each side.
+
+50 utterances of `librispeech-test-clean-every-10` (451.8 s, 1,274 words, 4 threads, laptop on balanced profile, load
+4.3 to 5.3):
+
+| | Words wrong | Wait after speech (p50 / p95 / max) | Speed |
+| --- | --- | --- | --- |
+| `parakeet-v2`, 0.8 s pause, before | 29 (2.28%) | 594 / 1375 / 1410 ms | 10.6x |
+| **`parakeet-v2`, 0.8 s pause, now** | **29 (2.28%)** | **525 / 1216 / 1458 ms** | **11.2x** |
+| `parakeet-v2`, 0.4 s pause, now | 30 (2.35%) | 450 / 1131 / 1337 ms | 9.7x |
+| `parakeet-110m`, 0.8 s pause, now | 29 (2.28%) | 157 / 415 / 453 ms | 30.5x |
+| `parakeet-110m`, 0.4 s pause, now | 30 (2.35%) | 144 / 420 / 454 ms | 28.3x |
+
+Both the Rust core and the Android app apply the same rules. The extra across-seam decodes happen while the user speaks
+except when the final passage after the last join is shorter than 3 s.

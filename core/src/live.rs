@@ -98,9 +98,9 @@ const MAX_JOINED: usize = SAMPLE_RATE as usize * 30;
 const ACROSS: usize = SAMPLE_RATE as usize * 5;
 /// The same once the user has stopped speaking, and waits for it.
 const ACROSS_AT_THE_END: usize = SAMPLE_RATE as usize * 3;
-/// A seam can be mended once this much after it has been decoded. Waiting for more left
-/// more seams for the end.
-const ENOUGH_AFTER_SEAM: usize = SAMPLE_RATE as usize;
+/// A seam can be mended once this much after it has been decoded, so the model hears
+/// a real clause after the cut before caching the across-seam decode.
+const ENOUGH_AFTER_SEAM: usize = SAMPLE_RATE as usize * 3;
 
 /// Where the open passage meets the settled text, until that passage settles too.
 #[derive(Debug)]
@@ -288,8 +288,8 @@ impl Live {
         self.open_from = self.decoded_until;
     }
 
-    /// Where the settled text and the open passage contradict each other about a sentence
-    /// ending between them, listens across the seam and follows that.
+    /// Where the settled text and the open passage have a sentence stop or capital between
+    /// them that separate decoding may have invented, listens across the seam and follows that.
     fn mend_seam<F>(&mut self, transcribe: &mut F)
     where
         F: FnMut(&[f32]) -> Result<String, EngineError>,
@@ -534,11 +534,41 @@ mod tests {
 
     #[test]
     fn a_stop_taken_away_comes_back_when_the_next_word_turns_out_different() {
-        let passages = [(9, "It is late."), (11, "we"), (16, "When we go home")];
+        let passages = [(9, "It is late."), (12, "we"), (16, "When we go home")];
         let (live, across) = with_seams(&passages, "is late we");
         assert_eq!(across, 1);
         assert_eq!(live.settled, "It is late. ");
         assert_eq!(live.open, "When we go home");
+    }
+
+    #[test]
+    fn a_seam_waits_for_enough_context_after_it_before_listening_across() {
+        // 1 s after the seam is too short to cache an across-seam decode; once 3 s arrive, it runs.
+        let passages = [
+            (9, "Accessible to."),
+            (10, "Researchers"),
+            (13, "Researchers and scholars"),
+        ];
+        let (live, across) = with_seams(&passages, "accessible to researchers and scholars");
+        assert_eq!(across, 1);
+        assert_eq!(live.settled, "Accessible to ");
+        assert_eq!(live.open, "researchers and scholars");
+    }
+
+    #[test]
+    fn an_abrupt_stop_and_capital_across_a_seam_are_mended() {
+        let passages = [(9, "Accessible to."), (14, "Researchers and scholars")];
+        let (live, across) = with_seams(&passages, "accessible to researchers and");
+        assert_eq!(across, 1);
+        assert_eq!(live.settled, "Accessible to ");
+        assert_eq!(live.open, "researchers and scholars");
+
+        // A genuine sentence break stays intact when confirmed across the seam.
+        let genuine = [(9, "It is hot."), (14, "Pour it.")];
+        let (live, across) = with_seams(&genuine, "is hot. Pour it.");
+        assert_eq!(across, 1);
+        assert_eq!(live.settled, "It is hot. ");
+        assert_eq!(live.open, "Pour it.");
     }
 
     #[test]
@@ -559,10 +589,10 @@ mod tests {
     }
 
     #[test]
-    fn a_seam_whose_sides_agree_costs_nothing() {
-        let (live, across) = with_seams(&[(9, "It is hot."), (18, "Pour it.")], "wrong");
+    fn a_continuing_seam_costs_nothing() {
+        let (live, across) = with_seams(&[(9, "The kettle"), (18, "is hot.")], "wrong");
         assert_eq!(across, 0);
-        assert_eq!(live.settled, "It is hot. Pour it. ");
+        assert_eq!(live.settled, "The kettle is hot. ");
     }
 
     #[test]
