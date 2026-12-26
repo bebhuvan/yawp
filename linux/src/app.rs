@@ -301,7 +301,7 @@ fn show_appearance(appearance: Appearance) {
 
 fn words(settings: &Settings) -> WordRules {
     // In another language the same spelling sounds different.
-    let english = models::model(&settings.model).is_some_and(|model| model.english);
+    let english = models::writes_english(&settings.model, settings.language.as_deref());
     WordRules {
         replacements: settings
             .replacements
@@ -323,6 +323,8 @@ fn auto_clean_options(settings: &Settings) -> AutoCleanOptions {
 fn config(settings: &Settings) -> Config {
     Config {
         model: settings.model.clone(),
+        language: models::supports_language_choice(&settings.model)
+            .then(|| models::effective_language(settings.language.as_deref())),
         threads: settings.threads,
         pause_seconds: settings.pause_seconds,
         vocabulary: settings.vocabulary.clone(),
@@ -600,8 +602,12 @@ impl App {
         if after.replacements != before.replacements
             || after.vocabulary != before.vocabulary
             || after.model != before.model
+            || after.language != before.language
         {
             self.service.set_words(words(&after));
+        }
+        if after.model != before.model || after.language != before.language {
+            self.refresh_preferences();
         }
         if after.spoken_commands != before.spoken_commands
             || after.drop_fillers != before.drop_fillers

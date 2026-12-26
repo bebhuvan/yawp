@@ -136,7 +136,12 @@ fun PreferencesScreen(
             YawpLinkRow(
                 title = "Speech model",
                 value = if (settings.model in state.installedModels) {
-                    "${ModelCatalog.displayTitle(settings.model)}, on this phone"
+                    val title = ModelCatalog.displayTitle(settings.model)
+                    if (ModelCatalog.supportsLanguageChoice(settings.model)) {
+                        "$title · ${ModelCatalog.languageLabel(ModelCatalog.effectiveLanguage(settings.language))}"
+                    } else {
+                        "$title, on this phone"
+                    }
                 } else {
                     if (state.installedModels.isEmpty()) "None downloaded yet" else "Choose a model"
                 },

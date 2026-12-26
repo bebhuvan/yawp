@@ -57,8 +57,347 @@ pub const MODELS: [Model; 4] = [
 /// The voice-activity model every speech model needs for live decoding.
 pub const DETECTOR: &str = "silero-vad";
 
+/// One language choice for `nemotron-3.5`. Every `code` is a verified key in
+/// `encoder.int8.onnx`'s `prompt_dictionary`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Language {
+    pub code: &'static str,
+    pub label: &'static str,
+}
+
+pub const STREAMING_LANGUAGES: [Language; 49] = [
+    Language {
+        code: "auto",
+        label: "Detect automatically",
+    },
+    Language {
+        code: "ar",
+        label: "Arabic",
+    },
+    Language {
+        code: "bn-IN",
+        label: "Bengali",
+    },
+    Language {
+        code: "bg",
+        label: "Bulgarian",
+    },
+    Language {
+        code: "zh-CN",
+        label: "Chinese (Simplified)",
+    },
+    Language {
+        code: "zh-TW",
+        label: "Chinese (Traditional)",
+    },
+    Language {
+        code: "hr",
+        label: "Croatian",
+    },
+    Language {
+        code: "cs",
+        label: "Czech",
+    },
+    Language {
+        code: "da",
+        label: "Danish",
+    },
+    Language {
+        code: "nl",
+        label: "Dutch",
+    },
+    Language {
+        code: "en",
+        label: "English",
+    },
+    Language {
+        code: "et",
+        label: "Estonian",
+    },
+    Language {
+        code: "fi",
+        label: "Finnish",
+    },
+    Language {
+        code: "fr",
+        label: "French",
+    },
+    Language {
+        code: "de",
+        label: "German",
+    },
+    Language {
+        code: "el",
+        label: "Greek",
+    },
+    Language {
+        code: "gu-IN",
+        label: "Gujarati",
+    },
+    Language {
+        code: "he-IL",
+        label: "Hebrew",
+    },
+    Language {
+        code: "hi",
+        label: "Hindi",
+    },
+    Language {
+        code: "hu",
+        label: "Hungarian",
+    },
+    Language {
+        code: "id-ID",
+        label: "Indonesian",
+    },
+    Language {
+        code: "it",
+        label: "Italian",
+    },
+    Language {
+        code: "ja-JP",
+        label: "Japanese",
+    },
+    Language {
+        code: "kn-IN",
+        label: "Kannada",
+    },
+    Language {
+        code: "ko",
+        label: "Korean",
+    },
+    Language {
+        code: "lv",
+        label: "Latvian",
+    },
+    Language {
+        code: "lt",
+        label: "Lithuanian",
+    },
+    Language {
+        code: "ms-MY",
+        label: "Malay",
+    },
+    Language {
+        code: "ml-IN",
+        label: "Malayalam",
+    },
+    Language {
+        code: "mr-IN",
+        label: "Marathi",
+    },
+    Language {
+        code: "ne-NP",
+        label: "Nepali",
+    },
+    Language {
+        code: "no",
+        label: "Norwegian",
+    },
+    Language {
+        code: "fa-IR",
+        label: "Persian",
+    },
+    Language {
+        code: "pl",
+        label: "Polish",
+    },
+    Language {
+        code: "pt",
+        label: "Portuguese",
+    },
+    Language {
+        code: "pt-BR",
+        label: "Portuguese (Brazil)",
+    },
+    Language {
+        code: "ro",
+        label: "Romanian",
+    },
+    Language {
+        code: "ru",
+        label: "Russian",
+    },
+    Language {
+        code: "sk",
+        label: "Slovak",
+    },
+    Language {
+        code: "sl",
+        label: "Slovenian",
+    },
+    Language {
+        code: "es",
+        label: "Spanish",
+    },
+    Language {
+        code: "sv",
+        label: "Swedish",
+    },
+    Language {
+        code: "ta-IN",
+        label: "Tamil",
+    },
+    Language {
+        code: "te-IN",
+        label: "Telugu",
+    },
+    Language {
+        code: "th-TH",
+        label: "Thai",
+    },
+    Language {
+        code: "tr",
+        label: "Turkish",
+    },
+    Language {
+        code: "uk",
+        label: "Ukrainian",
+    },
+    Language {
+        code: "ur-PK",
+        label: "Urdu",
+    },
+    Language {
+        code: "vi-VN",
+        label: "Vietnamese",
+    },
+];
+
 pub fn model(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|model| model.name == name)
+}
+
+/// Whether the user can pick a speech language for `model_name` in the UI.
+#[must_use]
+pub fn supports_language_choice(model_name: &str) -> bool {
+    model_name == "nemotron-3.5"
+}
+
+/// Maps a POSIX or BCP-47 locale (such as `en_IN.UTF-8`, `hi-IN`, `zh-Hant-TW`,
+/// `pt_BR`) to a code in [`STREAMING_LANGUAGES`], falling back to `"auto"`.
+#[must_use]
+pub fn default_language_for_locale(locale: &str) -> &'static str {
+    let stripped = locale.trim().split(['.', '@']).next().unwrap_or_default();
+    if stripped.is_empty()
+        || stripped.eq_ignore_ascii_case("c")
+        || stripped.eq_ignore_ascii_case("posix")
+    {
+        return "auto";
+    }
+    let parts: Vec<&str> = stripped
+        .split(['_', '-'])
+        .filter(|p| !p.is_empty())
+        .collect();
+    let Some(primary) = parts.first() else {
+        return "auto";
+    };
+    let primary = primary.to_ascii_lowercase();
+    let region = parts
+        .iter()
+        .skip(1)
+        .find(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(|p| p.to_ascii_uppercase());
+    let has_hant = parts.iter().skip(1).any(|p| p.eq_ignore_ascii_case("hant"));
+
+    match primary.as_str() {
+        "zh" => {
+            if has_hant || matches!(region.as_deref(), Some("TW" | "HK" | "MO")) {
+                "zh-TW"
+            } else {
+                "zh-CN"
+            }
+        }
+        "pt" => {
+            if region.as_deref() == Some("BR") {
+                "pt-BR"
+            } else {
+                "pt"
+            }
+        }
+        "en" => "en",
+        "hi" => "hi",
+        "ar" => "ar",
+        "bn" => "bn-IN",
+        "bg" => "bg",
+        "hr" => "hr",
+        "cs" => "cs",
+        "da" => "da",
+        "nl" => "nl",
+        "et" => "et",
+        "fi" => "fi",
+        "fr" => "fr",
+        "de" => "de",
+        "el" => "el",
+        "gu" => "gu-IN",
+        "he" | "iw" => "he-IL",
+        "hu" => "hu",
+        "id" | "in" => "id-ID",
+        "it" => "it",
+        "ja" => "ja-JP",
+        "kn" => "kn-IN",
+        "ko" => "ko",
+        "lv" => "lv",
+        "lt" => "lt",
+        "ms" => "ms-MY",
+        "ml" => "ml-IN",
+        "mr" => "mr-IN",
+        "ne" => "ne-NP",
+        "no" | "nb" | "nn" => "no",
+        "fa" => "fa-IR",
+        "pl" => "pl",
+        "ro" => "ro",
+        "ru" => "ru",
+        "sk" => "sk",
+        "sl" => "sl",
+        "es" => "es",
+        "sv" => "sv",
+        "ta" => "ta-IN",
+        "te" => "te-IN",
+        "th" => "th-TH",
+        "tr" => "tr",
+        "uk" => "uk",
+        "ur" => "ur-PK",
+        "vi" => "vi-VN",
+        _ => "auto",
+    }
+}
+
+/// Default streaming language from the desktop environment (`LC_ALL`, `LC_MESSAGES`, `LANG`).
+#[must_use]
+pub fn system_default_language() -> &'static str {
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(var)
+            && !value.trim().is_empty()
+        {
+            return default_language_for_locale(&value);
+        }
+    }
+    "auto"
+}
+
+/// Active language code for a language-selectable model: the user's choice,
+/// or the system locale's default when unset.
+#[must_use]
+pub fn effective_language(configured: Option<&str>) -> String {
+    configured
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| system_default_language().to_owned(), str::to_owned)
+}
+
+/// Whether `model_name` with `configured_language` writes English only, so
+/// English sound-alike name matching (D86) is safe to apply.
+#[must_use]
+pub fn writes_english(model_name: &str, configured_language: Option<&str>) -> bool {
+    if model(model_name).is_some_and(|m| m.english) {
+        return true;
+    }
+    if supports_language_choice(model_name) {
+        let lang = effective_language(configured_language);
+        return lang == "en" || lang.starts_with("en-") || lang == "enGB";
+    }
+    false
 }
 
 /// A user-added model placed directly in `~/.local/share/yawp/models/<name>/`
@@ -968,5 +1307,46 @@ mod tests {
             ]
         );
         fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn locale_maps_to_verified_streaming_language_codes() {
+        for (locale, expected) in [
+            ("en_IN.UTF-8", "en"),
+            ("en_US.UTF-8", "en"),
+            ("en-GB", "en"),
+            ("hi_IN.UTF-8", "hi"),
+            ("ja_JP.UTF-8", "ja-JP"),
+            ("zh_TW.UTF-8", "zh-TW"),
+            ("zh-Hant-HK", "zh-TW"),
+            ("zh_CN.UTF-8", "zh-CN"),
+            ("pt_BR.UTF-8", "pt-BR"),
+            ("pt_PT.UTF-8", "pt"),
+            ("ta_IN", "ta-IN"),
+            ("iw_IL", "he-IL"),
+            ("in_ID", "id-ID"),
+            ("C.UTF-8", "auto"),
+            ("POSIX", "auto"),
+            ("", "auto"),
+            ("xx_XX", "auto"),
+        ] {
+            let code = default_language_for_locale(locale);
+            assert_eq!(code, expected, "locale={locale}");
+            assert!(
+                STREAMING_LANGUAGES.iter().any(|l| l.code == code),
+                "resolved code {code} missing from STREAMING_LANGUAGES"
+            );
+        }
+    }
+
+    #[test]
+    fn writes_english_tracks_model_and_streaming_language() {
+        assert!(writes_english("parakeet-110m", None));
+        assert!(writes_english("parakeet-v2", None));
+        assert!(!writes_english("parakeet-v3", None));
+        assert!(writes_english("nemotron-3.5", Some("en")));
+        assert!(writes_english("nemotron-3.5", Some("en-GB")));
+        assert!(!writes_english("nemotron-3.5", Some("hi")));
+        assert!(!writes_english("nemotron-3.5", Some("auto")));
     }
 }

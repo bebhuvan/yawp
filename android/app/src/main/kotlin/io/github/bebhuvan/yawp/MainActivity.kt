@@ -581,6 +581,9 @@ private fun YawpRoot(
                             coordinator.updateSettings { it.copy(model = modelName) }
                         }
                     },
+                    onSelectLanguage = { lang ->
+                        coordinator.updateSettings { it.copy(language = lang) }
+                    },
                     onDownloadModel = coordinator::downloadModel,
                     onCancelDownload = coordinator::cancelDownload,
                     onDiscardDownload = coordinator::discardDownload,

@@ -149,6 +149,9 @@ impl OpenMic {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub model: String,
+    /// Stream language for language-selectable streaming models; `None` leaves
+    /// the model's own default or folder `language` file in place.
+    pub language: Option<String>,
     pub threads: u16,
     pub pause_seconds: f32,
     /// Names and terms the speech model should listen for.
@@ -912,7 +915,7 @@ fn load(config: &Config, events: &async_channel::Sender<Event>) -> Result<Loaded
         ));
     }
     let dir = models_dir.join(&config.model);
-    let engine = match Engine::load(&dir, config.threads, &config.vocabulary) {
+    let mut engine = match Engine::load(&dir, config.threads, &config.vocabulary) {
         // Dictation without the vocabulary beats no dictation.
         Err(why @ EngineError::Vocabulary { .. }) => {
             emit(
@@ -924,6 +927,9 @@ fn load(config: &Config, events: &async_channel::Sender<Event>) -> Result<Loaded
         loaded => loaded,
     }
     .map_err(|e| e.to_string())?;
+    if let Some(lang) = &config.language {
+        engine.set_language(Some(lang.clone()));
+    }
     let detector = detector(config)?;
     // The first decode pays one-off setup inside the engine; pay it now, not on
     // the user's first dictation. A model that cannot decode silence is broken.
@@ -960,6 +966,11 @@ fn configure(
         && l.config.threads == config.threads
         && l.engine.update_vocabulary(&config.vocabulary)
     {
+        if l.config.language != config.language
+            && let Some(lang) = &config.language
+        {
+            l.engine.set_language(Some(lang.clone()));
+        }
         if (l.config.pause_seconds - config.pause_seconds).abs() > f32::EPSILON {
             match detector(&config) {
                 Ok(detector) => {
@@ -969,6 +980,7 @@ fn configure(
                 Err(message) => {
                     eprintln!("yawp: {message}; keeping the previous pause");
                     l.config.vocabulary = config.vocabulary;
+                    l.config.language = config.language;
                 }
             }
         } else {
@@ -1547,6 +1559,7 @@ mod tests {
         );
         transcriber.handle(Job::Configure(Config {
             model: "parakeet-110m".into(),
+            language: None,
             threads: 4,
             pause_seconds: 0.4,
             vocabulary: Vec::new(),
@@ -1606,6 +1619,7 @@ mod tests {
         );
         transcriber.handle(Job::Configure(Config {
             model: "../nonexistent".into(),
+            language: None,
             threads: 2,
             pause_seconds: 0.4,
             vocabulary: Vec::new(),

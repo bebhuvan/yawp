@@ -975,6 +975,7 @@ class YawpEngineCoordinator(private val context: Context) {
             if (updated.validate() != null) return
             _state.update { it.copy(settings = updated) }
             engineChanged = updated.model != current.model ||
+                updated.language != current.language ||
                 updated.threads != current.threads ||
                 updated.pauseSeconds != current.pauseSeconds ||
                 updated.vocabulary != current.vocabulary
@@ -1484,7 +1485,7 @@ class YawpEngineCoordinator(private val context: Context) {
             spokenCommands = settings.spokenCommands,
             dropFillers = settings.dropFillers,
             // In another language the same spelling sounds different.
-            names = if (ModelCatalog.findCurated(settings.model)?.english == true) SoundAlike(settings.vocabulary) else null,
+            names = if (ModelCatalog.writesEnglish(settings.model, settings.language)) SoundAlike(settings.vocabulary) else null,
         )
     }
 
@@ -1566,6 +1567,9 @@ class YawpEngineCoordinator(private val context: Context) {
             val updatedHotwords = Hotwords.updateInPlace(hotwords, config.vocabulary, loadedTokens)
             if (updatedHotwords != null) {
                 hotwords = updatedHotwords
+                if (onlineRecognizer != null && ModelCatalog.supportsLanguageChoice(config.model)) {
+                    loadedOnlineLanguage = ModelCatalog.effectiveLanguage(config.language)
+                }
                 if (loadedPauseSeconds != config.pauseSeconds) {
                     runCatching {
                         val newVad = loadVad(config.pauseSeconds)
@@ -1613,7 +1617,11 @@ class YawpEngineCoordinator(private val context: Context) {
                     newOnline.release()
                     throw e
                 }
-                loadedOnlineLanguage = spec.language
+                loadedOnlineLanguage = if (ModelCatalog.supportsLanguageChoice(config.model)) {
+                    ModelCatalog.effectiveLanguage(config.language)
+                } else {
+                    spec.language
+                }
                 // Warm-up decode (1 s of silence) pays ONNX Runtime's one-off setup cost up front.
                 runCatching {
                     transcribeOnlineWhole(newOnline, FloatArray(WavCodec.SAMPLE_RATE))

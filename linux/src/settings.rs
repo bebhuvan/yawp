@@ -20,6 +20,9 @@ use crate::{
 pub struct Settings {
     /// Name of the installed model to transcribe with.
     pub model: String,
+    /// Speech language override for language-selectable models (such as `nemotron-3.5`).
+    /// `None` follows the system locale (falling back to `"auto"`).
+    pub language: Option<String>,
     /// How long dictations stay in history.
     pub keep: Keep,
     /// Show the small recording pill at the top of the screen.
@@ -85,6 +88,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             model: "parakeet-110m".into(),
+            language: None,
             keep: Keep::Month,
             indicator: true,
             pause_seconds: 0.8,
@@ -260,6 +264,11 @@ impl Settings {
         if !is_valid_model_name(&self.model) {
             return Err("model name must be a single folder name without '/' or '..'".into());
         }
+        if let Some(lang) = &self.language
+            && lang.trim().is_empty()
+        {
+            return Err("language must not be blank".into());
+        }
         let (low, high) = PAUSE_RANGE;
         if !(low..=high).contains(&self.pause_seconds) {
             return Err(format!("pause_seconds must be {low} to {high}"));
@@ -399,6 +408,7 @@ mod tests {
         let path = temp("round.json");
         let settings = Settings {
             model: "parakeet-v2".into(),
+            language: Some("en".into()),
             keep: Keep::Forever,
             indicator: false,
             pause_seconds: 0.8,

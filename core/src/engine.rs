@@ -152,6 +152,18 @@ impl Engine {
         update_hotwords(&mut self.hotwords, vocabulary, self.tokens.as_deref())
     }
 
+    /// Updates the stream language of a streaming recognizer in place so the
+    /// next dictation uses it without reloading weights. Ignored for offline
+    /// recognizers.
+    pub fn set_language(&mut self, language: Option<String>) {
+        if let Recognizer::Online {
+            language: current, ..
+        } = &mut self.recognizer
+        {
+            *current = language;
+        }
+    }
+
     /// Opens a continuous stream for a streaming model, or `None` for an offline one.
     pub(crate) fn start_stream(&self) -> Option<OnlineStream> {
         let Recognizer::Online {

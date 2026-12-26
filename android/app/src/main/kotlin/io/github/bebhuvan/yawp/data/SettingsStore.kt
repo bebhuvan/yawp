@@ -55,6 +55,8 @@ enum class Keep(val label: String) {
 @Serializable
 data class Settings(
     val model: String = ModelCatalog.DEFAULT_MODEL,
+    /** Speech language override for language-selectable models (such as `nemotron-3.5`); null follows device locale. */
+    val language: String? = null,
     val keep: Keep = Keep.MONTH,
     @SerialName("pause_seconds")
     val pauseSeconds: Float = 0.8f,
@@ -89,6 +91,9 @@ data class Settings(
     fun validate(): String? {
         if (!io.github.bebhuvan.yawp.core.ModelCatalog.isValidModelName(model)) {
             return "invalid model name"
+        }
+        if (language != null && language.trim().isEmpty()) {
+            return "language must not be blank"
         }
         if (pauseSeconds !in PAUSE_MIN..PAUSE_MAX) {
             return "pause_seconds must be $PAUSE_MIN to $PAUSE_MAX"

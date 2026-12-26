@@ -22,6 +22,9 @@ pub struct Preferences {
     dialog: adw::PreferencesDialog,
     models: Vec<ModelRow>,
     custom_models: Vec<CustomModelRow>,
+    /// Language choice for `nemotron-3.5`; hidden for models that do not take one.
+    language_row: adw::ComboRow,
+    syncing_language: Rc<Cell<bool>>,
     /// Failed dictations kept as audio; hidden when there are none.
     unfinished: adw::PreferencesGroup,
     unfinished_rows: RefCell<Vec<adw::ActionRow>>,
@@ -62,7 +65,7 @@ impl Preferences {
             .build();
         general.add(&unfinished);
         dialog.add(&general);
-        let (page, models, custom_models) = models_page(app);
+        let (page, models, custom_models, language_row, syncing_language) = models_page(app);
         dialog.add(&page);
         dialog.add(&super::words::page(app));
         dialog.add(&polish_page(app));
@@ -72,6 +75,8 @@ impl Preferences {
             dialog,
             models,
             custom_models,
+            language_row,
+            syncing_language,
             unfinished,
             unfinished_rows: RefCell::default(),
         };
@@ -90,7 +95,22 @@ impl Preferences {
             return;
         };
         self.refresh_unfinished(&app);
-        let chosen = app.settings().model;
+        let settings = app.settings();
+        let chosen = settings.model;
+        let show_language = models::supports_language_choice(&chosen)
+            && models::installed(&chosen).unwrap_or(false);
+        self.language_row.set_visible(show_language);
+        if show_language {
+            let effective = models::effective_language(settings.language.as_deref());
+            let index = models::STREAMING_LANGUAGES
+                .iter()
+                .position(|lang| lang.code == effective)
+                .unwrap_or(0);
+            self.syncing_language.set(true);
+            self.language_row
+                .set_selected(u32::try_from(index).unwrap_or(0));
+            self.syncing_language.set(false);
+        }
         let downloads = app.downloads();
         let running = downloads
             .keys()
@@ -590,7 +610,15 @@ fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     system
 }
 
-fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>, Vec<CustomModelRow>) {
+fn models_page(
+    app: &Rc<App>,
+) -> (
+    adw::PreferencesPage,
+    Vec<ModelRow>,
+    Vec<CustomModelRow>,
+    adw::ComboRow,
+    Rc<Cell<bool>>,
+) {
     let page = adw::PreferencesPage::builder()
         .title("Models")
         .icon_name("audio-input-microphone-symbolic")
@@ -615,6 +643,33 @@ fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>, Vec<Custo
     for row in &rows {
         group.add(&row.row);
     }
+    let labels: Vec<&str> = models::STREAMING_LANGUAGES
+        .iter()
+        .map(|lang| lang.label)
+        .collect();
+    let syncing_language = Rc::new(Cell::new(false));
+    let language_row = adw::ComboRow::builder()
+        .title("Language")
+        .subtitle("Pick the language you speak, or let the model guess")
+        .enable_search(true)
+        .model(&gtk::StringList::new(&labels))
+        .visible(false)
+        .build();
+    let weak = Rc::downgrade(app);
+    let syncing = Rc::clone(&syncing_language);
+    language_row.connect_selected_notify(move |row| {
+        if syncing.get() {
+            return;
+        }
+        let chosen = usize::try_from(row.selected())
+            .ok()
+            .and_then(|i| models::STREAMING_LANGUAGES.get(i))
+            .map(|lang| lang.code.to_owned());
+        if let (Some(app), Some(code)) = (weak.upgrade(), chosen) {
+            app.update_settings(|s| s.language = Some(code));
+        }
+    });
+    group.add(&language_row);
     page.add(&group);
 
     let custom = models::custom_models();
@@ -631,7 +686,7 @@ fn models_page(app: &Rc<App>) -> (adw::PreferencesPage, Vec<ModelRow>, Vec<Custo
         }
         page.add(&custom_group);
     }
-    (page, rows, custom_rows)
+    (page, rows, custom_rows, language_row, syncing_language)
 }
 
 fn custom_model_row(

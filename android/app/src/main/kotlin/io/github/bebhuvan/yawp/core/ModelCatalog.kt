@@ -16,6 +16,12 @@ data class CuratedModel(
     val english: Boolean = true,
 )
 
+/** One language choice for `nemotron-3.5`. Every [code] is a verified key in `encoder.int8.onnx`'s `prompt_dictionary`. */
+data class StreamingLanguage(
+    val code: String,
+    val label: String,
+)
+
 /** One download: an archive holding a whole model, or a single file of one. */
 data class PinnedFile(
     val sha256: String,
@@ -206,6 +212,152 @@ object ModelCatalog {
             english = false,
         ),
     )
+
+    val STREAMING_LANGUAGES: List<StreamingLanguage> = listOf(
+        StreamingLanguage("auto", "Detect automatically"),
+        StreamingLanguage("ar", "Arabic"),
+        StreamingLanguage("bn-IN", "Bengali"),
+        StreamingLanguage("bg", "Bulgarian"),
+        StreamingLanguage("zh-CN", "Chinese (Simplified)"),
+        StreamingLanguage("zh-TW", "Chinese (Traditional)"),
+        StreamingLanguage("hr", "Croatian"),
+        StreamingLanguage("cs", "Czech"),
+        StreamingLanguage("da", "Danish"),
+        StreamingLanguage("nl", "Dutch"),
+        StreamingLanguage("en", "English"),
+        StreamingLanguage("et", "Estonian"),
+        StreamingLanguage("fi", "Finnish"),
+        StreamingLanguage("fr", "French"),
+        StreamingLanguage("de", "German"),
+        StreamingLanguage("el", "Greek"),
+        StreamingLanguage("gu-IN", "Gujarati"),
+        StreamingLanguage("he-IL", "Hebrew"),
+        StreamingLanguage("hi", "Hindi"),
+        StreamingLanguage("hu", "Hungarian"),
+        StreamingLanguage("id-ID", "Indonesian"),
+        StreamingLanguage("it", "Italian"),
+        StreamingLanguage("ja-JP", "Japanese"),
+        StreamingLanguage("kn-IN", "Kannada"),
+        StreamingLanguage("ko", "Korean"),
+        StreamingLanguage("lv", "Latvian"),
+        StreamingLanguage("lt", "Lithuanian"),
+        StreamingLanguage("ms-MY", "Malay"),
+        StreamingLanguage("ml-IN", "Malayalam"),
+        StreamingLanguage("mr-IN", "Marathi"),
+        StreamingLanguage("ne-NP", "Nepali"),
+        StreamingLanguage("no", "Norwegian"),
+        StreamingLanguage("fa-IR", "Persian"),
+        StreamingLanguage("pl", "Polish"),
+        StreamingLanguage("pt", "Portuguese"),
+        StreamingLanguage("pt-BR", "Portuguese (Brazil)"),
+        StreamingLanguage("ro", "Romanian"),
+        StreamingLanguage("ru", "Russian"),
+        StreamingLanguage("sk", "Slovak"),
+        StreamingLanguage("sl", "Slovenian"),
+        StreamingLanguage("es", "Spanish"),
+        StreamingLanguage("sv", "Swedish"),
+        StreamingLanguage("ta-IN", "Tamil"),
+        StreamingLanguage("te-IN", "Telugu"),
+        StreamingLanguage("th-TH", "Thai"),
+        StreamingLanguage("tr", "Turkish"),
+        StreamingLanguage("uk", "Ukrainian"),
+        StreamingLanguage("ur-PK", "Urdu"),
+        StreamingLanguage("vi-VN", "Vietnamese"),
+    )
+
+    fun supportsLanguageChoice(modelName: String): Boolean = modelName == "nemotron-3.5"
+
+    fun languageLabel(code: String): String =
+        STREAMING_LANGUAGES.firstOrNull { it.code == code }?.label ?: code
+
+    /**
+     * Maps a BCP-47 or POSIX locale tag (such as `en-IN`, `hi-IN`, `zh-Hant-TW`, `pt_BR`)
+     * to a code in [STREAMING_LANGUAGES], falling back to `"auto"`.
+     */
+    fun defaultLanguageForLocale(localeTag: String): String {
+        val stripped = localeTag.trim().substringBefore('.').substringBefore('@')
+        if (stripped.isEmpty() || stripped.equals("c", ignoreCase = true) || stripped.equals("posix", ignoreCase = true)) {
+            return "auto"
+        }
+        val parts = stripped.split('_', '-').filter { it.isNotEmpty() }
+        val primary = parts.firstOrNull()?.lowercase(Locale.ROOT) ?: return "auto"
+        val region = parts.drop(1)
+            .firstOrNull { it.length == 2 && it.all { ch -> ch in 'a'..'z' || ch in 'A'..'Z' } }
+            ?.uppercase(Locale.ROOT)
+        val hasHant = parts.drop(1).any { it.equals("hant", ignoreCase = true) }
+
+        return when (primary) {
+            "zh" -> if (hasHant || region in setOf("TW", "HK", "MO")) "zh-TW" else "zh-CN"
+            "pt" -> if (region == "BR") "pt-BR" else "pt"
+            "en" -> "en"
+            "hi" -> "hi"
+            "ar" -> "ar"
+            "bn" -> "bn-IN"
+            "bg" -> "bg"
+            "hr" -> "hr"
+            "cs" -> "cs"
+            "da" -> "da"
+            "nl" -> "nl"
+            "et" -> "et"
+            "fi" -> "fi"
+            "fr" -> "fr"
+            "de" -> "de"
+            "el" -> "el"
+            "gu" -> "gu-IN"
+            "he", "iw" -> "he-IL"
+            "hu" -> "hu"
+            "id", "in" -> "id-ID"
+            "it" -> "it"
+            "ja" -> "ja-JP"
+            "kn" -> "kn-IN"
+            "ko" -> "ko"
+            "lv" -> "lv"
+            "lt" -> "lt"
+            "ms" -> "ms-MY"
+            "ml" -> "ml-IN"
+            "mr" -> "mr-IN"
+            "ne" -> "ne-NP"
+            "no", "nb", "nn" -> "no"
+            "fa" -> "fa-IR"
+            "pl" -> "pl"
+            "ro" -> "ro"
+            "ru" -> "ru"
+            "sk" -> "sk"
+            "sl" -> "sl"
+            "es" -> "es"
+            "sv" -> "sv"
+            "ta" -> "ta-IN"
+            "te" -> "te-IN"
+            "th" -> "th-TH"
+            "tr" -> "tr"
+            "uk" -> "uk"
+            "ur" -> "ur-PK"
+            "vi" -> "vi-VN"
+            else -> "auto"
+        }
+    }
+
+    fun effectiveLanguage(
+        configured: String?,
+        localeTag: String = Locale.getDefault().toLanguageTag(),
+    ): String {
+        val chosen = configured?.trim().orEmpty()
+        return chosen.ifEmpty { defaultLanguageForLocale(localeTag) }
+    }
+
+    /** Whether [modelName] with [configuredLanguage] writes English only, so D86 sound-alike matching is safe. */
+    fun writesEnglish(
+        modelName: String,
+        configuredLanguage: String?,
+        localeTag: String = Locale.getDefault().toLanguageTag(),
+    ): Boolean {
+        if (findCurated(modelName)?.english == true) return true
+        if (supportsLanguageChoice(modelName)) {
+            val lang = effectiveLanguage(configuredLanguage, localeTag)
+            return lang == "en" || lang.startsWith("en-") || lang == "enGB"
+        }
+        return false
+    }
 
     val ASSETS: Map<String, PinnedAsset> = listOf(
         PinnedAsset(

@@ -72,6 +72,51 @@ class ModelCatalogAndConfigTest {
     }
 
     @Test
+    fun bothAppsOfferTheSameStreamingLanguages() {
+        val desktop = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "linux/src/models.rs") }
+            .first { it.isFile }
+            .readText()
+            .substringAfter("pub const STREAMING_LANGUAGES")
+            .substringBefore("];")
+        val quoted = Regex("\"([^\"]*)\"").findAll(desktop).map { it.groupValues[1] }.toList()
+        assertEquals(quoted, ModelCatalog.STREAMING_LANGUAGES.flatMap { listOf(it.code, it.label) })
+    }
+
+    @Test
+    fun localeMapsToVerifiedStreamingLanguageCodesAndEnglishRule() {
+        val cases = listOf(
+            "en-IN" to "en",
+            "en-US" to "en",
+            "en-GB" to "en",
+            "hi-IN" to "hi",
+            "ja-JP" to "ja-JP",
+            "zh-TW" to "zh-TW",
+            "zh-Hant-HK" to "zh-TW",
+            "zh-CN" to "zh-CN",
+            "pt-BR" to "pt-BR",
+            "pt-PT" to "pt",
+            "ta-IN" to "ta-IN",
+            "iw-IL" to "he-IL",
+            "in-ID" to "id-ID",
+            "C.UTF-8" to "auto",
+            "xx-XX" to "auto",
+        )
+        val validCodes = ModelCatalog.STREAMING_LANGUAGES.map { it.code }.toSet()
+        for ((locale, expected) in cases) {
+            val code = ModelCatalog.defaultLanguageForLocale(locale)
+            assertEquals("locale=$locale", expected, code)
+            assertTrue("code=$code missing", code in validCodes)
+        }
+
+        assertTrue(ModelCatalog.writesEnglish("parakeet-110m", null, "hi-IN"))
+        assertTrue(ModelCatalog.writesEnglish("nemotron-3.5", "en", "hi-IN"))
+        assertTrue(ModelCatalog.writesEnglish("nemotron-3.5", null, "en-IN"))
+        assertTrue(!ModelCatalog.writesEnglish("nemotron-3.5", "hi", "en-IN"))
+        assertTrue(!ModelCatalog.writesEnglish("nemotron-3.5", "auto", "en-IN"))
+    }
+
+    @Test
     fun estimateOnnxBytesIncludesExternalWeightsAndOrtGraphs() {
         val dir = temp.newFolder("weights")
         File(dir, "encoder.onnx").writeBytes(ByteArray(12))

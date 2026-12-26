@@ -1471,3 +1471,26 @@ balanced profile) and on the owner's Pixel 9 Pro XL (61.0 s, 6 clips, through th
   offline export was no faster and slightly less accurate than `parakeet-v2`. Also skipped `nemotron-labs-unified-asr-0.6b`
   (no `sherpa-onnx` release yet; PR `#4141` is buffered streaming only) and `NVIDIA-Nemotron-3.5-Transcribe-30B-A4B`
   (34B parameters).
+
+## D91. Nemotron Streaming defaults to the system locale and offers a Language picker (amends D90)
+
+D90 defaulted `nemotron-3.5` to `language = "auto"` (`auto_prompt_id = 101`). Its encoder `prompt_dictionary` includes
+`en`/`en-US` (`0`), `en-GB` (`1`), and Indian locales such as `hi-IN` (`6`), but no `en-IN`. In real dictations on the
+owner's phone and in a 53.9 s laptop test clip of natural Indian-accented English, `auto` frequently misclassified the
+opening as `hi-IN` and phonetically transliterated English speech into Devanagari (and dropped words when switching back).
+On the exact same 53.9 s clip, `nemotron-3.5` with `language = "en"` (and `"en-GB"`, identical output) stayed 100%
+English with zero script flips, and outperformed the English-only `nemotron-speech-streaming-en-0.6b` on both wording
+and punctuation.
+
+- **Default from system/device locale:** when `settings.language` is unset (`None`/`null`), both Linux (`LC_ALL` /
+  `LC_MESSAGES` / `LANG`) and Android (`Locale.getDefault()`) map the locale to one of 49 verified keys in
+  `nemotron-3.5`'s `prompt_dictionary`, falling back to `"auto"` only for unsupported locales. English devices (including
+  `en-IN`) start on `"en"` without any manual setup; Hindi, Japanese, European and other devices start on their own
+  language.
+- **Language picker only when `nemotron-3.5` is selected:** shown in Preferences › Models (desktop) and Speech models
+  (Android, plus summarized on the Settings › Speech model row). Changing language updates the active `OnlineRecognizer`
+  stream option in place with zero model reload.
+- **English name matching (D86) follows the chosen language:** enabled when `nemotron-3.5` is set to English and
+  disabled for other languages or `"auto"`.
+- **Rejected adding `nemotron-speech-streaming-en-0.6b` as a 5th curated model:** keeps the 4-model catalog uncluttered
+  (D87) once `nemotron-3.5` is locked cleanly to the user's language.
