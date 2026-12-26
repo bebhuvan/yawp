@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.1 (2026-12-26)
+
+- Linux and Android: added **Nemotron Streaming** (`nemotron-3.5`, 40 languages including Hindi), a cache-aware streaming
+  model that writes words live as you speak with near-instant stop and personal vocabulary support.
+- Linux and Android: Nemotron Streaming defaults to your system or phone language (including Indian English → English) and
+  adds a Language picker in Speech models that switches language in place without reloading the model.
+- Linux and Android: fewer stray full stops and capitals in the middle of a sentence when pausing with offline models —
+  joins ending in a full stop followed by a capital are now heard across too, after waiting 3 seconds for context.
+- Linux and Android: hardened streaming spool recovery on disk-full or decode failures, prevented brief clicks from
+  latching silent audio as speech, snapshotted the session language for English name matching, fixed Indic and Thai
+  combining-mark trimming on Android, deduplicated floating-button accessibility tree walks, and updated About credits.
+
 ## 1.2.0 (2026-12-26)
 
 - Linux and Android: a word in your vocabulary can say what it is misheard as, for example "Yawp", also heard as "EAP".

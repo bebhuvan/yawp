@@ -61,8 +61,8 @@ android {
         applicationId = "io.github.bebhuvan.yawp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.2.0"
+        versionCode = 7
+        versionName = "1.2.1"
     }
 
     // The licences of the native code inside the app have to travel with it.
