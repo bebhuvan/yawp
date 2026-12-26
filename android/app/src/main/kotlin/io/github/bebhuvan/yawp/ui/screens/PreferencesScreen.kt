@@ -134,7 +134,11 @@ fun PreferencesScreen(
             Group("Voice")
             YawpLinkRow(
                 title = "Speech model",
-                value = "${ModelCatalog.displayTitle(settings.model)}, on this phone",
+                value = if (settings.model in state.installedModels) {
+                    "${ModelCatalog.displayTitle(settings.model)}, on this phone"
+                } else {
+                    if (state.installedModels.isEmpty()) "None downloaded yet" else "Choose a model"
+                },
                 onClick = onOpenModels,
             )
             YawpLinkRow(
