@@ -4,7 +4,7 @@
 
 use std::{fmt, path::Path};
 
-use sherpa_onnx::{SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
+use sherpa_onnx::{OnlineStream, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
 
 use crate::{Engine, EngineError, SAMPLE_RATE, seam};
 
@@ -118,7 +118,7 @@ struct Seam {
 /// It owns only the audio and text; the engine and detector are lent to each
 /// call, so the caller can load a different model between dictations. Pass the
 /// same pair to every call of one dictation.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Live {
     /// Everything heard so far. The detector only chooses where to cut; the
     /// model always decodes this audio itself, so nothing between phrases is lost.
@@ -133,9 +133,23 @@ pub struct Live {
     open_from: usize,
     /// The open passage's text so far.
     open: String,
+    /// Open stream when the loaded model is a true streaming model (DECISIONS.md D90).
+    stream: Option<OnlineStream>,
+    /// Whether any audible speech arrived during a streaming dictation.
+    streaming_speech: bool,
     /// The user has stopped speaking and waits for the text.
     stopped: bool,
     error: Option<EngineError>,
+}
+
+impl fmt::Debug for Live {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Live")
+            .field("samples", &self.audio.len())
+            .field("decoded_until", &self.decoded_until)
+            .field("streaming", &self.stream.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Live {
@@ -147,6 +161,23 @@ impl Live {
     /// Accepts 16 kHz mono samples and decodes every phrase they complete.
     pub fn feed(&mut self, engine: &Engine, detector: &mut PhraseDetector, samples: &[f32]) {
         self.audio.extend_from_slice(samples);
+        if engine.is_streaming() {
+            if has_audible_energy(samples) {
+                self.streaming_speech = true;
+            }
+            if self.error.is_none() {
+                if self.stream.is_none() {
+                    self.stream = engine.start_stream();
+                }
+                if let Some(stream) = &self.stream {
+                    match engine.feed_stream(stream, samples) {
+                        Ok(text) => self.open = text,
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+            }
+            return;
+        }
         detector.vad.accept_waveform(samples);
         self.decode_finished_phrases(engine, detector);
     }
@@ -160,6 +191,9 @@ impl Live {
     /// The text so far that later speech can no longer change.
     #[must_use]
     pub fn settled(&self) -> &str {
+        if self.stream.is_some() {
+            return seam::without_last_word(&self.open);
+        }
         match self.seam {
             Some(_) => seam::without_last_word(&self.settled),
             None => &self.settled,
@@ -177,6 +211,18 @@ impl Live {
         detector: &mut PhraseDetector,
     ) -> Result<String, EngineError> {
         self.stopped = true;
+        if engine.is_streaming() {
+            let stream = self.stream.take();
+            if let Some(error) = self.error.take() {
+                return Err(error);
+            }
+            return match stream {
+                Some(stream) => engine
+                    .finish_stream(&stream)
+                    .map(|text| text.trim().to_owned()),
+                None => Ok(String::new()),
+            };
+        }
         detector.vad.flush();
         let ends = drain_segment_ends(detector);
         self.decode_phrases(&ends, detector.join, |audio| engine.transcribe(audio));
@@ -194,7 +240,7 @@ impl Live {
     /// Whether the detector heard any speech, whatever was made of it.
     #[must_use]
     pub fn found_speech(&self) -> bool {
-        self.decoded_until > 0
+        self.decoded_until > 0 || self.streaming_speech
     }
 
     /// The dictation's audio, so a failed one can be kept and tried again.
@@ -787,6 +833,8 @@ mod tests {
             settled: String::new(),
             seam: None,
             open: "First phrase".into(),
+            stream: None,
+            streaming_speech: false,
             stopped: false,
             error: None,
         };
@@ -816,6 +864,8 @@ mod tests {
             settled: String::new(),
             seam: None,
             open: "First phrase".into(),
+            stream: None,
+            streaming_speech: false,
             stopped: false,
             error: None,
         };

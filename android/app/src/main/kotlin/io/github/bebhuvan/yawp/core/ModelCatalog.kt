@@ -43,6 +43,7 @@ data class CustomModel(
 
 enum class ModelFamily {
     NEMO_TRANSDUCER,
+    NEMOTRON,
     NEMO_CTC,
     CANARY,
     COHERE_TRANSCRIBE,
@@ -54,6 +55,7 @@ enum class ModelFamily {
     companion object {
         fun parse(kind: String): ModelFamily? = when (kind.trim()) {
             "parakeet", "nemo_transducer" -> NEMO_TRANSDUCER
+            "nemotron", "nemo_streaming", "online_nemo_transducer" -> NEMOTRON
             "nemo_ctc" -> NEMO_CTC
             "canary", "nemo_canary" -> CANARY
             "cohere", "cohere_transcribe" -> COHERE_TRANSCRIBE
@@ -79,6 +81,17 @@ sealed interface ResolvedModelSpec {
         override val threads: Int,
     ) : ResolvedModelSpec {
         override val family: ModelFamily = ModelFamily.NEMO_TRANSDUCER
+    }
+
+    data class OnlineTransducer(
+        val encoder: String,
+        val decoder: String,
+        val joiner: String,
+        val language: String,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.NEMOTRON
     }
 
     data class NemoCtc(
@@ -186,6 +199,12 @@ object ModelCatalog {
             summary = "25 European languages, detected automatically",
             english = false,
         ),
+        CuratedModel(
+            name = "nemotron-3.5",
+            title = "Nemotron Streaming",
+            summary = "40 languages including Hindi · live streaming, near-instant stop",
+            english = false,
+        ),
     )
 
     val ASSETS: Map<String, PinnedAsset> = listOf(
@@ -259,6 +278,37 @@ object ModelCatalog {
                     sha256 = "701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119",
                     bytes = 4_905L,
                     url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/README.md",
+                ),
+            ),
+        ),
+        PinnedAsset(
+            name = "nemotron-3.5",
+            kind = "nemotron",
+            files = listOf(
+                PinnedFile(
+                    sha256 = "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68",
+                    bytes = 657_601_403L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/encoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+                    bytes = 14_978_075L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/decoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
+                    bytes = 9_504_438L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/joiner.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
+                    bytes = 131_440L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/tokens.txt",
+                ),
+                PinnedFile(
+                    sha256 = "4cec75ccd38f289f3bd39055bd7033bfcbaa145d38b85b31e3943b8f03ae86f1",
+                    bytes = 214L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/README.md",
                 ),
             ),
         ),
@@ -357,6 +407,18 @@ object ModelCatalog {
                     encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
                     decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
                     joiner = firstFile(dir, "joiner.int8.onnx", "joiner.onnx"),
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.NEMOTRON -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.OnlineTransducer(
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    joiner = firstFile(dir, "joiner.int8.onnx", "joiner.onnx"),
+                    language = optionalText(dir, "language") ?: "auto",
                     tokensPath = tokens,
                     threads = threads,
                 )

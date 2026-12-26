@@ -8,16 +8,29 @@ use sherpa_onnx::{
     OfflineCanaryModelConfig, OfflineCohereTranscribeModelConfig, OfflineMoonshineModelConfig,
     OfflineNemoEncDecCtcModelConfig, OfflineQwen3ASRModelConfig, OfflineRecognizer,
     OfflineRecognizerConfig, OfflineSenseVoiceModelConfig, OfflineTransducerModelConfig,
-    OfflineWhisperModelConfig,
+    OfflineWhisperModelConfig, OnlineRecognizer, OnlineRecognizerConfig, OnlineStream,
+    OnlineTransducerModelConfig,
 };
 
 /// The audio rate every supported model expects. Capture asks the sound server
 /// for exactly this, so yawp itself never resamples.
 pub const SAMPLE_RATE: u32 = 16_000;
 
+/// Trailing silence fed to a streaming recognizer when the user stops speaking,
+/// so the last 560 ms chunk flushes completely.
+const STREAMING_TAIL_SAMPLES: usize = SAMPLE_RATE as usize * 6 / 10;
+
+enum Recognizer {
+    Offline(OfflineRecognizer),
+    Online {
+        recognizer: OnlineRecognizer,
+        language: Option<String>,
+    },
+}
+
 /// A loaded speech model, kept in memory so each dictation pays only for decoding.
 pub struct Engine {
-    recognizer: OfflineRecognizer,
+    recognizer: Recognizer,
     /// The personal vocabulary in the engine's `A/B/C` form; `None` when empty
     /// or when the model family cannot be told what to listen for.
     hotwords: Option<String>,
@@ -88,19 +101,46 @@ impl Engine {
     /// # Errors
     /// When the model is not fully installed or the engine rejects its files.
     pub fn load(dir: &Path, threads: u16, vocabulary: &[String]) -> Result<Self, EngineError> {
-        let mut config = build_config(dir, threads)?;
-        let tokens = read_tokens(&config, dir)?;
-        let hotwords = match &tokens {
-            Some(tokens) => listen_for(&mut config, dir, vocabulary, tokens)?,
-            None => None,
-        };
-        let recognizer =
-            OfflineRecognizer::create(&config).ok_or_else(|| EngineError::Rejected(dir.into()))?;
-        Ok(Self {
-            recognizer,
-            hotwords,
-            tokens,
-        })
+        match build_loaded_config(dir, threads)? {
+            LoadedConfig::Offline(mut config) => {
+                let tokens = read_tokens(&config, dir)?;
+                let hotwords = match &tokens {
+                    Some(tokens) => listen_for(&mut config, dir, vocabulary, tokens)?,
+                    None => None,
+                };
+                let recognizer = OfflineRecognizer::create(&config)
+                    .ok_or_else(|| EngineError::Rejected(dir.into()))?;
+                Ok(Self {
+                    recognizer: Recognizer::Offline(recognizer),
+                    hotwords,
+                    tokens,
+                })
+            }
+            LoadedConfig::Online {
+                mut config,
+                language,
+            } => {
+                let tokens = read_online_tokens(dir)?;
+                let hotwords = listen_for_online(&mut config, dir, vocabulary, &tokens)?;
+                let recognizer = OnlineRecognizer::create(&config)
+                    .ok_or_else(|| EngineError::Rejected(dir.into()))?;
+                Ok(Self {
+                    recognizer: Recognizer::Online {
+                        recognizer,
+                        language,
+                    },
+                    hotwords,
+                    tokens: Some(tokens),
+                })
+            }
+        }
+    }
+
+    /// Whether this model decodes audio continuously as it arrives instead of in
+    /// phrase chunks cut by the voice detector.
+    #[must_use]
+    pub const fn is_streaming(&self) -> bool {
+        matches!(self.recognizer, Recognizer::Online { .. })
     }
 
     /// Updates the personal vocabulary in place when the recognizer's decoding
@@ -112,21 +152,87 @@ impl Engine {
         update_hotwords(&mut self.hotwords, vocabulary, self.tokens.as_deref())
     }
 
+    /// Opens a continuous stream for a streaming model, or `None` for an offline one.
+    pub(crate) fn start_stream(&self) -> Option<OnlineStream> {
+        let Recognizer::Online {
+            recognizer,
+            language,
+        } = &self.recognizer
+        else {
+            return None;
+        };
+        let stream = match &self.hotwords {
+            Some(hotwords) => recognizer.create_stream_with_hotwords(hotwords),
+            None => recognizer.create_stream(),
+        };
+        if let Some(lang) = language {
+            stream.set_option("language", lang);
+        }
+        Some(stream)
+    }
+
+    /// Feeds audio into an open streaming session and returns the text heard so far.
+    pub(crate) fn feed_stream(
+        &self,
+        stream: &OnlineStream,
+        samples: &[f32],
+    ) -> Result<String, EngineError> {
+        let Recognizer::Online { recognizer, .. } = &self.recognizer else {
+            return Err(EngineError::NoResult);
+        };
+        if !samples.is_empty() {
+            stream.accept_waveform(SAMPLE_RATE.cast_signed(), samples);
+            while recognizer.is_ready(stream) {
+                recognizer.decode(stream);
+            }
+        }
+        recognizer
+            .get_result(stream)
+            .map(|result| result.text)
+            .ok_or(EngineError::NoResult)
+    }
+
+    /// Flushes a streaming session with trailing silence and returns the final text.
+    pub(crate) fn finish_stream(&self, stream: &OnlineStream) -> Result<String, EngineError> {
+        let Recognizer::Online { recognizer, .. } = &self.recognizer else {
+            return Err(EngineError::NoResult);
+        };
+        let tail = vec![0.0f32; STREAMING_TAIL_SAMPLES];
+        stream.accept_waveform(SAMPLE_RATE.cast_signed(), &tail);
+        stream.input_finished();
+        while recognizer.is_ready(stream) {
+            recognizer.decode(stream);
+        }
+        recognizer
+            .get_result(stream)
+            .map(|result| result.text)
+            .ok_or(EngineError::NoResult)
+    }
+
     /// Transcribes 16 kHz mono samples in `[-1, 1]`.
     ///
     /// # Errors
     /// When the engine produces no readable result.
     pub fn transcribe(&self, samples: &[f32]) -> Result<String, EngineError> {
-        let stream = match &self.hotwords {
-            Some(hotwords) => self.recognizer.create_stream_with_hotwords(hotwords),
-            None => self.recognizer.create_stream(),
-        };
-        stream.accept_waveform(SAMPLE_RATE.cast_signed(), samples);
-        self.recognizer.decode(&stream);
-        stream
-            .get_result()
-            .map(|result| result.text)
-            .ok_or(EngineError::NoResult)
+        match &self.recognizer {
+            Recognizer::Offline(recognizer) => {
+                let stream = match &self.hotwords {
+                    Some(hotwords) => recognizer.create_stream_with_hotwords(hotwords),
+                    None => recognizer.create_stream(),
+                };
+                stream.accept_waveform(SAMPLE_RATE.cast_signed(), samples);
+                recognizer.decode(&stream);
+                stream
+                    .get_result()
+                    .map(|result| result.text)
+                    .ok_or(EngineError::NoResult)
+            }
+            Recognizer::Online { .. } => {
+                let stream = self.start_stream().ok_or(EngineError::NoResult)?;
+                let _ = self.feed_stream(&stream, samples)?;
+                self.finish_stream(&stream)
+            }
+        }
     }
 }
 
@@ -142,6 +248,33 @@ fn read_tokens(
     fs::read_to_string(&path)
         .map(Some)
         .map_err(|_| EngineError::MissingFile(path))
+}
+
+fn read_online_tokens(dir: &Path) -> Result<String, EngineError> {
+    let path = dir.join("tokens.txt");
+    fs::read_to_string(&path).map_err(|_| EngineError::MissingFile(path))
+}
+
+fn listen_for_online(
+    config: &mut OnlineRecognizerConfig,
+    dir: &Path,
+    vocabulary: &[String],
+    tokens: &str,
+) -> Result<Option<String>, EngineError> {
+    let Some(hotwords) = hotwords(vocabulary, tokens) else {
+        return Ok(None);
+    };
+    let pieces = dir.join("bpe.vocab");
+    write_pieces(&pieces, tokens).map_err(|source| EngineError::Vocabulary {
+        path: pieces.clone(),
+        source,
+    })?;
+    config.decoding_method = Some("modified_beam_search".into());
+    config.max_active_paths = BEAM;
+    config.hotwords_score = HOTWORDS_SCORE;
+    config.model_config.modeling_unit = Some("bpe".into());
+    config.model_config.bpe_vocab = Some(pieces.to_string_lossy().into_owned());
+    Ok(Some(hotwords))
 }
 
 /// Sets `config` up to favour `vocabulary` and returns the terms in the engine's
@@ -233,7 +366,46 @@ fn write_pieces(path: &Path, tokens: &str) -> io::Result<()> {
     fs::rename(&partial, path)
 }
 
-/// Builds a `sherpa-onnx` recognizer config from a model directory's `kind`
+enum LoadedConfig {
+    Offline(Box<OfflineRecognizerConfig>),
+    Online {
+        config: Box<OnlineRecognizerConfig>,
+        language: Option<String>,
+    },
+}
+
+fn build_loaded_config(dir: &Path, threads: u16) -> Result<LoadedConfig, EngineError> {
+    let kind =
+        fs::read_to_string(dir.join("kind")).map_err(|source| EngineError::NotInstalled {
+            dir: dir.to_owned(),
+            source,
+        })?;
+    let kind = kind.trim();
+    if matches!(
+        kind,
+        "nemotron" | "nemo_streaming" | "online_nemo_transducer"
+    ) {
+        let mut config = OnlineRecognizerConfig::default();
+        config.model_config.num_threads = i32::from(threads);
+        config.model_config.provider = Some("cpu".into());
+        config.model_config.tokens = Some(first_file(dir, &["tokens.txt"])?);
+        config.model_config.transducer = OnlineTransducerModelConfig {
+            encoder: Some(first_file(dir, &["encoder.int8.onnx", "encoder.onnx"])?),
+            decoder: Some(first_file(dir, &["decoder.int8.onnx", "decoder.onnx"])?),
+            joiner: Some(first_file(dir, &["joiner.int8.onnx", "joiner.onnx"])?),
+        };
+        config.decoding_method = Some("greedy_search".into());
+        config.enable_endpoint = false;
+        let language = optional_text(dir, "language").or_else(|| Some("auto".into()));
+        return Ok(LoadedConfig::Online {
+            config: Box::new(config),
+            language,
+        });
+    }
+    build_config(dir, threads).map(|config| LoadedConfig::Offline(Box::new(config)))
+}
+
+/// Builds a `sherpa-onnx` offline recognizer config from a model directory's `kind`
 /// file and weights. Accepts both quantized (`*.int8.onnx`) and full-precision
 /// (`*.onnx`) weights so users can bring their own models without recompiling.
 fn build_config(dir: &Path, threads: u16) -> Result<OfflineRecognizerConfig, EngineError> {
@@ -550,6 +722,48 @@ mod tests {
                 .as_deref()
                 .is_some_and(|p| p.ends_with("decoder.int8.onnx"))
         );
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn loads_nemotron_streaming_with_optional_language_and_vocabulary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = temp_dir("nemotron")?;
+        touch(&dir, "kind", "nemotron\n")?;
+        touch(&dir, "tokens.txt", TOKENS)?;
+        touch(&dir, "encoder.int8.onnx", "")?;
+        touch(&dir, "decoder.int8.onnx", "")?;
+        touch(&dir, "joiner.int8.onnx", "")?;
+
+        let LoadedConfig::Online {
+            mut config,
+            language,
+        } = build_loaded_config(&dir, 3)?
+        else {
+            panic!("expected online config");
+        };
+        assert_eq!(config.model_config.num_threads, 3);
+        assert_eq!(config.decoding_method.as_deref(), Some("greedy_search"));
+        assert!(!config.enable_endpoint);
+        assert_eq!(language.as_deref(), Some("auto"));
+
+        let names = ["Bhuvan".to_owned()];
+        assert_eq!(
+            listen_for_online(&mut config, &dir, &names, TOKENS)?.as_deref(),
+            Some("Bhuvan")
+        );
+        assert_eq!(
+            config.decoding_method.as_deref(),
+            Some("modified_beam_search")
+        );
+        assert_eq!(config.model_config.modeling_unit.as_deref(), Some("bpe"));
+
+        touch(&dir, "language", "hi\n")?;
+        let LoadedConfig::Online { language, .. } = build_loaded_config(&dir, 3)? else {
+            panic!("expected online config");
+        };
+        assert_eq!(language.as_deref(), Some("hi"));
         fs::remove_dir_all(&dir)?;
         Ok(())
     }

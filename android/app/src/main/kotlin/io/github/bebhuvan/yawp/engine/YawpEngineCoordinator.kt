@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.Vad
 import io.github.bebhuvan.yawp.core.ChunkedAudioBuffer
 import io.github.bebhuvan.yawp.core.CustomModel
@@ -21,6 +23,7 @@ import io.github.bebhuvan.yawp.core.LivePhrasePlanner
 import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.core.ModelFamily
 import io.github.bebhuvan.yawp.core.ResolvedModelSpec
+import io.github.bebhuvan.yawp.core.Seams
 import io.github.bebhuvan.yawp.core.SoundAlike
 import io.github.bebhuvan.yawp.core.TextProcessor
 import io.github.bebhuvan.yawp.core.WavCodec
@@ -197,7 +200,11 @@ class YawpEngineCoordinator(private val context: Context) {
     private var hotwords = ""
     private var lastCleanProblem: String? = null
     private var recognizer: OfflineRecognizer? = null
+    private var onlineRecognizer: OnlineRecognizer? = null
+    private var loadedOnlineLanguage: String = "auto"
     private var vad: Vad? = null
+
+    private fun hasLoadedModel(): Boolean = (recognizer != null || onlineRecognizer != null) && vad != null
 
     private var activeSession: ActiveSession? = null
     private var pendingSettingsReload: Settings? = null
@@ -214,6 +221,14 @@ class YawpEngineCoordinator(private val context: Context) {
     ) {
         val audio = ChunkedAudioBuffer()
         val phrases = JoinedPhrases()
+        var onlineStream: OnlineStream? = null
+        var streamingText: String = ""
+        var streamingFoundSpeech = false
+
+        fun releaseOnlineStream() {
+            runCatching { onlineStream?.release() }
+            onlineStream = null
+        }
 
         /** Set while Auto-clean is on. */
         var early: EarlyClean? = null
@@ -344,8 +359,9 @@ class YawpEngineCoordinator(private val context: Context) {
         }
         val currentModel = loadedModelName
         val rec = recognizer
+        val onlineRec = onlineRecognizer
         val detector = vad
-        if (rec == null || detector == null || currentModel == null) {
+        if ((rec == null && onlineRec == null) || detector == null || currentModel == null) {
             val reason = when (val s = _state.value.status) {
                 is EngineStatus.Unavailable -> s.reason
                 is EngineStatus.Loading -> "${ModelCatalog.displayTitle(s.model)} is getting ready"
@@ -365,6 +381,9 @@ class YawpEngineCoordinator(private val context: Context) {
             }
         }
         val session = ActiveSession(token, isNote, forPage, private, callbacks, spool)
+        if (onlineRec != null) {
+            session.onlineStream = createOnlineStream(onlineRec)
+        }
         activeSession = session
         val settings = _state.value.settings
         if (!private && autoCleans(settings)) {
@@ -394,6 +413,7 @@ class YawpEngineCoordinator(private val context: Context) {
         started.onSuccess {
             if (!gate.isLive(token)) {
                 audioRecorder.stopAndJoin()
+                session.releaseOnlineStream()
                 session.spool?.discard()
                 activeSession = null
                 endStart(token)
@@ -412,8 +432,9 @@ class YawpEngineCoordinator(private val context: Context) {
                     recordingStartedAtMs = SystemClock.elapsedRealtime(),
                 )
             }
-            wakeModel(rec)
+            wakeModel(rec, onlineRec)
         }.onFailure { err ->
+            session.releaseOnlineStream()
             session.spool?.discard()
             activeSession = null
             endStart(token)
@@ -425,14 +446,23 @@ class YawpEngineCoordinator(private val context: Context) {
     /**
      * Reads a model Android may have moved out of memory back in while the user starts to speak,
      * instead of after they stop. The microphone is open by then, and its sound waits its turn.
-     * Only for Parakeet: other models can take seconds over silence, and the words would wait for that.
+     * Only for Parakeet and Nemotron: other models can take seconds over silence.
      */
-    private fun wakeModel(rec: OfflineRecognizer) {
+    private fun wakeModel(rec: OfflineRecognizer?, onlineRec: OnlineRecognizer?) {
         val now = SystemClock.elapsedRealtime()
-        if (loadedFamily == ModelFamily.NEMO_TRANSDUCER && now - modelUsedAtMs >= MAY_BE_SWAPPED_MS) {
-            runCatching { transcribeOnce(rec, FloatArray(WavCodec.SAMPLE_RATE)) }
-                .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
-                .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
+        if (now - modelUsedAtMs >= MAY_BE_SWAPPED_MS) {
+            when {
+                rec != null && loadedFamily == ModelFamily.NEMO_TRANSDUCER -> {
+                    runCatching { transcribeOnce(rec, FloatArray(WavCodec.SAMPLE_RATE)) }
+                        .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
+                        .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
+                }
+                onlineRec != null && loadedFamily == ModelFamily.NEMOTRON -> {
+                    runCatching { transcribeOnlineWhole(onlineRec, FloatArray(WavCodec.SAMPLE_RATE)) }
+                        .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
+                        .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
+                }
+            }
         }
         modelUsedAtMs = now
     }
@@ -485,8 +515,10 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private fun onAudioFrame(samples: FloatArray) {
         val session = activeSession ?: return
-        val rec = recognizer ?: return
+        val rec = recognizer
+        val onlineRec = onlineRecognizer
         val detector = vad ?: return
+        if (rec == null && onlineRec == null) return
 
         val prevSamples = session.audio.totalSamples
         session.audio.append(samples)
@@ -499,12 +531,37 @@ class YawpEngineCoordinator(private val context: Context) {
                 session.spool = null
             }
         }
-        detector.acceptWaveform(samples)
-        // Once stopped, what is left is decoded in one go at the end; decoding each phrase of a
-        // backlog here first would only make the user wait for the same words twice.
-        if (!gate.isLive(session.token)) return
-        decodeAndFree(session, rec, detector, livePreview = true)
-        session.early?.hear(session.phrases.settled, ::tidy)
+        if (onlineRec != null) {
+            // The spool holds the safety copy; drop raw PCM once fed so an hour-long stream uses no RAM.
+            if (session.spool != null) session.audio.discardBefore(session.audio.totalSamples)
+            if (LivePhrasePlanner.hasAudibleEnergy(samples)) session.streamingFoundSpeech = true
+            val stream = session.onlineStream
+            if (stream != null && session.decodeError == null) {
+                try {
+                    stream.acceptWaveform(samples, WavCodec.SAMPLE_RATE)
+                    if (gate.isLive(session.token)) {
+                        while (onlineRec.isReady(stream)) onlineRec.decode(stream)
+                        val preview = onlineRec.getResult(stream).text.trim()
+                        if (preview != session.streamingText) {
+                            session.streamingText = preview
+                            if (!session.private) _state.update { it.copy(livePreview = preview) }
+                            onMain { session.callbacks.onLivePreview(session.token, preview) }
+                            session.early?.hear(Seams.withoutLastWord(preview), ::tidy)
+                        }
+                    }
+                } catch (e: Throwable) {
+                    session.decodeError = e.message ?: "Decoding failed"
+                }
+            }
+        } else if (rec != null) {
+            detector.acceptWaveform(samples)
+            // Once stopped, what is left is decoded in one go at the end; decoding each phrase of a
+            // backlog here first would only make the user wait for the same words twice.
+            if (gate.isLive(session.token)) {
+                decodeAndFree(session, rec, detector, livePreview = true)
+                session.early?.hear(session.phrases.settled, ::tidy)
+            }
+        }
 
         if (!session.stoppedByCap &&
             prevSamples < MAX_RECORDING_SAMPLES &&
@@ -548,13 +605,36 @@ class YawpEngineCoordinator(private val context: Context) {
 
         val decodingFrom = SystemClock.elapsedRealtime()
         val rec = recognizer
+        val onlineRec = onlineRecognizer
         val detector = vad
         val modelName = loadedModelName ?: _state.value.settings.model
         val totalSamples = session.audio.totalSamples
         val seconds = totalSamples.toFloat() / WavCodec.SAMPLE_RATE.toFloat()
 
         val result: Result<String> = when {
-            session.fault != null -> Result.failure(IOException(session.fault))
+            session.fault != null -> {
+                session.releaseOnlineStream()
+                Result.failure(IOException(session.fault))
+            }
+            onlineRec != null -> {
+                runCatching {
+                    val stream = session.onlineStream
+                        ?: throw IOException("No speech stream is open")
+                    try {
+                        session.decodeError?.let { throw IOException(it) }
+                        stream.acceptWaveform(FloatArray(STREAMING_TAIL_SAMPLES), WavCodec.SAMPLE_RATE)
+                        stream.inputFinished()
+                        while (onlineRec.isReady(stream)) onlineRec.decode(stream)
+                        val heard = onlineRec.getResult(stream).text.trim()
+                        if (isUnheardSpeech(heard, session.streamingFoundSpeech, totalSamples, session.private)) {
+                            throw IOException("No words were recognised")
+                        }
+                        heard
+                    } finally {
+                        session.releaseOnlineStream()
+                    }
+                }
+            }
             rec == null || detector == null -> Result.failure(IOException("No speech model is loaded"))
             else -> {
                 runCatching {
@@ -621,6 +701,7 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     private fun dropCancelled(session: ActiveSession) {
+        session.releaseOnlineStream()
         session.spool?.discard()
         session.spool = null
         onMain {
@@ -691,6 +772,7 @@ class YawpEngineCoordinator(private val context: Context) {
 
     /** The next dictation may begin; always after the caller has had its news of this one. */
     private fun endSession(session: ActiveSession) {
+        session.releaseOnlineStream()
         modelUsedAtMs = SystemClock.elapsedRealtime()
         gate.end(session.token)
         RecordingForegroundService.stop(context, session.token)
@@ -741,6 +823,30 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
+    private fun createOnlineStream(rec: OnlineRecognizer): OnlineStream {
+        val stream = rec.createStream(hotwords)
+        if (loadedOnlineLanguage.isNotEmpty()) {
+            stream.setOption("language", loadedOnlineLanguage)
+        }
+        return stream
+    }
+
+    private fun transcribeOnlineWhole(rec: OnlineRecognizer, samples: FloatArray): String {
+        val stream = createOnlineStream(rec)
+        return try {
+            if (samples.isNotEmpty()) {
+                stream.acceptWaveform(samples, WavCodec.SAMPLE_RATE)
+                while (rec.isReady(stream)) rec.decode(stream)
+            }
+            stream.acceptWaveform(FloatArray(STREAMING_TAIL_SAMPLES), WavCodec.SAMPLE_RATE)
+            stream.inputFinished()
+            while (rec.isReady(stream)) rec.decode(stream)
+            rec.getResult(stream).text
+        } finally {
+            stream.release()
+        }
+    }
+
     private fun transcribeSlice(rec: OfflineRecognizer, samples: FloatArray): String =
         LivePhrasePlanner.hear(samples) { transcribeOnce(rec, it) }
 
@@ -769,38 +875,57 @@ class YawpEngineCoordinator(private val context: Context) {
                 return@execute
             }
             val rec = recognizer
+            val onlineRec = onlineRecognizer
             val detector = vad
             val modelName = loadedModelName
-            if (rec == null || detector == null || modelName == null) {
+            if ((rec == null && onlineRec == null) || detector == null || modelName == null) {
                 _toasts.trySend("Load a speech model first")
                 return@execute
             }
             _state.update { it.copy(status = EngineStatus.Transcribing) }
             runCatching {
-                val session = ActiveSession(isNote = true, callbacks = NoopCallbacks)
-                if (recording.seconds * WavCodec.SAMPLE_RATE <= JoinedPhrases.MAX_JOINED_SAMPLES) {
-                    WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES, session.audio::append)
-                    val all = session.audio.totalSamples
-                    if (session.audible(0, all)) {
-                        session.phrases.decode(listOf(all), all, session::audible) { from, to ->
-                            transcribeSlice(rec, session.audio.slice(from, to))
+                val rawText = if (onlineRec != null) {
+                    val stream = createOnlineStream(onlineRec)
+                    try {
+                        WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES) { samples ->
+                            stream.acceptWaveform(samples, WavCodec.SAMPLE_RATE)
+                            while (onlineRec.isReady(stream)) onlineRec.decode(stream)
                         }
+                        stream.acceptWaveform(FloatArray(STREAMING_TAIL_SAMPLES), WavCodec.SAMPLE_RATE)
+                        stream.inputFinished()
+                        while (onlineRec.isReady(stream)) onlineRec.decode(stream)
+                        onlineRec.getResult(stream).text
+                    } finally {
+                        stream.release()
                     }
                 } else {
-                    detector.reset()
-                    WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES) { samples ->
-                        session.audio.append(samples)
-                        detector.acceptWaveform(samples)
-                        decodeAndFree(session, rec, detector, livePreview = false)
-                        session.decodeError?.let { throw IOException(it) }
+                    val offlineRec = rec!!
+                    val session = ActiveSession(isNote = true, callbacks = NoopCallbacks)
+                    if (recording.seconds * WavCodec.SAMPLE_RATE <= JoinedPhrases.MAX_JOINED_SAMPLES) {
+                        WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES, session.audio::append)
+                        val all = session.audio.totalSamples
+                        if (session.audible(0, all)) {
+                            session.phrases.decode(listOf(all), all, session::audible) { from, to ->
+                                transcribeSlice(offlineRec, session.audio.slice(from, to))
+                            }
+                        }
+                    } else {
+                        detector.reset()
+                        WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES) { samples ->
+                            session.audio.append(samples)
+                            detector.acceptWaveform(samples)
+                            decodeAndFree(session, offlineRec, detector, livePreview = false)
+                            session.decodeError?.let { throw IOException(it) }
+                        }
+                        detector.flush()
+                        decodeCompletedPhrases(session, offlineRec, detector, livePreview = false)
+                        decodeTheRest(session, offlineRec)
                     }
-                    detector.flush()
-                    decodeCompletedPhrases(session, rec, detector, livePreview = false)
-                    decodeTheRest(session, rec)
+                    session.decodeError?.let { throw IOException(it) }
+                    session.phrases.text
                 }
-                session.decodeError?.let { throw IOException(it) }
 
-                val tidied = tidy(session.phrases.text).trim()
+                val tidied = tidy(rawText).trim()
                 if (tidied.isNotEmpty()) {
                     historyStore.add(
                         at = recording.at,
@@ -1237,7 +1362,7 @@ class YawpEngineCoordinator(private val context: Context) {
     fun onTrimMemory(level: Int) {
         if (shouldReleaseIdleEngineOnTrim(level)) {
             worker.execute {
-                if (activeSession == null && recognizer != null) {
+                if (activeSession == null && (recognizer != null || onlineRecognizer != null)) {
                     releaseEngine()
                     _state.update {
                         it.copy(
@@ -1332,8 +1457,12 @@ class YawpEngineCoordinator(private val context: Context) {
      * empty string (leaving the faster greedy decoding) when the model cannot use any.
      */
     private fun prepareHotwords(spec: ResolvedModelSpec, modelDir: File, vocabulary: List<String>): String {
-        if (spec !is ResolvedModelSpec.Transducer) return ""
-        loadedTokens = File(spec.tokensPath).readText()
+        val tokensPath = when (spec) {
+            is ResolvedModelSpec.Transducer -> spec.tokensPath
+            is ResolvedModelSpec.OnlineTransducer -> spec.tokensPath
+            else -> return ""
+        }
+        loadedTokens = File(tokensPath).readText()
         val terms = Hotwords.from(vocabulary, loadedTokens)
         if (terms.isEmpty()) return ""
         val pieces = Hotwords.pieces(loadedTokens).toByteArray(Charsets.UTF_8)
@@ -1430,8 +1559,7 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     private fun configureEngine(config: Settings) {
-        if (recognizer != null &&
-            vad != null &&
+        if (hasLoadedModel() &&
             loadedModelName == config.model &&
             loadedThreads == config.threads
         ) {
@@ -1474,30 +1602,50 @@ class YawpEngineCoordinator(private val context: Context) {
 
             val spec = ModelCatalog.resolveSpec(modelDir, config.threads)
             hotwords = prepareHotwords(spec, modelDir, config.vocabulary)
-            val recConfig = SherpaConfigBuilder.buildRecognizerConfig(
-                spec,
-                piecesPath = File(modelDir, SherpaConfigBuilder.PIECES_FILENAME).absolutePath
-                    .takeIf { hotwords.isNotEmpty() },
-            )
-            val newRecognizer = OfflineRecognizer(config = recConfig)
-            val newVad = try {
-                loadVad(config.pauseSeconds)
-            } catch (e: Throwable) {
-                newRecognizer.release()
-                throw e
-            }
+            val piecesPath = File(modelDir, SherpaConfigBuilder.PIECES_FILENAME).absolutePath
+                .takeIf { hotwords.isNotEmpty() }
+            if (spec is ResolvedModelSpec.OnlineTransducer) {
+                val onlineConfig = SherpaConfigBuilder.buildOnlineRecognizerConfig(spec, piecesPath = piecesPath)
+                val newOnline = OnlineRecognizer(config = onlineConfig)
+                val newVad = try {
+                    loadVad(config.pauseSeconds)
+                } catch (e: Throwable) {
+                    newOnline.release()
+                    throw e
+                }
+                loadedOnlineLanguage = spec.language
+                // Warm-up decode (1 s of silence) pays ONNX Runtime's one-off setup cost up front.
+                runCatching {
+                    transcribeOnlineWhole(newOnline, FloatArray(WavCodec.SAMPLE_RATE))
+                }.onFailure { err ->
+                    newVad.release()
+                    newOnline.release()
+                    throw IOException("Warm-up decode failed: ${err.message}", err)
+                }
+                onlineRecognizer = newOnline
+                vad = newVad
+            } else {
+                val recConfig = SherpaConfigBuilder.buildRecognizerConfig(spec, piecesPath = piecesPath)
+                val newRecognizer = OfflineRecognizer(config = recConfig)
+                val newVad = try {
+                    loadVad(config.pauseSeconds)
+                } catch (e: Throwable) {
+                    newRecognizer.release()
+                    throw e
+                }
 
-            // Warm-up decode (1 s of silence) pays ONNX Runtime's one-off setup cost up front.
-            runCatching {
-                transcribeSlice(newRecognizer, FloatArray(WavCodec.SAMPLE_RATE))
-            }.onFailure { err ->
-                newVad.release()
-                newRecognizer.release()
-                throw IOException("Warm-up decode failed: ${err.message}", err)
-            }
+                // Warm-up decode (1 s of silence) pays ONNX Runtime's one-off setup cost up front.
+                runCatching {
+                    transcribeSlice(newRecognizer, FloatArray(WavCodec.SAMPLE_RATE))
+                }.onFailure { err ->
+                    newVad.release()
+                    newRecognizer.release()
+                    throw IOException("Warm-up decode failed: ${err.message}", err)
+                }
 
-            recognizer = newRecognizer
-            vad = newVad
+                recognizer = newRecognizer
+                vad = newVad
+            }
             loadedModelName = config.model
             loadedFamily = spec.family
             loadedThreads = config.threads
@@ -1547,7 +1695,11 @@ class YawpEngineCoordinator(private val context: Context) {
         vad = null
         runCatching { recognizer?.release() }
         recognizer = null
+        runCatching { onlineRecognizer?.release() }
+        onlineRecognizer = null
+        loadedOnlineLanguage = "auto"
         loadedModelName = null
+        loadedFamily = null
         loadedThreads = 0
         loadedPauseSeconds = 0f
         loadedTokens = ""
@@ -1556,7 +1708,7 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private fun readyOrUnavailableStatus(): EngineStatus {
         val loaded = loadedModelName
-        return if (recognizer != null && vad != null && loaded != null) {
+        return if (hasLoadedModel() && loaded != null) {
             EngineStatus.Ready(loaded)
         } else {
             EngineStatus.Unavailable("No speech model is loaded")
@@ -1576,6 +1728,9 @@ class YawpEngineCoordinator(private val context: Context) {
 
         /** How much of a kept recording is read at a time: a tenth of a second. */
         private const val RETRY_BLOCK_SAMPLES = WavCodec.SAMPLE_RATE / 10
+
+        /** Trailing silence fed to a streaming recognizer on Stop so the last 560 ms chunk flushes. */
+        private const val STREAMING_TAIL_SAMPLES = WavCodec.SAMPLE_RATE * 6 / 10
 
         const val MAX_RECORDING_SAMPLES = WavCodec.SAMPLE_RATE * 3600 // 60 minutes
 

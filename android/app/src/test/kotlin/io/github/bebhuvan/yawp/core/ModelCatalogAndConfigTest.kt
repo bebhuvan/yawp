@@ -100,6 +100,37 @@ class ModelCatalogAndConfigTest {
     }
 
     @Test
+    fun resolvesNemotronStreamingWithLanguageAndHotwordsConfig() {
+        val dir = makeModelDir(
+            "nemotron",
+            "kind" to "nemotron\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.int8.onnx" to "",
+            "decoder.int8.onnx" to "",
+            "joiner.int8.onnx" to "",
+        )
+        val spec = ModelCatalog.resolveSpec(dir, threads = 3) as ResolvedModelSpec.OnlineTransducer
+        assertEquals(ModelFamily.NEMOTRON, spec.family)
+        assertEquals("auto", spec.language)
+        assertEquals(3, spec.threads)
+
+        val greedy = SherpaConfigBuilder.buildOnlineRecognizerConfig(spec)
+        assertEquals("greedy_search", greedy.decodingMethod)
+        assertEquals(false, greedy.enableEndpoint)
+        assertEquals(3, greedy.modelConfig.numThreads)
+        assertTrue(greedy.modelConfig.transducer.encoder.endsWith("encoder.int8.onnx"))
+
+        val beam = SherpaConfigBuilder.buildOnlineRecognizerConfig(spec, piecesPath = "/tmp/bpe.vocab")
+        assertEquals("modified_beam_search", beam.decodingMethod)
+        assertEquals("bpe", beam.modelConfig.modelingUnit)
+        assertEquals("/tmp/bpe.vocab", beam.modelConfig.bpeVocab)
+
+        File(dir, "language").writeText("hi\n")
+        val hiSpec = ModelCatalog.resolveSpec(dir, threads = 3) as ResolvedModelSpec.OnlineTransducer
+        assertEquals("hi", hiSpec.language)
+    }
+
+    @Test
     fun resolvesIndicNemoCtcAndCanaryWithLanguage() {
         val ctc = makeModelDir(
             "nemo-ctc",

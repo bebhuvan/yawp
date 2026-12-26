@@ -1440,3 +1440,34 @@ inserted mid-sentence, `parakeet-v2` inserted no false full stop at any length.
 
 Both the Rust core and the Android app apply the same rules. The extra across-seam decodes happen while the user speaks
 except when the final passage after the last join is shorter than 3 s.
+
+## D90. Nemotron 3.5 Streaming as a cache-aware streaming model (amends D14, D16)
+
+D14 rejected `parakeet-unified-en-0.6b` streaming on CPU because its buffered streaming re-encodes 5.6 s of left context
+on every 560 ms chunk (28 s compute for 7.4 s speech). NVIDIA's cache-aware streaming models reuse encoder state across
+chunks instead.
+
+Measured on 50 utterances of `librispeech-test-clean-every-10` (451.8 s, 1,274 words, 4 threads, Core Ultra 7 155H,
+balanced profile) and on the owner's Pixel 9 Pro XL (61.0 s, 6 clips, through the exact `sherpa-onnx 2.0.3` JNI library):
+
+| Model (INT8, 560 ms for streaming) | Laptop WER | Laptop speed | Laptop Stop wait (p50 / p95) | Laptop peak RAM | Pixel 9 Pro XL bg cores 0–6 (3T) |
+| --- | --- | --- | --- | --- | --- |
+| `parakeet-v2` (offline live, 0.8 s) | 2.28% | 10.6x | 594 / 1375 ms | 1.54 GB | ~860–1050 ms (D47, D78) |
+| `parakeet-unified-en-0.6b` (offline live) | 2.75% | 11.6x | 526 / 1207 ms | 1.24 GB | not run |
+| `nemotron-speech-streaming-en-0.6b` (greedy) | 2.75% | 3.2x | 167 / 297 ms | 0.97 GB | **4.11x RT, 123 ms avg** (beam 4: 2.30x, 221 ms) |
+| **`nemotron-3.5-asr-streaming-0.6b` (`auto`)** | **2.75%** | **3.8x** | **140 / 261 ms** | **1.00 GB** | **3.05x RT, 169 ms avg** (all cores: 4.67x, 115 ms) |
+
+- **Added as `nemotron-3.5` ("Nemotron Streaming"), pinned file by file to commit `ab43d895...` (D65), OpenMDW-1.1.**
+  Covers 40 language-locales (32 out of the box, including Hindi, Arabic, Japanese, Korean, Mandarin, and European
+  languages) with `language = "auto"` (or a `language` file in a custom model dir).
+- **Both apps now support `OnlineRecognizer` (`kind = "nemotron"`, also `"nemo_streaming"` / `"online_nemo_transducer"`).**
+  Audio streams directly into one `OnlineStream` with endpointing disabled and flushes 0.6 s of trailing silence on Stop:
+  zero 8 s chunk cuts or seams by design, live preview as words arrive, and `modified_beam_search` hotwords when a
+  personal vocabulary is set.
+- **Kept `parakeet-110m`, `parakeet-v2`, and `parakeet-v3` alongside it.** `parakeet-v2` remains more accurate on
+  English with richer commas and sentence-final punctuation (Nemotron streaming omits the final period/question mark at
+  the end of a recording).
+- **Rejected `parakeet-unified-en-0.6b`:** buffered streaming is still too slow on CPU (D14), and its non-streaming
+  offline export was no faster and slightly less accurate than `parakeet-v2`. Also skipped `nemotron-labs-unified-asr-0.6b`
+  (no `sherpa-onnx` release yet; PR `#4141` is buffered streaming only) and `NVIDIA-Nemotron-3.5-Transcribe-30B-A4B`
+  (34B parameters).

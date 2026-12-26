@@ -27,7 +27,7 @@ pub struct Model {
     pub english: bool,
 }
 
-pub const MODELS: [Model; 3] = [
+pub const MODELS: [Model; 4] = [
     Model {
         name: "parakeet-110m",
         title: "Parakeet Fast",
@@ -44,6 +44,12 @@ pub const MODELS: [Model; 3] = [
         name: "parakeet-v3",
         title: "Parakeet Multilingual",
         summary: "25 European languages, detected automatically",
+        english: false,
+    },
+    Model {
+        name: "nemotron-3.5",
+        title: "Nemotron Streaming",
+        summary: "40 languages including Hindi · live streaming, near-instant stop",
         english: false,
     },
 ];
@@ -816,7 +822,7 @@ mod tests {
     /// install of these two fail its checksum. A commit's files cannot change.
     #[test]
     fn models_pinned_file_by_file_name_a_commit_and_hold_all_the_engine_needs() -> io::Result<()> {
-        for name in ["parakeet-v2", "parakeet-v3"] {
+        for name in ["parakeet-v2", "parakeet-v3", "nemotron-3.5"] {
             let asset = asset(name)?;
             let names: Vec<_> = asset
                 .files
