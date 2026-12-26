@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-26)
 
 - Linux and Android: a word in your vocabulary can say what it is misheard as, for example "Yawp", also heard as "EAP".
   yawp listens for the word, and writes it wherever it still hears the other. The words and replacements you have stay;
