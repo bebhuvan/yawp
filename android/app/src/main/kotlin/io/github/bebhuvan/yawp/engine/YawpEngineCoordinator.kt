@@ -31,6 +31,7 @@ import io.github.bebhuvan.yawp.data.AtomicFileOps
 import io.github.bebhuvan.yawp.data.Cleaned
 import io.github.bebhuvan.yawp.data.DictationSpeed
 import io.github.bebhuvan.yawp.data.EarlyClean
+import io.github.bebhuvan.yawp.data.FailedAudioOutcome
 import io.github.bebhuvan.yawp.data.FilePagesRepository
 import io.github.bebhuvan.yawp.data.HistoryStore
 import io.github.bebhuvan.yawp.data.ImportCheck
@@ -218,16 +219,26 @@ class YawpEngineCoordinator(private val context: Context) {
         val private: Boolean = false,
         val callbacks: RecordingCallbacks,
         var spool: RecordingSpool? = null,
+        val modelName: String = "",
+        val language: String = "auto",
     ) {
         val audio = ChunkedAudioBuffer()
         val phrases = JoinedPhrases()
+        var failedSpool: RecordingSpool? = null
         var onlineStream: OnlineStream? = null
         var streamingText: String = ""
-        var streamingFoundSpeech = false
+        val streamingEnergy = LivePhrasePlanner.AudibleWindow()
 
         fun releaseOnlineStream() {
             runCatching { onlineStream?.release() }
             onlineStream = null
+        }
+
+        fun discardSpools() {
+            spool?.discard()
+            spool = null
+            failedSpool?.discard()
+            failedSpool = null
         }
 
         /** Set while Auto-clean is on. */
@@ -372,70 +383,99 @@ class YawpEngineCoordinator(private val context: Context) {
             return
         }
 
-        detector.reset()
-        val spool = if (private) {
-            null
-        } else {
-            orWarn("Recording without a safety copy", null) {
-                unfinishedStore.startSpool(System.currentTimeMillis() / 1000L)
+        var session: ActiveSession? = null
+        val started: Result<Unit> = try {
+            detector.reset()
+            val spool = if (private) {
+                null
+            } else {
+                orWarn("Recording without a safety copy", null) {
+                    unfinishedStore.startSpool(System.currentTimeMillis() / 1000L)
+                }
             }
-        }
-        val session = ActiveSession(token, isNote, forPage, private, callbacks, spool)
-        if (onlineRec != null) {
-            session.onlineStream = createOnlineStream(onlineRec)
-        }
-        activeSession = session
-        val settings = _state.value.settings
-        if (!private && autoCleans(settings)) {
-            session.early = EarlyClean(cleanExecutor) { text ->
-                // A sentence may wait its turn here while the user cancels.
-                if (!gate.isWanted(token)) throw IOException("the dictation is over")
-                TextTransformer.autoClean(settings.transform, text, settings.vocabulary)
+            val sessionLanguage = loadedOnlineLanguage
+            val created = ActiveSession(
+                token = token,
+                isNote = isNote,
+                forPage = forPage,
+                private = private,
+                callbacks = callbacks,
+                spool = spool,
+                modelName = currentModel,
+                language = sessionLanguage,
+            )
+            session = created
+            if (onlineRec != null) {
+                created.onlineStream = createOnlineStream(onlineRec, sessionLanguage)
             }
-            // Connecting can take a second; do it while the user speaks.
-            cleanExecutor.execute { TextTransformer.connectAhead(settings.transform) }
+            activeSession = created
+            val settings = _state.value.settings
+            if (!private && autoCleans(settings)) {
+                created.early = EarlyClean(cleanExecutor) { text ->
+                    // A sentence may wait its turn here while the user cancels.
+                    if (!gate.isWanted(token)) throw IOException("the dictation is over")
+                    TextTransformer.autoClean(settings.transform, text, settings.vocabulary)
+                }
+                // Connecting can take a second; do it while the user speaks.
+                cleanExecutor.execute { TextTransformer.connectAhead(settings.transform) }
+            }
+
+            audioRecorder.start(
+                onSamples = { samples, loudness ->
+                    _state.update { it.copy(level = loudness) }
+                    worker.execute {
+                        onAudioFrame(samples)
+                    }
+                },
+                onFault = { message ->
+                    worker.execute {
+                        onAudioFault(message)
+                    }
+                },
+            )
+        } catch (err: Throwable) {
+            runCatching { audioRecorder.stopAndJoin() }
+            Result.failure(err)
         }
 
-        val started = audioRecorder.start(
-            onSamples = { samples, loudness ->
-                _state.update { it.copy(level = loudness) }
-                worker.execute {
-                    onAudioFrame(samples)
-                }
-            },
-            onFault = { message ->
-                worker.execute {
-                    onAudioFault(message)
-                }
-            },
-        )
-
+        val active = session
         started.onSuccess {
             if (!gate.isLive(token)) {
                 audioRecorder.stopAndJoin()
-                session.releaseOnlineStream()
-                session.spool?.discard()
+                active?.releaseOnlineStream()
+                active?.discardSpools()
                 activeSession = null
                 endStart(token)
                 onMain { callbacks.onCancelled(token) }
                 return
             }
-            if (_state.value.settings.sounds) {
-                CuePlayer.play(Cue.START)
-            }
-            _state.update {
-                it.copy(
-                    status = EngineStatus.Recording,
-                    level = 0f,
-                    livePreview = "",
-                    recordingIsNote = isNote,
-                    recordingStartedAtMs = SystemClock.elapsedRealtime(),
-                )
+            try {
+                if (_state.value.settings.sounds) {
+                    CuePlayer.play(Cue.START)
+                }
+                _state.update {
+                    it.copy(
+                        status = EngineStatus.Recording,
+                        level = 0f,
+                        livePreview = "",
+                        recordingIsNote = isNote,
+                        recordingStartedAtMs = SystemClock.elapsedRealtime(),
+                    )
+                }
+            } catch (err: Throwable) {
+                audioRecorder.stopAndJoin()
+                active?.releaseOnlineStream()
+                active?.discardSpools()
+                activeSession = null
+                endStart(token)
+                val msg = err.message ?: "Could not start recording"
+                onMain { callbacks.onFailed(token, msg) }
+                return
             }
             wakeModel(rec, onlineRec)
         }.onFailure { err ->
-            session.releaseOnlineStream()
-            session.spool?.discard()
+            active?.releaseOnlineStream()
+            active?.discardSpools()
             activeSession = null
             endStart(token)
             val msg = err.message ?: "Could not open the microphone"
@@ -527,14 +567,15 @@ class YawpEngineCoordinator(private val context: Context) {
                 spool.append(samples)
             } catch (e: IOException) {
                 _toasts.trySend("Recording without a safety copy: ${e.message}")
-                spool.discard()
+                spool.closeWithoutDeleting()
+                session.failedSpool = spool
                 session.spool = null
             }
         }
         if (onlineRec != null) {
-            // The spool holds the safety copy; drop raw PCM once fed so an hour-long stream uses no RAM.
-            if (session.spool != null) session.audio.discardBefore(session.audio.totalSamples)
-            if (LivePhrasePlanner.hasAudibleEnergy(samples)) session.streamingFoundSpeech = true
+            // Keep only what has not been flushed to the spool yet, so a failed flush leaves zero gap.
+            session.spool?.let { session.audio.discardBefore(it.flushedSamples) }
+            session.streamingEnergy.push(samples)
             val stream = session.onlineStream
             if (stream != null && session.decodeError == null) {
                 try {
@@ -546,7 +587,9 @@ class YawpEngineCoordinator(private val context: Context) {
                             session.streamingText = preview
                             if (!session.private) _state.update { it.copy(livePreview = preview) }
                             onMain { session.callbacks.onLivePreview(session.token, preview) }
-                            session.early?.hear(Seams.withoutLastWord(preview), ::tidy)
+                            session.early?.hear(Seams.withoutLastWord(preview)) { text ->
+                                tidy(text, session.modelName, session.language)
+                            }
                         }
                     }
                 } catch (e: Throwable) {
@@ -559,7 +602,9 @@ class YawpEngineCoordinator(private val context: Context) {
             // backlog here first would only make the user wait for the same words twice.
             if (gate.isLive(session.token)) {
                 decodeAndFree(session, rec, detector, livePreview = true)
-                session.early?.hear(session.phrases.settled, ::tidy)
+                session.early?.hear(session.phrases.settled) { text ->
+                    tidy(text, session.modelName, session.language)
+                }
             }
         }
 
@@ -626,7 +671,7 @@ class YawpEngineCoordinator(private val context: Context) {
                         stream.inputFinished()
                         while (onlineRec.isReady(stream)) onlineRec.decode(stream)
                         val heard = onlineRec.getResult(stream).text.trim()
-                        if (isUnheardSpeech(heard, session.streamingFoundSpeech, totalSamples, session.private)) {
+                        if (isUnheardSpeech(heard, session.streamingEnergy.heard, totalSamples, session.private)) {
                             throw IOException("No words were recognised")
                         }
                         heard
@@ -655,7 +700,7 @@ class YawpEngineCoordinator(private val context: Context) {
         result.onSuccess { raw ->
             val currentSettings = _state.value.settings
             val cleaningFrom = SystemClock.elapsedRealtime()
-            val local = tidy(raw).trim()
+            val local = tidy(raw, session.modelName, session.language).trim()
             val cleaned = session.early?.finish(local) ?: Cleaned(local)
             val displayText = cleaned.text.trim()
             val typingText = TextProcessor.forTyping(cleaned.text)
@@ -702,8 +747,7 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private fun dropCancelled(session: ActiveSession) {
         session.releaseOnlineStream()
-        session.spool?.discard()
-        session.spool = null
+        session.discardSpools()
         onMain {
             session.callbacks.onCancelled(session.token)
             worker.execute { endSession(session) }
@@ -714,11 +758,13 @@ class YawpEngineCoordinator(private val context: Context) {
         // Durations only: the words are private and never logged.
         Log.i("yawp", "$speed")
 
-        val spool = session.spool
+        val spool = session.spool ?: session.failedSpool
+        val hadFailedSpool = session.failedSpool != null
         session.spool = null
+        session.failedSpool = null
         val nowSec = System.currentTimeMillis() / 1000L
         settingsExecutor.execute {
-            val unsaved = unfinishedStore.discardOnceSaved(spool, nowSec) {
+            val unsaved = unfinishedStore.discardOnceSaved(spool, nowSec, incomplete = hadFailedSpool) {
                 if (outcome.keptInHistory) {
                     historyStore.add(nowSec, outcome.seconds, outcome.model, outcome.text, starred = outcome.isNote)
                 }
@@ -746,23 +792,36 @@ class YawpEngineCoordinator(private val context: Context) {
     }
 
     private fun keepAudio(session: ActiveSession, err: Throwable) {
-        val spool = session.spool
+        val activeSpool = session.spool ?: session.failedSpool
         session.spool = null
-        val savedPath = if (session.private) {
-            null
-        } else if (spool != null) {
-            runCatching {
-                unfinishedStore.keepFromSpool(spool, System.currentTimeMillis() / 1000L)
-            }.getOrNull() ?: keepUnfinishedAudio(session.audio.toFloatArray())
+        session.failedSpool = null
+        val outcome = if (session.private) {
+            activeSpool?.discard()
+            FailedAudioOutcome.None
         } else {
-            keepUnfinishedAudio(session.audio.toFloatArray())
+            unfinishedStore.keepFailedAudio(
+                spool = activeSpool,
+                ramBaseSample = session.audio.baseSample,
+                ramTotalSamples = session.audio.totalSamples,
+                ramSlice = session.audio::slice,
+                atEpochSeconds = System.currentTimeMillis() / 1000L,
+                onError = { e -> _toasts.trySend("Couldn't keep the audio: ${e.message}") },
+            )
         }
         _state.update { it.copy(unfinished = unfinishedStore.list()) }
         val reason = err.message ?: "Could not transcribe recording"
-        val userReason = if (savedPath != null) {
-            "$reason. Audio kept under Unfinished recordings."
-        } else {
-            reason
+        val userReason = when (outcome) {
+            is FailedAudioOutcome.Kept -> if (outcome.incomplete) {
+                "$reason. Part of the audio kept under Unfinished recordings; the rest could not be saved."
+            } else {
+                "$reason. Audio kept under Unfinished recordings."
+            }
+            is FailedAudioOutcome.DeferredToRestart -> if (outcome.incomplete) {
+                "$reason. Part of the audio comes back under Unfinished recordings when yawp restarts; the rest could not be saved."
+            } else {
+                "$reason. The audio comes back under Unfinished recordings when yawp restarts."
+            }
+            FailedAudioOutcome.None -> reason
         }
         onMain {
             session.callbacks.onFailed(session.token, userReason)
@@ -823,10 +882,13 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    private fun createOnlineStream(rec: OnlineRecognizer): OnlineStream {
+    private fun createOnlineStream(
+        rec: OnlineRecognizer,
+        language: String = loadedOnlineLanguage,
+    ): OnlineStream {
         val stream = rec.createStream(hotwords)
-        if (loadedOnlineLanguage.isNotEmpty()) {
-            stream.setOption("language", loadedOnlineLanguage)
+        if (language.isNotEmpty()) {
+            stream.setOption("language", language)
         }
         return stream
     }
@@ -861,13 +923,6 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    private fun keepUnfinishedAudio(samples: FloatArray): File? {
-        if (samples.size < UnfinishedStore.MIN_SAMPLES) return null
-        return orWarn("Couldn't keep the audio", null) {
-            unfinishedStore.keep(samples, System.currentTimeMillis() / 1000L)
-        }
-    }
-
     fun retryUnfinished(recording: UnfinishedRecording) {
         worker.execute {
             if (activeSession != null) {
@@ -878,6 +933,7 @@ class YawpEngineCoordinator(private val context: Context) {
             val onlineRec = onlineRecognizer
             val detector = vad
             val modelName = loadedModelName
+            val language = loadedOnlineLanguage
             if ((rec == null && onlineRec == null) || detector == null || modelName == null) {
                 _toasts.trySend("Load a speech model first")
                 return@execute
@@ -885,7 +941,7 @@ class YawpEngineCoordinator(private val context: Context) {
             _state.update { it.copy(status = EngineStatus.Transcribing) }
             runCatching {
                 val rawText = if (onlineRec != null) {
-                    val stream = createOnlineStream(onlineRec)
+                    val stream = createOnlineStream(onlineRec, language)
                     try {
                         WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES) { samples ->
                             stream.acceptWaveform(samples, WavCodec.SAMPLE_RATE)
@@ -900,7 +956,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     }
                 } else {
                     val offlineRec = rec!!
-                    val session = ActiveSession(isNote = true, callbacks = NoopCallbacks)
+                    val session = ActiveSession(isNote = true, callbacks = NoopCallbacks, modelName = modelName, language = language)
                     if (recording.seconds * WavCodec.SAMPLE_RATE <= JoinedPhrases.MAX_JOINED_SAMPLES) {
                         WavCodec.readWav16kMono(recording.file, RETRY_BLOCK_SAMPLES, session.audio::append)
                         val all = session.audio.totalSamples
@@ -925,7 +981,7 @@ class YawpEngineCoordinator(private val context: Context) {
                     session.phrases.text
                 }
 
-                val tidied = tidy(rawText).trim()
+                val tidied = tidy(rawText, modelName, language).trim()
                 if (tidied.isNotEmpty()) {
                     historyStore.add(
                         at = recording.at,
@@ -1477,7 +1533,7 @@ class YawpEngineCoordinator(private val context: Context) {
         }
     }
 
-    private fun tidy(raw: String): String {
+    private fun tidy(raw: String, modelName: String, language: String): String {
         val settings = _state.value.settings
         return TextProcessor.tidyText(
             raw = raw,
@@ -1485,7 +1541,7 @@ class YawpEngineCoordinator(private val context: Context) {
             spokenCommands = settings.spokenCommands,
             dropFillers = settings.dropFillers,
             // In another language the same spelling sounds different.
-            names = if (ModelCatalog.writesEnglish(settings.model, settings.language)) SoundAlike(settings.vocabulary) else null,
+            names = if (ModelCatalog.writesEnglish(modelName, language)) SoundAlike(settings.vocabulary) else null,
         )
     }
 

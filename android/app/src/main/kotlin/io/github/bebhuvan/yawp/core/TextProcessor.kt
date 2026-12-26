@@ -264,8 +264,14 @@ object TextProcessor {
         return i
     }
 
+    /**
+     * Matches Rust's `char::is_alphanumeric()` plus Indic virama/nukta/ZWJ/ZWNJ:
+     * Java's `isAlphabetic` includes Unicode `Other_Alphabetic` combining marks
+     * such as Devanagari and Thai vowel signs, anusvara, candrabindu, and visarga,
+     * while excluding `U+FE0F`, `U+0301`, danda (`।`, `॥`), and punctuation.
+     */
     private fun isEdgeCodePoint(cp: Int): Boolean =
-        !Character.isLetterOrDigit(cp) && !isIndicWordMark(cp)
+        !Character.isAlphabetic(cp) && !Character.isLetterOrDigit(cp) && !isIndicWordMark(cp)
 
     /**
      * Keeps Indic virama/halant, nukta, and ZWJ/ZWNJ as word-internal marks

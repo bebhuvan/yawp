@@ -336,4 +336,22 @@ mod tests {
         assert_eq!(replace_words("सत्।", &rules), "सत्य।");
         assert_eq!(replace_words("தமிழ்,", &rules), "தமிழ்நாடு,");
     }
+
+    #[test]
+    fn indic_combining_marks_stay_part_of_word_while_dandas_are_edges() {
+        assert_eq!(super::trimmed("है"), "है");
+        assert_eq!(super::trimmed("हो"), "हो");
+        assert_ne!(super::fold("है"), super::fold("हो"));
+        assert_eq!(super::trimmed("माँ"), "माँ");
+        assert_eq!(super::trimmed("हिंदी"), "हिंदी");
+        assert_eq!(super::trimmed("।प्रातः॥"), "प्रातः");
+        let rules = rules(&[("नमस्ते", "Namaste")]);
+        assert_eq!(replace_words("नमस्ते।", &rules), "Namaste।");
+        assert_eq!(replace_words("नमस्ते॥", &rules), "Namaste॥");
+        assert_eq!(super::trimmed("☺️"), "");
+        assert_eq!(super::trimmed("a\u{0301}"), "a");
+        assert_eq!(super::trimmed("ดี"), "ดี");
+        assert_eq!(super::trimmed("ดู"), "ดู");
+        assert_ne!(super::fold("ดี"), super::fold("ดู"));
+    }
 }

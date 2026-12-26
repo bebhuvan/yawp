@@ -1025,10 +1025,14 @@ struct Transcriber<'a> {
     live: Option<Live>,
     /// Crash-safe streaming audio spool for the recording in progress.
     spool: Option<unfinished::Spool>,
+    /// Closed spool left after a write failure, discarded once the dictation ends cleanly.
+    failed_spool: Option<PathBuf>,
     /// Why the current dictation cannot be trusted, if the microphone failed.
     fault: Option<String>,
     /// A change that arrives mid-dictation waits for it to end, so it is not lost.
     pending: Option<Config>,
+    /// Whether the active recording's model and language write English only (D86).
+    session_english: Option<bool>,
     words: WordRules,
     spoken_commands: bool,
     drop_fillers: bool,
@@ -1057,8 +1061,10 @@ impl<'a> Transcriber<'a> {
             refused: None,
             live: None,
             spool: None,
+            failed_spool: None,
             fault: None,
             pending: None,
+            session_english: None,
             words: WordRules::default(),
             spoken_commands: true,
             drop_fillers: false,
@@ -1072,6 +1078,14 @@ impl<'a> Transcriber<'a> {
         self.unfinished
             .as_deref()
             .map_err(|e| io::Error::new(e.kind(), e.to_string()))
+    }
+
+    fn discard_failed_spool(&mut self) {
+        if let Some(path) = self.failed_spool.take()
+            && let Err(e) = unfinished::remove(&path)
+        {
+            eprintln!("yawp: could not remove failed recording spool: {e}");
+        }
     }
 
     fn start_spool(&mut self) {
@@ -1113,9 +1127,14 @@ impl<'a> Transcriber<'a> {
                 if let Some(spool) = self.spool.take() {
                     spool.discard();
                 }
+                self.discard_failed_spool();
                 self.recording = number;
                 self.fault = None;
                 self.early = EarlyClean::default();
+                self.session_english = self
+                    .loaded
+                    .as_ref()
+                    .map(|l| models::writes_english(&l.config.model, l.config.language.as_deref()));
                 self.live = self.loaded.as_mut().map(|l| Live::begin(&mut l.detector));
                 self.refused = None;
                 let started = if self.live.is_some() {
@@ -1153,10 +1172,12 @@ impl<'a> Transcriber<'a> {
                 self.live = None;
                 self.refused = None;
                 self.early = EarlyClean::default();
+                self.session_english = None;
                 self.fault = None;
                 if let Some(spool) = self.spool.take() {
                     spool.discard();
                 }
+                self.discard_failed_spool();
             }
             Job::Words(words) => self.words = words,
             Job::TextOptions {
@@ -1187,16 +1208,25 @@ impl<'a> Transcriber<'a> {
             && let Err(e) = spool.append(piece)
         {
             eprintln!("yawp: recording spool write failed: {e}");
-            self.spool = None;
+            if let Some(spool) = self.spool.take() {
+                self.failed_spool = Some(spool.close_without_deleting());
+            }
         }
         let (Some(dictation), Some(l)) = (self.live.as_mut(), self.loaded.as_mut()) else {
             return;
         };
         let before = dictation.samples();
         dictation.feed(&l.engine, &mut l.detector, piece);
+        let english = self.session_english.unwrap_or(false);
         self.early
             .hear(dictation.settled(), &self.auto_clean, |text| {
-                tidy_text(text, &self.words, self.spoken_commands, self.drop_fillers)
+                tidy_text(
+                    text,
+                    &self.words,
+                    english,
+                    self.spoken_commands,
+                    self.drop_fillers,
+                )
             });
         if before < max_samples && dictation.samples() >= max_samples {
             eprintln!("yawp: recording reached its time limit; stopping it");
@@ -1208,15 +1238,46 @@ impl<'a> Transcriber<'a> {
     /// fails keeps its audio, so it can be tried again rather than lost.
     fn end(&mut self) -> Result<(String, usize, String), String> {
         let spool = self.spool.take();
+        let failed_spool = self.failed_spool.take();
+        let session_english = self.session_english.take();
         let Some(mut dictation) = self.live.take() else {
             let why = self
                 .refused
                 .take()
                 .unwrap_or_else(|| "no dictation was in progress".into());
             return Err(match spool.map(unfinished::Spool::into_wav) {
-                Some(Ok(Some(path))) => self.kept(&why, path),
+                Some(Ok(Some(path))) => {
+                    if failed_spool
+                        .as_deref()
+                        .is_some_and(unfinished::is_recoverable)
+                    {
+                        emit(self.events, Event::Kept(path));
+                        format!(
+                            "{why}. Part of the recording is kept, and an earlier part comes back when yawp next starts"
+                        )
+                    } else {
+                        if let Some(path) = failed_spool {
+                            let _ = unfinished::remove(&path);
+                        }
+                        self.kept(&why, path)
+                    }
+                }
                 Some(Err(e)) => left_behind(&why, &e),
-                Some(Ok(None)) | None => why,
+                Some(Ok(None)) | None => {
+                    if let Some(path) = failed_spool {
+                        if unfinished::is_recoverable(&path) {
+                            left_behind_partial(
+                                &why,
+                                &io::Error::other("recording spool stopped accepting writes"),
+                            )
+                        } else {
+                            let _ = unfinished::remove(&path);
+                            why
+                        }
+                    } else {
+                        why
+                    }
+                }
             });
         };
         self.used = Instant::now();
@@ -1244,15 +1305,18 @@ impl<'a> Transcriber<'a> {
                     {
                         Err("No words were recognised".into())
                     } else {
-                        Ok((text, l.config.model.clone()))
+                        let english = session_english.unwrap_or_else(|| {
+                            models::writes_english(&l.config.model, l.config.language.as_deref())
+                        });
+                        Ok((text, l.config.model.clone(), english))
                     }
                 }),
             (None, None) => Err("no model is loaded".into()),
         };
         let decoded = started.elapsed();
         let tidying = Instant::now();
-        let result = result.map(|(text, model)| {
-            let text = self.polish(&text, connection);
+        let result = result.map(|(text, model, english)| {
+            let text = self.polish(&text, english, connection);
             eprintln!(
                 "yawp: decoded in {} ms, tidied in {} ms",
                 decoded.as_millis(),
@@ -1265,16 +1329,32 @@ impl<'a> Transcriber<'a> {
                 if let Some(spool) = spool {
                     spool.discard();
                 }
+                if let Some(path) = failed_spool
+                    && let Err(e) = unfinished::remove(&path)
+                {
+                    eprintln!("yawp: could not remove failed recording spool: {e}");
+                }
                 Ok(finished)
             }
-            Err(why) => Err(self.keep(&why, &dictation.into_audio(), spool)),
+            Err(why) => Err(self.keep(&why, &dictation.into_audio(), spool, failed_spool)),
         }
     }
 
     /// Tidies a finished dictation and, when switched on, auto-cleans it. If that
     /// fails the words stay as heard, and the user is told why once.
-    fn polish(&mut self, text: &str, connection: Option<transform::Connection>) -> String {
-        let text = tidy_text(text, &self.words, self.spoken_commands, self.drop_fillers);
+    fn polish(
+        &mut self,
+        text: &str,
+        english: bool,
+        connection: Option<transform::Connection>,
+    ) -> String {
+        let text = tidy_text(
+            text,
+            &self.words,
+            english,
+            self.spoken_commands,
+            self.drop_fillers,
+        );
         let cleaned = std::mem::take(&mut self.early).finish(&text, &self.auto_clean, connection);
         if let Some(why) = &cleaned.problem
             && cleaned.problem != self.clean_problem
@@ -1292,7 +1372,13 @@ impl<'a> Transcriber<'a> {
 
     /// Keeps a failed dictation's audio and says so in the message. Under half
     /// a second holds nothing worth trying again.
-    fn keep(&self, why: &str, audio: &[f32], spool: Option<unfinished::Spool>) -> String {
+    fn keep(
+        &self,
+        why: &str,
+        audio: &[f32],
+        spool: Option<unfinished::Spool>,
+        failed_spool: Option<PathBuf>,
+    ) -> String {
         let saved = if audio.len() < SAMPLE_RATE as usize / 2 {
             Ok(None)
         } else {
@@ -1305,6 +1391,11 @@ impl<'a> Transcriber<'a> {
                 if let Some(spool) = spool {
                     spool.discard();
                 }
+                if let Some(path) = failed_spool
+                    && let Err(e) = unfinished::remove(&path)
+                {
+                    eprintln!("yawp: could not remove failed recording spool: {e}");
+                }
                 path.map_or_else(|| why.to_owned(), |path| self.kept(why, path))
             }
             // On a full disk the spool is the only copy left, so it stays.
@@ -1312,7 +1403,18 @@ impl<'a> Transcriber<'a> {
                 Ok(()) => left_behind(why, &e),
                 Err(e) => format!("{why}. The end of the recording could not be kept ({e})"),
             },
-            (Err(e), None) => format!("{why}. The recording could not be kept either ({e})"),
+            (Err(e), None) => {
+                if let Some(path) = failed_spool {
+                    if unfinished::is_recoverable(&path) {
+                        left_behind_partial(why, &e)
+                    } else {
+                        let _ = unfinished::remove(&path);
+                        format!("{why}. The recording could not be kept either ({e})")
+                    }
+                } else {
+                    format!("{why}. The recording could not be kept either ({e})")
+                }
+            }
         }
     }
 
@@ -1351,7 +1453,8 @@ impl<'a> Transcriber<'a> {
                 .map_err(|e| e.to_string())
         });
         let model = l.config.model.clone();
-        let decoded = decoded.map(|(text, samples)| (self.polish(&text, None), samples));
+        let english = models::writes_english(&l.config.model, l.config.language.as_deref());
+        let decoded = decoded.map(|(text, samples)| (self.polish(&text, english, None), samples));
         match decoded {
             Ok((text, samples)) => {
                 #[expect(
@@ -1379,7 +1482,13 @@ impl<'a> Transcriber<'a> {
     }
 }
 
-fn tidy_text(raw: &str, words: &WordRules, spoken_commands: bool, drop_fillers: bool) -> String {
+fn tidy_text(
+    raw: &str,
+    words: &WordRules,
+    english: bool,
+    spoken_commands: bool,
+    drop_fillers: bool,
+) -> String {
     let after_commands = if spoken_commands {
         apply_spoken_commands(raw, drop_fillers)
     } else if drop_fillers {
@@ -1396,13 +1505,23 @@ fn tidy_text(raw: &str, words: &WordRules, spoken_commands: bool, drop_fillers: 
             .collect::<Vec<_>>()
             .join("\n")
     };
-    words.names.apply(&replaced)
+    if english {
+        words.names.apply(&replaced)
+    } else {
+        replaced
+    }
 }
 
 /// The message for a recording that is on disk but not yet as a WAV file.
 fn left_behind(why: &str, e: &io::Error) -> String {
     format!(
         "{why}. The recording could not be saved yet ({e}); yawp tries again when it next starts"
+    )
+}
+
+fn left_behind_partial(why: &str, e: &io::Error) -> String {
+    format!(
+        "{why}. Part of the recording could not be saved yet ({e}); yawp tries again when it next starts"
     )
 }
 
@@ -1677,10 +1796,63 @@ mod tests {
         let availability = Arc::new(Mutex::new(READY));
         let full = Err(io::Error::other("no space left"));
         let transcriber = Transcriber::new(&events, &availability, mpsc::channel().0, full);
-        let failure = transcriber.keep("it failed", &vec![0.25; 16_000], Some(spool));
+        let failure = transcriber.keep("it failed", &vec![0.25; 16_000], Some(spool), None);
         assert!(failure.contains("when it next starts"), "{failure}");
         assert_eq!(unfinished::recover_spools(&dir)?, 1);
         assert_eq!(unfinished::list(&dir)?.len(), 1);
+        let mut failed = unfinished::Spool::start(&dir, 200)?;
+        failed.append(&vec![0.25; 32_000])?;
+        let failed_path = failed.close_without_deleting();
+        let saved_transcriber =
+            Transcriber::new(&events, &availability, mpsc::channel().0, Ok(dir.clone()));
+        let saved_msg = saved_transcriber.keep(
+            "it failed",
+            &vec![0.25; 16_000],
+            None,
+            Some(failed_path.clone()),
+        );
+        assert!(saved_msg.contains("kept"), "{saved_msg}");
+        assert!(!failed_path.exists());
+        // Full-disk failure with a recoverable failed_spool reports partial audio honestly.
+        let mut partial = unfinished::Spool::start(&dir, 300)?;
+        partial.append(&vec![0.25; 32_000])?;
+        let partial_path = partial.close_without_deleting();
+        let partial_msg = transcriber.keep(
+            "it failed",
+            &vec![0.25; 16_000],
+            None,
+            Some(partial_path.clone()),
+        );
+        assert!(
+            partial_msg.contains("Part of the recording"),
+            "{partial_msg}"
+        );
+        assert!(partial_path.is_file());
+        // Full-disk failure with a tiny (< 0.5 s) failed_spool does not promise recovery.
+        let tiny_path = dir.join(".recording-400.pcm");
+        std::fs::write(&tiny_path, vec![0u8; 64])?;
+        let tiny_msg = transcriber.keep(
+            "it failed",
+            &vec![0.25; 16_000],
+            None,
+            Some(tiny_path.clone()),
+        );
+        assert!(tiny_msg.contains("could not be kept either"), "{tiny_msg}");
+        assert!(!tiny_path.exists());
+        // Refused dictation with both a new spool B and an earlier failed_spool A preserves A.
+        let mut earlier = unfinished::Spool::start(&dir, 500)?;
+        earlier.append(&vec![0.25; 32_000])?;
+        let earlier_path = earlier.close_without_deleting();
+        let mut later = unfinished::Spool::start(&dir, 501)?;
+        later.append(&vec![0.25; 32_000])?;
+        let mut refused =
+            Transcriber::new(&events, &availability, mpsc::channel().0, Ok(dir.clone()));
+        refused.refused = Some("model failed to load".into());
+        refused.spool = Some(later);
+        refused.failed_spool = Some(earlier_path.clone());
+        let refused_err = refused.end().err().unwrap_or_default();
+        assert!(refused_err.contains("earlier part"), "{refused_err}");
+        assert!(earlier_path.is_file(), "earlier failed_spool must survive");
         std::fs::remove_dir_all(dir)
     }
 
@@ -1950,8 +2122,13 @@ mod tests {
             names: SoundAlike::new(&["Yawp".into(), "Zerodha".into()]),
         };
         assert_eq!(
-            tidy_text("I opened EAP at Zeroda", &words, true, false),
+            tidy_text("I opened EAP at Zeroda", &words, true, true, false),
             "I opened Yawp at Zerodha"
+        );
+        // Non-English sessions still apply exact replacements, but skip English sound-alike.
+        assert_eq!(
+            tidy_text("I opened EAP at Zeroda", &words, false, true, false),
+            "I opened Yawp at Zeroda"
         );
     }
 }

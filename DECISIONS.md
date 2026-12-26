@@ -1494,3 +1494,32 @@ and punctuation.
   disabled for other languages or `"auto"`.
 - **Rejected adding `nemotron-speech-streaming-en-0.6b` as a 5th curated model:** keeps the 4-model catalog uncluttered
   (D87) once `nemotron-3.5` is locked cleanly to the user's language.
+
+## D92. Streaming hardening, spool recovery, and multilingual parity (amends D35, D86, D88, D90, D91)
+
+An audit of D88–D91 turned up edge cases across spool failure, streaming speech detection, language switching, and
+multilingual word matching that both apps now handle consistently:
+
+- **Spools are preserved rather than deleted on write failure (amends D35, D90):** if a streaming spool write fails
+  mid-recording (such as disk full), the `.pcm` file is closed without deleting instead of discarded, RAM trimming only
+  drops samples already flushed to disk (`flushedSamples`), and any unflushed RAM tail is saved alongside the spool on
+  failure (while clean finishes and cancellations still remove the closed spool). If finalizing a spool throws while
+  the `.pcm` stays recoverable on disk, the user is told it returns on restart instead of saving a tiny RAM tail as if
+  the whole recording were kept.
+- **Streaming speech detection ignores single-frame clicks (amends D90):** both apps use a 100 ms sliding window of ten
+  10 ms sub-windows (`AudibleWindow`), latching speech only when overall RMS is at least -46 dBFS and at least 6 of 10
+  sub-windows meet that floor, so a 32 ms click cannot turn silent audio into `"No words were recognised"`.
+- **D86 English name matching snapshots the session's active language (amends D86, D91):** changing language mid-session
+  or inside the reload debounce no longer tidies an active dictation with the new language while the stream decoded in
+  the old one.
+- **Locale mapping checks `Hans` before region and rejects NUL bytes (amends D91):** `zh-Hans-HK`/`TW`/`MO` map to
+  `"zh-CN"` before region fallbacks; both Linux and Android reject `'\0'` in `language` settings (and Rust filters it
+  in `Engine::set_language` and custom model `language` files) so `sherpa-onnx` cannot abort on `CString::new`.
+- **Android word-edge trimming matches Rust for Indic and Thai combining marks:** `TextProcessor.isEdgeCodePoint` uses
+  `Character.isAlphabetic(cp)` alongside `isLetterOrDigit` and Indic marks so Devanagari vowel signs, anusvara,
+  candrabindu, visarga, and Thai combining vowels are no longer stripped as punctuation while danda (`।`, `॥`) stays an
+  edge.
+- **Floating mic tap walks the accessibility tree at most once and treats non-editable fallback pages as private
+  (amends D88):** `handleCapsulePressDown` reuses `refreshWindowContext`'s resolved node, and non-editable container
+  nodes fall back to private/copied-only mode.
+

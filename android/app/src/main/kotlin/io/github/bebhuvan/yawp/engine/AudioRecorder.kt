@@ -105,7 +105,16 @@ class AudioRecorder {
             }
         }, "yawp-audio-capture")
         captureThread = thread
-        thread.start()
+        try {
+            thread.start()
+        } catch (e: Throwable) {
+            activeRecord = null
+            captureThread = null
+            runCatching { record.stop() }
+            runCatching { record.release() }
+            active.set(false)
+            return Result.failure(e)
+        }
         return Result.success(Unit)
     }
 

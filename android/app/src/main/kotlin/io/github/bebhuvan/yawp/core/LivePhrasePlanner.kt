@@ -73,6 +73,58 @@ object LivePhrasePlanner {
         return from + best * ENERGY_WINDOW_SAMPLES + ENERGY_WINDOW_SAMPLES / 2
     }
 
+    private const val AUDIBLE_SUB_WINDOW_SAMPLES = SAMPLE_RATE / 100 // 10 ms
+    private const val WINDOW_SUB_WINDOWS = ENERGY_WINDOW_SAMPLES / AUDIBLE_SUB_WINDOW_SAMPLES // 10 = 100 ms
+    private const val MIN_LOUD_SUB_WINDOWS = 6 // 60 ms; a 32 ms click spans at most 5 sub-windows
+
+    /**
+     * Requires a 100 ms sliding window with overall RMS at or above -46 dBFS and
+     * at least 6 of its 10 sub-windows (10 ms each) at or above that floor, so a
+     * 32 ms click cannot latch speech while brief dips inside quiet speech still do.
+     */
+    class AudibleWindow {
+        private val subMeanSq = DoubleArray(WINDOW_SUB_WINDOWS)
+        private var slot = 0
+        private var filled = 0
+        private var sumSq = 0.0
+        private var count = 0
+        var heard: Boolean = false
+            private set
+
+        fun push(samples: FloatArray) {
+            var offset = 0
+            while (!heard && offset < samples.size) {
+                val take = minOf(AUDIBLE_SUB_WINDOW_SAMPLES - count, samples.size - offset)
+                for (i in offset until offset + take) {
+                    val s = samples[i].toDouble()
+                    sumSq += s * s
+                }
+                count += take
+                offset += take
+                if (count == AUDIBLE_SUB_WINDOW_SAMPLES) {
+                    subMeanSq[slot] = sumSq / AUDIBLE_SUB_WINDOW_SAMPLES
+                    slot = (slot + 1) % WINDOW_SUB_WINDOWS
+                    if (filled < WINDOW_SUB_WINDOWS) filled += 1
+                    if (filled == WINDOW_SUB_WINDOWS) {
+                        var total = 0.0
+                        var loudSubs = 0
+                        for (m in subMeanSq) {
+                            total += m
+                            if (sqrt(m).toFloat() >= AUDIBLE_RMS_FLOOR) loudSubs += 1
+                        }
+                        if (sqrt(total / WINDOW_SUB_WINDOWS).toFloat() >= AUDIBLE_RMS_FLOOR &&
+                            loudSubs >= MIN_LOUD_SUB_WINDOWS
+                        ) {
+                            heard = true
+                        }
+                    }
+                    sumSq = 0.0
+                    count = 0
+                }
+            }
+        }
+    }
+
     /**
      * Returns `true` when at least one 100 ms window has RMS loudness >= -46 dBFS,
      * distinguishing quiet speech from digital silence so VAD misses are never dropped.

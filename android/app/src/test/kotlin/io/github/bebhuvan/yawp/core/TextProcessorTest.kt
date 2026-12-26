@@ -110,6 +110,25 @@ class TextProcessorTest {
     }
 
     @Test
+    fun indicCombiningMarksStayPartOfWordWhileDandasAreEdges() {
+        assertEquals("है", TextProcessor.trimmed("है"))
+        assertEquals("हो", TextProcessor.trimmed("हो"))
+        assertEquals(true, TextProcessor.trimmed("है") != TextProcessor.trimmed("हो"))
+        assertEquals("माँ", TextProcessor.trimmed("माँ"))
+        assertEquals("हिंदी", TextProcessor.trimmed("हिंदी"))
+        assertEquals("प्रातः", TextProcessor.trimmed("।प्रातः॥"))
+        val rules = listOf(WordReplacement("नमस्ते", "Namaste"))
+        assertEquals("Namaste", TextProcessor.replaceWords("नमस्ते", rules))
+        assertEquals("Namaste।", TextProcessor.replaceWords("नमस्ते।", rules))
+        assertEquals("Namaste॥", TextProcessor.replaceWords("नमस्ते॥", rules))
+        assertEquals("", TextProcessor.trimmed("☺️"))
+        assertEquals("a", TextProcessor.trimmed("a\u0301"))
+        assertEquals("ดี", TextProcessor.trimmed("ดี"))
+        assertEquals("ดู", TextProcessor.trimmed("ดู"))
+        assertEquals(true, TextProcessor.trimmed("ดี") != TextProcessor.trimmed("ดู"))
+    }
+
+    @Test
     fun scratchThatAfterBreakUndoesOnlyTheBreakMatchingDesktopCore() {
         assertEquals(
             "keep this",

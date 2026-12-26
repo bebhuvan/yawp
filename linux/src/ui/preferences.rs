@@ -17,14 +17,48 @@ use crate::{
     settings::{Appearance, Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
 };
 
+struct LanguageRow {
+    row: adw::ComboRow,
+    extra: Rc<RefCell<Option<String>>>,
+    syncing: Rc<Cell<bool>>,
+}
+
+impl LanguageRow {
+    fn sync(&self, visible: bool, configured: Option<&str>) {
+        self.row.set_visible(visible);
+        if !visible {
+            return;
+        }
+        let effective = models::effective_language(configured);
+        let (extra, index) = resolve_language_selection(&effective);
+        self.syncing.set(true);
+        if *self.extra.borrow() != extra {
+            let mut labels: Vec<&str> = models::STREAMING_LANGUAGES
+                .iter()
+                .map(|lang| lang.label)
+                .collect();
+            if let Some(code) = extra.as_deref() {
+                labels.push(code);
+                self.row
+                    .set_subtitle(&format!("Custom language code: {code}"));
+            } else {
+                self.row.set_subtitle(DEFAULT_LANGUAGE_SUBTITLE);
+            }
+            self.row.set_model(Some(&gtk::StringList::new(&labels)));
+            *self.extra.borrow_mut() = extra;
+        }
+        self.row.set_selected(index);
+        self.syncing.set(false);
+    }
+}
+
 pub struct Preferences {
     app: Weak<App>,
     dialog: adw::PreferencesDialog,
     models: Vec<ModelRow>,
     custom_models: Vec<CustomModelRow>,
     /// Language choice for `nemotron-3.5`; hidden for models that do not take one.
-    language_row: adw::ComboRow,
-    syncing_language: Rc<Cell<bool>>,
+    language: LanguageRow,
     /// Failed dictations kept as audio; hidden when there are none.
     unfinished: adw::PreferencesGroup,
     unfinished_rows: RefCell<Vec<adw::ActionRow>>,
@@ -65,7 +99,7 @@ impl Preferences {
             .build();
         general.add(&unfinished);
         dialog.add(&general);
-        let (page, models, custom_models, language_row, syncing_language) = models_page(app);
+        let (page, models, custom_models, language) = models_page(app);
         dialog.add(&page);
         dialog.add(&super::words::page(app));
         dialog.add(&polish_page(app));
@@ -75,8 +109,7 @@ impl Preferences {
             dialog,
             models,
             custom_models,
-            language_row,
-            syncing_language,
+            language,
             unfinished,
             unfinished_rows: RefCell::default(),
         };
@@ -99,18 +132,8 @@ impl Preferences {
         let chosen = settings.model;
         let show_language = models::supports_language_choice(&chosen)
             && models::installed(&chosen).unwrap_or(false);
-        self.language_row.set_visible(show_language);
-        if show_language {
-            let effective = models::effective_language(settings.language.as_deref());
-            let index = models::STREAMING_LANGUAGES
-                .iter()
-                .position(|lang| lang.code == effective)
-                .unwrap_or(0);
-            self.syncing_language.set(true);
-            self.language_row
-                .set_selected(u32::try_from(index).unwrap_or(0));
-            self.syncing_language.set(false);
-        }
+        self.language
+            .sync(show_language, settings.language.as_deref());
         let downloads = app.downloads();
         let running = downloads
             .keys()
@@ -610,14 +633,29 @@ fn system_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
     system
 }
 
+const DEFAULT_LANGUAGE_SUBTITLE: &str = "Pick the language you speak, or let the model guess";
+
+fn resolve_language_selection(effective: &str) -> (Option<String>, u32) {
+    if let Some(index) = models::STREAMING_LANGUAGES
+        .iter()
+        .position(|lang| lang.code == effective)
+    {
+        (None, u32::try_from(index).unwrap_or(0))
+    } else {
+        (
+            Some(effective.to_owned()),
+            u32::try_from(models::STREAMING_LANGUAGES.len()).unwrap_or(0),
+        )
+    }
+}
+
 fn models_page(
     app: &Rc<App>,
 ) -> (
     adw::PreferencesPage,
     Vec<ModelRow>,
     Vec<CustomModelRow>,
-    adw::ComboRow,
-    Rc<Cell<bool>>,
+    LanguageRow,
 ) {
     let page = adw::PreferencesPage::builder()
         .title("Models")
@@ -648,25 +686,38 @@ fn models_page(
         .map(|lang| lang.label)
         .collect();
     let syncing_language = Rc::new(Cell::new(false));
+    let language_extra: Rc<RefCell<Option<String>>> = Rc::default();
     let language_row = adw::ComboRow::builder()
+        .use_markup(false)
         .title("Language")
-        .subtitle("Pick the language you speak, or let the model guess")
+        .subtitle(DEFAULT_LANGUAGE_SUBTITLE)
         .enable_search(true)
         .model(&gtk::StringList::new(&labels))
         .visible(false)
         .build();
     let weak = Rc::downgrade(app);
     let syncing = Rc::clone(&syncing_language);
+    let extra = Rc::clone(&language_extra);
     language_row.connect_selected_notify(move |row| {
         if syncing.get() {
             return;
         }
-        let chosen = usize::try_from(row.selected())
-            .ok()
-            .and_then(|i| models::STREAMING_LANGUAGES.get(i))
-            .map(|lang| lang.code.to_owned());
+        let chosen = usize::try_from(row.selected()).ok().and_then(|i| {
+            models::STREAMING_LANGUAGES
+                .get(i)
+                .map(|lang| lang.code.to_owned())
+                .or_else(|| {
+                    (i == models::STREAMING_LANGUAGES.len())
+                        .then(|| extra.borrow().clone())
+                        .flatten()
+                })
+        });
         if let (Some(app), Some(code)) = (weak.upgrade(), chosen) {
-            app.update_settings(|s| s.language = Some(code));
+            // Defer out of notify::selected so syncing an unlisted custom item does not
+            // swap the ComboRow model inside its own signal emission.
+            glib::idle_add_local_once(move || {
+                app.update_settings(|s| s.language = Some(code));
+            });
         }
     });
     group.add(&language_row);
@@ -686,7 +737,16 @@ fn models_page(
         }
         page.add(&custom_group);
     }
-    (page, rows, custom_rows, language_row, syncing_language)
+    (
+        page,
+        rows,
+        custom_rows,
+        LanguageRow {
+            row: language_row,
+            extra: language_extra,
+            syncing: syncing_language,
+        },
+    )
 }
 
 fn custom_model_row(
@@ -1302,5 +1362,23 @@ mod tests {
     fn sizes_read_naturally() {
         assert_eq!(size(108_035_095), "108 MB");
         assert_eq!(size(2_476_376_064), "2.5 GB");
+    }
+
+    #[test]
+    fn unlisted_language_is_shown_instead_of_auto() {
+        assert_eq!(super::resolve_language_selection("auto"), (None, 0));
+        let en = crate::models::STREAMING_LANGUAGES
+            .iter()
+            .position(|lang| lang.code == "en")
+            .and_then(|i| u32::try_from(i).ok())
+            .unwrap_or(0);
+        assert_eq!(super::resolve_language_selection("en"), (None, en));
+        assert_eq!(
+            super::resolve_language_selection("zh-HK"),
+            (
+                Some("zh-HK".into()),
+                u32::try_from(crate::models::STREAMING_LANGUAGES.len()).unwrap_or(0)
+            )
+        );
     }
 }

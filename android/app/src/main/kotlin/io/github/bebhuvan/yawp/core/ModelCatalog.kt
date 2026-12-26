@@ -284,10 +284,15 @@ object ModelCatalog {
         val region = parts.drop(1)
             .firstOrNull { it.length == 2 && it.all { ch -> ch in 'a'..'z' || ch in 'A'..'Z' } }
             ?.uppercase(Locale.ROOT)
+        val hasHans = parts.drop(1).any { it.equals("hans", ignoreCase = true) }
         val hasHant = parts.drop(1).any { it.equals("hant", ignoreCase = true) }
 
         return when (primary) {
-            "zh" -> if (hasHant || region in setOf("TW", "HK", "MO")) "zh-TW" else "zh-CN"
+            "zh" -> when {
+                hasHans -> "zh-CN"
+                hasHant || region in setOf("TW", "HK", "MO") -> "zh-TW"
+                else -> "zh-CN"
+            }
             "pt" -> if (region == "BR") "pt-BR" else "pt"
             "en" -> "en"
             "hi" -> "hi"

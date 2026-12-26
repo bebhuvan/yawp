@@ -92,8 +92,8 @@ data class Settings(
         if (!io.github.bebhuvan.yawp.core.ModelCatalog.isValidModelName(model)) {
             return "invalid model name"
         }
-        if (language != null && language.trim().isEmpty()) {
-            return "language must not be blank"
+        if (language != null && (language.trim().isEmpty() || '\u0000' in language)) {
+            return "language must not be blank or contain NUL"
         }
         if (pauseSeconds !in PAUSE_MIN..PAUSE_MAX) {
             return "pause_seconds must be $PAUSE_MIN to $PAUSE_MAX"

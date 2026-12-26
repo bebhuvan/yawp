@@ -21,6 +21,7 @@ pub fn show(app: &Rc<App>) {
         Some("Speech models"),
         &[
             "Parakeet by NVIDIA (CC BY 4.0)",
+            "Nemotron 3.5 ASR Streaming by NVIDIA (OpenMDW-1.1)",
             "Silero VAD by Silero Team (MIT)",
         ],
     );
@@ -33,6 +34,7 @@ pub fn show(app: &Rc<App>) {
         &[
             "sherpa-onnx https://github.com/k2-fsa/sherpa-onnx",
             "ONNX Runtime https://onnxruntime.ai",
+            "Matching names by sound, adapted from Hex by Christopher Langton (MIT)",
             "GTK https://gtk.org",
             "libadwaita https://gnome.pages.gitlab.gnome.org/libadwaita/",
         ],

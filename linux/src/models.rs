@@ -298,11 +298,14 @@ pub fn default_language_for_locale(locale: &str) -> &'static str {
         .skip(1)
         .find(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_alphabetic()))
         .map(|p| p.to_ascii_uppercase());
-    let has_hant = parts.iter().skip(1).any(|p| p.eq_ignore_ascii_case("hant"));
+    let simplified = parts.iter().skip(1).any(|p| p.eq_ignore_ascii_case("hans"));
+    let traditional = parts.iter().skip(1).any(|p| p.eq_ignore_ascii_case("hant"));
 
     match primary.as_str() {
         "zh" => {
-            if has_hant || matches!(region.as_deref(), Some("TW" | "HK" | "MO")) {
+            if simplified {
+                "zh-CN"
+            } else if traditional || matches!(region.as_deref(), Some("TW" | "HK" | "MO")) {
                 "zh-TW"
             } else {
                 "zh-CN"
@@ -1319,6 +1322,10 @@ mod tests {
             ("ja_JP.UTF-8", "ja-JP"),
             ("zh_TW.UTF-8", "zh-TW"),
             ("zh-Hant-HK", "zh-TW"),
+            ("zh-Hant-CN", "zh-TW"),
+            ("zh-Hans-HK", "zh-CN"),
+            ("zh-Hans-TW", "zh-CN"),
+            ("zh-Hans-MO", "zh-CN"),
             ("zh_CN.UTF-8", "zh-CN"),
             ("pt_BR.UTF-8", "pt-BR"),
             ("pt_PT.UTF-8", "pt"),

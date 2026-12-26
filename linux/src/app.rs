@@ -300,15 +300,14 @@ fn show_appearance(appearance: Appearance) {
 }
 
 fn words(settings: &Settings) -> WordRules {
-    // In another language the same spelling sounds different.
-    let english = models::writes_english(&settings.model, settings.language.as_deref());
+    // Sound-alike is gated in the transcriber by the session's active model and language (D86).
     WordRules {
         replacements: settings
             .replacements
             .iter()
             .map(|r| (r.from.clone(), r.to.clone()))
             .collect(),
-        names: SoundAlike::new(if english { &settings.vocabulary } else { &[] }),
+        names: SoundAlike::new(&settings.vocabulary),
     }
 }
 
@@ -599,11 +598,7 @@ impl App {
         if after.keep != before.keep {
             self.prune_history();
         }
-        if after.replacements != before.replacements
-            || after.vocabulary != before.vocabulary
-            || after.model != before.model
-            || after.language != before.language
-        {
+        if after.replacements != before.replacements || after.vocabulary != before.vocabulary {
             self.service.set_words(words(&after));
         }
         if after.model != before.model || after.language != before.language {

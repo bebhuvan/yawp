@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -37,8 +38,14 @@ class RecordingForegroundService : Service() {
         val started = runCatching {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), type)
             true
+        }.onFailure { err ->
+            Log.w("yawp", "could not enter microphone foreground service: ${err.message}")
         }.getOrDefault(false)
+        val token = intent?.getLongExtra(EXTRA_TOKEN, SessionGate.NONE)?.takeIf { it != SessionGate.NONE }
         val wanted = synchronized(lock) {
+            if (!started && token != null && recording == token) {
+                recording = null
+            }
             inForeground = started
             recording != null
         }
@@ -120,6 +127,7 @@ class RecordingForegroundService : Service() {
         private const val CHANNEL_ID = "yawp_note_recording"
         private const val NOTIFICATION_ID = 4103
         private const val WAKE_LOCK_TIMEOUT_MS = 65L * 60L * 1000L
+        private const val EXTRA_TOKEN = "token"
 
         private val lock = Any()
 
@@ -131,10 +139,12 @@ class RecordingForegroundService : Service() {
             synchronized(lock) {
                 recording = token
                 runCatching {
-                    ContextCompat.startForegroundService(
-                        context,
-                        Intent(context, RecordingForegroundService::class.java),
-                    )
+                    val intent = Intent(context, RecordingForegroundService::class.java)
+                        .putExtra(EXTRA_TOKEN, token)
+                    ContextCompat.startForegroundService(context, intent)
+                }.onFailure { err ->
+                    Log.w("yawp", "could not start microphone foreground service: ${err.message}")
+                    if (recording == token) recording = null
                 }
             }
         }

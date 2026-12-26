@@ -6,6 +6,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
@@ -21,11 +22,16 @@ data class UnfinishedRecording(
  * (DECISIONS.md D35). Flushes 16-bit LE PCM to `unfinished/.recording-<ts>.pcm` every ~2 s
  * (64 KiB) and deletes itself on clean finish or cancel.
  */
-class RecordingSpool private constructor(
+class RecordingSpool internal constructor(
     private val file: File,
-    private val out: FileOutputStream,
+    private val out: OutputStream,
 ) {
     private val pending = ByteArrayOutputStream(FLUSH_BYTES)
+    private var pendingSamples = 0
+    var flushedSamples: Int = 0
+        private set
+    var writeFailed: Boolean = false
+        private set
 
     fun append(samples: FloatArray) {
         val bytes = ByteArray(samples.size * 2)
@@ -39,10 +45,18 @@ class RecordingSpool private constructor(
             bytes[idx++] = ((pcm.toInt() ushr 8) and 0xFF).toByte()
         }
         pending.write(bytes)
+        pendingSamples += samples.size
         if (pending.size() >= FLUSH_BYTES) {
-            out.write(pending.toByteArray())
-            out.flush()
-            pending.reset()
+            try {
+                out.write(pending.toByteArray())
+                out.flush()
+                flushedSamples += pendingSamples
+                pendingSamples = 0
+                pending.reset()
+            } catch (e: IOException) {
+                writeFailed = true
+                throw e
+            }
         }
     }
 
@@ -50,12 +64,20 @@ class RecordingSpool private constructor(
         get() = file
 
     fun closeWithoutDeleting() {
-        runCatching {
-            if (pending.size() > 0) {
-                out.write(pending.toByteArray())
-                pending.reset()
+        if (!writeFailed) {
+            try {
+                if (pending.size() > 0) {
+                    out.write(pending.toByteArray())
+                    out.flush()
+                    flushedSamples += pendingSamples
+                    pendingSamples = 0
+                    pending.reset()
+                } else {
+                    out.flush()
+                }
+            } catch (_: IOException) {
+                writeFailed = true
             }
-            out.flush()
         }
         runCatching { out.close() }
     }
@@ -87,6 +109,12 @@ class RecordingSpool private constructor(
             throw IOException("Too many spools with the same timestamp")
         }
     }
+}
+
+sealed interface FailedAudioOutcome {
+    data class Kept(val file: File, val incomplete: Boolean = false) : FailedAudioOutcome
+    data class DeferredToRestart(val incomplete: Boolean = false) : FailedAudioOutcome
+    data object None : FailedAudioOutcome
 }
 
 /**
@@ -141,7 +169,11 @@ class UnfinishedStore(private val dir: File) {
         spool.closeWithoutDeleting()
         val file = spool.pcmFile
         if (!file.isFile) return null
-        val rawLen = file.length()
+        val rawLen = if (spool.writeFailed) {
+            minOf(file.length(), spool.flushedSamples.toLong() * 2L)
+        } else {
+            file.length()
+        }
         if (rawLen > Int.MAX_VALUE.toLong()) {
             return null
         }
@@ -157,20 +189,121 @@ class UnfinishedStore(private val dir: File) {
     }
 
     /**
+     * Preserves audio when a recording fails. When [spool] failed mid-recording but RAM still
+     * holds from sample 0, saves the complete RAM buffer and discards the truncated spool.
+     * Otherwise finalizes [spool], leaving a recoverable `.pcm` for [recoverSpools] on next
+     * startup if finalizing throws, and saves any unflushed RAM tail starting at
+     * `spool.flushedSamples` so no gap is dropped.
+     */
+    fun keepFailedAudio(
+        spool: RecordingSpool?,
+        ramBaseSample: Int,
+        ramTotalSamples: Int,
+        ramSlice: (from: Int, to: Int) -> FloatArray,
+        atEpochSeconds: Long,
+        onError: (Throwable) -> Unit = {},
+    ): FailedAudioOutcome {
+        if (spool == null) {
+            return try {
+                val saved = keep(ramSlice(ramBaseSample, ramTotalSamples), atEpochSeconds)
+                if (saved != null) FailedAudioOutcome.Kept(saved, incomplete = ramBaseSample > 0) else FailedAudioOutcome.None
+            } catch (e: Throwable) {
+                onError(e)
+                FailedAudioOutcome.None
+            }
+        }
+        if (spool.writeFailed && ramBaseSample == 0) {
+            try {
+                val saved = keep(ramSlice(0, ramTotalSamples), atEpochSeconds)
+                spool.discard()
+                return if (saved != null) FailedAudioOutcome.Kept(saved) else FailedAudioOutcome.None
+            } catch (e: Throwable) {
+                onError(e)
+            }
+        }
+        val savedSpool = try {
+            keepFromSpool(spool, atEpochSeconds)
+        } catch (_: IOException) {
+            if (isRecoverableSpool(spool.pcmFile)) {
+                val incomplete = if (spool.writeFailed) {
+                    saveTail(ramBaseSample, ramTotalSamples, spool.flushedSamples, ramSlice, atEpochSeconds, onError)
+                } else {
+                    false
+                }
+                return FailedAudioOutcome.DeferredToRestart(incomplete = incomplete)
+            }
+            null
+        }
+        if (savedSpool != null) {
+            val incomplete = if (spool.writeFailed) {
+                saveTail(ramBaseSample, ramTotalSamples, spool.flushedSamples, ramSlice, atEpochSeconds, onError)
+            } else {
+                false
+            }
+            return FailedAudioOutcome.Kept(savedSpool, incomplete = incomplete)
+        }
+        return try {
+            val saved = keep(ramSlice(ramBaseSample, ramTotalSamples), atEpochSeconds)
+            if (saved != null) FailedAudioOutcome.Kept(saved, incomplete = ramBaseSample > 0) else FailedAudioOutcome.None
+        } catch (e: Throwable) {
+            onError(e)
+            FailedAudioOutcome.None
+        }
+    }
+
+    /** Saves samples after [flushedSamples] when present; returns whether audio is missing or failed to save. */
+    private fun saveTail(
+        ramBaseSample: Int,
+        ramTotalSamples: Int,
+        flushedSamples: Int,
+        ramSlice: (from: Int, to: Int) -> FloatArray,
+        atEpochSeconds: Long,
+        onError: (Throwable) -> Unit,
+    ): Boolean {
+        val hasGap = ramBaseSample > flushedSamples
+        val tailStart = maxOf(flushedSamples, ramBaseSample)
+        if (ramTotalSamples - tailStart < MIN_SAMPLES) return hasGap || ramTotalSamples > tailStart
+        return try {
+            keep(ramSlice(tailStart, ramTotalSamples), atEpochSeconds)
+            hasGap
+        } catch (e: Throwable) {
+            onError(e)
+            true
+        }
+    }
+
+    private fun isRecoverableSpool(file: File): Boolean {
+        if (!file.isFile) return false
+        val rawLen = file.length()
+        return rawLen <= Int.MAX_VALUE.toLong() && (rawLen and 1L.inv()) >= MIN_RECOVER_BYTES.toLong()
+    }
+
+    /**
      * Deletes the recording in [spool] only once [save] has stored its words. If that fails the
      * audio is kept as an unfinished recording; returns what to tell the user, or null.
      */
-    fun discardOnceSaved(spool: RecordingSpool?, atEpochSeconds: Long, save: () -> Unit): String? {
+    fun discardOnceSaved(
+        spool: RecordingSpool?,
+        atEpochSeconds: Long,
+        incomplete: Boolean = false,
+        save: () -> Unit,
+    ): String? {
         try {
             save()
         } catch (e: IOException) {
             val kept = try {
                 spool != null && keepFromSpool(spool, atEpochSeconds) != null
             } catch (_: IOException) {
-                // The spool file itself is still there and is recovered when yawp next starts.
-                return "${e.message}. The audio comes back under Unfinished recordings when yawp restarts"
+                if (spool != null && isRecoverableSpool(spool.pcmFile)) {
+                    val restartPrefix = if (incomplete || spool.writeFailed) "Part of the audio" else "The audio"
+                    // The spool file itself is still there and is recovered when yawp next starts.
+                    return "${e.message}. $restartPrefix comes back under Unfinished recordings when yawp restarts"
+                }
+                return "${e.message}"
             }
-            return if (kept) "${e.message}. Audio kept under Unfinished recordings" else "${e.message}"
+            val partial = incomplete || (spool?.writeFailed == true)
+            val prefix = if (partial) "Earlier audio" else "Audio"
+            return if (kept) "${e.message}. $prefix kept under Unfinished recordings" else "${e.message}"
         }
         spool?.discard()
         return null
@@ -186,9 +319,14 @@ class UnfinishedStore(private val dir: File) {
             val name = if (attempt == 1) "$atEpochSeconds.wav" else "$atEpochSeconds-$attempt.wav"
             val target = File(dir, name)
             if (target.createNewFile()) {
-                FileOutputStream(target).use { out ->
-                    out.write(wavBytes)
-                    out.fd.sync()
+                try {
+                    FileOutputStream(target).use { out ->
+                        out.write(wavBytes)
+                        out.fd.sync()
+                    }
+                } catch (e: Throwable) {
+                    runCatching { target.delete() }
+                    throw e
                 }
                 return target
             }

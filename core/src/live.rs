@@ -135,8 +135,8 @@ pub struct Live {
     open: String,
     /// Open stream when the loaded model is a true streaming model (DECISIONS.md D90).
     stream: Option<OnlineStream>,
-    /// Whether any audible speech arrived during a streaming dictation.
-    streaming_speech: bool,
+    /// Tracks 100 ms energy windows during a streaming dictation (6 of 10 sub-windows).
+    streaming_energy: AudibleWindow,
     /// The user has stopped speaking and waits for the text.
     stopped: bool,
     error: Option<EngineError>,
@@ -162,9 +162,7 @@ impl Live {
     pub fn feed(&mut self, engine: &Engine, detector: &mut PhraseDetector, samples: &[f32]) {
         self.audio.extend_from_slice(samples);
         if engine.is_streaming() {
-            if has_audible_energy(samples) {
-                self.streaming_speech = true;
-            }
+            self.streaming_energy.push(samples);
             if self.error.is_none() {
                 if self.stream.is_none() {
                     self.stream = engine.start_stream();
@@ -240,7 +238,7 @@ impl Live {
     /// Whether the detector heard any speech, whatever was made of it.
     #[must_use]
     pub fn found_speech(&self) -> bool {
-        self.decoded_until > 0 || self.streaming_speech
+        self.decoded_until > 0 || self.streaming_energy.heard()
     }
 
     /// The dictation's audio, so a failed one can be kept and tried again.
@@ -479,6 +477,85 @@ fn quietest(audio: &[f32]) -> usize {
 }
 
 const ENERGY_WINDOW: usize = SAMPLE_RATE as usize / 10;
+const AUDIBLE_SUB_WINDOW: usize = SAMPLE_RATE as usize / 100; // 10 ms
+const WINDOW_SUB_WINDOWS: usize = ENERGY_WINDOW / AUDIBLE_SUB_WINDOW; // 10 = 100 ms
+const MIN_LOUD_SUB_WINDOWS: usize = 6; // 60 ms; a 32 ms click spans at most 5 sub-windows
+const AUDIBLE_FLOOR: f32 = 0.005;
+
+/// Requires a 100 ms sliding window with overall RMS at or above -46 dBFS and
+/// at least 6 of its 10 sub-windows (10 ms each) at or above that floor, so a
+/// 32 ms click cannot latch speech while brief dips inside quiet speech still do.
+#[derive(Debug, Default)]
+struct AudibleWindow {
+    sub_mean_sq: [f64; WINDOW_SUB_WINDOWS],
+    slot: usize,
+    filled: usize,
+    sum_sq: f64,
+    count: usize,
+    heard: bool,
+}
+
+impl AudibleWindow {
+    fn heard(&self) -> bool {
+        self.heard
+    }
+
+    fn push(&mut self, mut samples: &[f32]) {
+        while !self.heard && !samples.is_empty() {
+            let take = (AUDIBLE_SUB_WINDOW - self.count).min(samples.len());
+            let (part, rest) = samples.split_at(take);
+            for &s in part {
+                let s = f64::from(s);
+                self.sum_sq += s * s;
+            }
+            self.count += take;
+            if self.count == AUDIBLE_SUB_WINDOW {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "sub-window is 160 samples, exact in f64"
+                )]
+                let mean_sq = self.sum_sq / AUDIBLE_SUB_WINDOW as f64;
+                self.sub_mean_sq[self.slot] = mean_sq;
+                self.slot = (self.slot + 1) % WINDOW_SUB_WINDOWS;
+                if self.filled < WINDOW_SUB_WINDOWS {
+                    self.filled += 1;
+                }
+                if self.filled == WINDOW_SUB_WINDOWS {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "WINDOW_SUB_WINDOWS is 10, exact in f64"
+                    )]
+                    let window_mean_sq =
+                        self.sub_mean_sq.iter().sum::<f64>() / WINDOW_SUB_WINDOWS as f64;
+                    let loud_subs = self
+                        .sub_mean_sq
+                        .iter()
+                        .filter(|&&m| {
+                            #[expect(
+                                clippy::cast_possible_truncation,
+                                reason = "RMS of audio samples fits in f32"
+                            )]
+                            let rms = m.sqrt() as f32;
+                            rms >= AUDIBLE_FLOOR
+                        })
+                        .count();
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "RMS of audio samples fits in f32"
+                    )]
+                    if window_mean_sq.sqrt() as f32 >= AUDIBLE_FLOOR
+                        && loud_subs >= MIN_LOUD_SUB_WINDOWS
+                    {
+                        self.heard = true;
+                    }
+                }
+                self.sum_sq = 0.0;
+                self.count = 0;
+            }
+            samples = rest;
+        }
+    }
+}
 
 /// Returns `true` when at least one 100 ms window has RMS loudness above a
 /// minimal floor (-46 dBFS), distinguishing quiet speech from digital silence.
@@ -488,10 +565,9 @@ fn has_audible_energy(samples: &[f32]) -> bool {
 
 /// How much of `samples` lies in 100 ms windows louder than that floor.
 fn audible_samples(samples: &[f32]) -> usize {
-    const FLOOR: f32 = 0.005;
     samples
         .chunks(ENERGY_WINDOW)
-        .filter(|window| loudness(window) >= FLOOR)
+        .filter(|window| loudness(window) >= AUDIBLE_FLOOR)
         .map(<[f32]>::len)
         .sum()
 }
@@ -505,7 +581,7 @@ fn loudness(window: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{EngineError, Live, MARGIN, SAMPLE_RATE, has_audible_energy, hear};
+    use super::{AudibleWindow, EngineError, Live, MARGIN, SAMPLE_RATE, has_audible_energy, hear};
 
     const SECOND: usize = SAMPLE_RATE as usize;
 
@@ -819,6 +895,37 @@ mod tests {
     }
 
     #[test]
+    fn streaming_energy_requires_100ms_of_sustained_audible_sound() {
+        let mut short = AudibleWindow::default();
+        // A single 32 ms loud click (512 samples) must not latch on its own.
+        short.push(&[0.5; 512]);
+        assert!(!short.heard());
+
+        // Even a full-scale 32 ms click followed by silence must not latch.
+        let mut loud_click = AudibleWindow::default();
+        loud_click.push(&[1.0; 512]);
+        loud_click.push(&[0.0; 3200]);
+        assert!(!loud_click.heard());
+
+        // 100 ms of sustained audio at the floor split across 32 ms frames latches once complete.
+        let mut speech = AudibleWindow::default();
+        for _ in 0..3 {
+            speech.push(&[0.005; 512]);
+            assert!(!speech.heard());
+        }
+        speech.push(&[0.005; 64]);
+        assert!(speech.heard());
+
+        // Quiet speech with brief dips below the floor still latches (8 of 10 sub-windows loud).
+        let mut dipping = AudibleWindow::default();
+        for i in 0..10 {
+            let amp = if i == 3 || i == 7 { 0.001 } else { 0.01 };
+            dipping.push(&[amp; 160]);
+        }
+        assert!(dipping.heard());
+    }
+
+    #[test]
     fn trailing_quiet_speech_decodes_even_after_earlier_phrase() {
         let sr = SAMPLE_RATE as usize;
         let mut audio = vec![0.0; sr * 3];
@@ -834,7 +941,7 @@ mod tests {
             seam: None,
             open: "First phrase".into(),
             stream: None,
-            streaming_speech: false,
+            streaming_energy: AudibleWindow::default(),
             stopped: false,
             error: None,
         };
@@ -865,7 +972,7 @@ mod tests {
             seam: None,
             open: "First phrase".into(),
             stream: None,
-            streaming_speech: false,
+            streaming_energy: AudibleWindow::default(),
             stopped: false,
             error: None,
         };

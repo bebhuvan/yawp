@@ -265,9 +265,9 @@ impl Settings {
             return Err("model name must be a single folder name without '/' or '..'".into());
         }
         if let Some(lang) = &self.language
-            && lang.trim().is_empty()
+            && (lang.trim().is_empty() || lang.contains('\0'))
         {
-            return Err("language must not be blank".into());
+            return Err("language must not be blank or contain NUL".into());
         }
         let (low, high) = PAUSE_RANGE;
         if !(low..=high).contains(&self.pause_seconds) {
@@ -340,6 +340,14 @@ mod tests {
             assert!(
                 Settings::load(&path).is_err(),
                 "model '{bad}' must be rejected"
+            );
+        }
+        for bad in ["", "  ", "\0", "en\0hi"] {
+            let json = serde_json::json!({ "language": bad }).to_string();
+            fs::write(&path, json)?;
+            assert!(
+                Settings::load(&path).is_err(),
+                "language '{bad:?}' must be rejected"
             );
         }
         fs::remove_file(path)

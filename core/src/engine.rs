@@ -156,6 +156,9 @@ impl Engine {
     /// next dictation uses it without reloading weights. Ignored for offline
     /// recognizers.
     pub fn set_language(&mut self, language: Option<String>) {
+        if language.as_deref().is_some_and(|l| l.contains('\0')) {
+            return;
+        }
         if let Recognizer::Online {
             language: current, ..
         } = &mut self.recognizer
@@ -639,7 +642,7 @@ fn sorted_file_names(dir: &Path) -> Vec<String> {
 fn optional_text(dir: &Path, name: &str) -> Option<String> {
     let text = fs::read_to_string(dir.join(name)).ok()?;
     let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    (!trimmed.is_empty() && !trimmed.contains('\0')).then(|| trimmed.to_owned())
 }
 
 #[cfg(test)]
@@ -655,6 +658,17 @@ mod tests {
 
     fn touch(dir: &Path, name: &str, content: &str) -> io::Result<()> {
         fs::write(dir.join(name), content)
+    }
+
+    #[test]
+    fn optional_text_rejects_nul_bytes() -> io::Result<()> {
+        let dir = temp_dir("nul-lang")?;
+        touch(&dir, "language", "en\0hi\n")?;
+        assert_eq!(optional_text(&dir, "language"), None);
+        touch(&dir, "language", "hi\n")?;
+        assert_eq!(optional_text(&dir, "language").as_deref(), Some("hi"));
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     const TOKENS: &str = "<unk> 0\n▁Bh 1\nuvan 2\nB 3\nh 4\nu 5\nv 6\na 7\nn 8\n: 9\n";
