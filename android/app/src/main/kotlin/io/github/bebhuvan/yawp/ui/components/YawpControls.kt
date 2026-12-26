@@ -338,7 +338,6 @@ fun YawpConfirmDialog(
     onDismiss: () -> Unit,
     destructive: Boolean = false,
     dismissLabel: String = "Cancel",
-    scrolls: Boolean = false,
 ) {
     val colors = LocalYawpColors.current
     AlertDialog(
@@ -360,7 +359,7 @@ fun YawpConfirmDialog(
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
                 color = colors.dim,
-                modifier = if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             )
         },
         confirmButton = {

@@ -412,7 +412,7 @@ private fun YawpRoot(
 
     /** Only after its disclosure was agreed to; the setting is what lets the service look at the screen. */
     fun turnOnFloatingMic() {
-        coordinator.updateSettings { it.copy(floatingCapsule = true) }
+        coordinator.updateSettings { it.copy(floatingCapsule = true, floatingBeforeAgreement = false) }
         if (!isAccessibilityEnabled) onOpenAccessibilitySettings()
     }
 
@@ -465,11 +465,17 @@ private fun YawpRoot(
                         hasMicPermission = hasMicPermission,
                         isImeEnabled = imeStatus.first,
                         isImeSelected = imeStatus.second,
+                        isAccessibilityEnabled = isAccessibilityEnabled,
                         onToggleNote = ::toggleNoteRecording,
                         onRequestMicPermission = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                         onOpenImeSettings = onOpenImeSettings,
                         onShowImePicker = onShowImePicker,
                         onTurnOnFloatingMic = ::turnOnFloatingMic,
+                        onDeclineFloatingMic = {
+                            coordinator.updateSettings { it.copy(floatingBeforeAgreement = false) }
+                        },
+                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onOpenAppDetailsSettings = onOpenAppDetailsSettings,
                         onOpenPages = { navigate(YawpRoute.PAGES) },
                         onOpenPage = { page -> pages.openPage(page, fromHome = true) { navigate(YawpRoute.PAGES) } },
                         onOpenModels = { navigate(YawpRoute.MODELS) },

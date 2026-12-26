@@ -1393,10 +1393,18 @@ for people with disabilities call themselves accessibility tools. yawp helps som
 
 - **`isAccessibilityTool` is gone.** The claim was not true by Google's definition. The cost: apps that hide sensitive
   fields from ordinary accessibility services now hide them from yawp, and there the keyboard is the way to dictate.
+  Press reports say Advanced Protection in Android 17 switches off every service that is not such a tool; we have not
+  seen that ourselves. The keyboard is the way out there too.
+- **A field that yawp cannot see is treated as a password field.** It may be one, hidden from yawp. The words are copied,
+  and neither kept in history nor sent to Auto-clean. The cost: in an app whose fields yawp cannot find, they are lost if
+  they are not pasted.
 - **One consent screen, every time the button is turned on**, also when Android's own switch is already on. It says what
   is read, what is done with it and what is kept, and has "Agree" and "No thanks".
 - **Without that agreement the service looks at nothing.** It used to read which field had the cursor as soon as Android's
   switch was on, even with the floating button off in yawp.
+- **People who had the button on are asked again.** What 1.1.1 told them said less, and nothing at all if Android's switch
+  was on already. So the agreement has a setting of its own, `floating_button_agreed`, and the old `floating_capsule` only
+  makes Home ask. Rejected: taking the old setting for a yes.
 - **Home offers the button beside the keyboard.** Google wants the screen met in ordinary use, not only in settings.
 - **About links to the privacy policy**, which Google also asks for inside the app.
 

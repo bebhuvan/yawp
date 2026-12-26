@@ -19,10 +19,12 @@
 - A model download survives closing yawp or stopping it. What has arrived is kept, and Resume goes on from there.
 - A phone or computer that loses power right after a model has arrived no longer ends up with one that will not open.
 - Android: before the floating button is turned on, yawp says what it reads on your screen and asks you to agree. Until you
-  do, it looks at nothing, even if it is switched on in Android's Accessibility settings.
-- Android: Home offers the floating button beside the keyboard, and About links to the privacy policy.
+  do, it looks at nothing, even if it is switched on in Android's Accessibility settings. **If you use the button already,
+  it is off after this update until you agree on Home.**
+- Android: Home offers the floating button beside the keyboard, and says so if Android's own switch is still off. About
+  links to the privacy policy.
 - Android: yawp no longer calls itself an accessibility tool. A few apps hide sensitive fields from it now; use the yawp
-  keyboard there.
+  keyboard there. What you say with the floating button in a field that yawp cannot see is only copied, not kept.
 
 ## 1.1.1 (2026-12-25)
 

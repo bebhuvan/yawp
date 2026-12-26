@@ -169,7 +169,12 @@ class YawpAccessibilityService :
             coordinator.state.collectLatest { state ->
                 if (mayLook != state.settings.floatingCapsule) {
                     mayLook = state.settings.floatingCapsule
-                    if (mayLook) refreshWindowContext() else stopOwnDictation()
+                    if (mayLook) {
+                        refreshWindowContext()
+                    } else {
+                        forgetWindowContext()
+                        stopOwnDictation()
+                    }
                 }
                 syncOverlayVisibility()
                 updateOverlayPosition(face(state.status))
@@ -207,6 +212,14 @@ class YawpAccessibilityService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
+    }
+
+    private fun forgetWindowContext() {
+        hasEditableFocus = false
+        isPasswordFocused = false
+        isOwnAppForeground = false
+        imeVisible = false
+        imeTopPx = null
     }
 
     private fun refreshWindowContext() {
@@ -472,10 +485,13 @@ class YawpAccessibilityService :
         capsuleDoneMode.value = false
         // The field that has the cursor now is the only one these words may be typed into.
         val targetField = focusedNode()?.let(::identityOf)
+        // An app can hide a password field from yawp altogether, so what cannot be seen is treated as one.
+        val private = targetField == null
         startMicForeground()
 
         val token = coordinator.startDictation(
             isNote = false,
+            private = private,
             callbacks = object : RecordingCallbacks {
                 override fun onLivePreview(token: Long, previewText: String) = Unit
 
@@ -484,8 +500,9 @@ class YawpAccessibilityService :
                     ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
-                    if (lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) {
-                        // Nothing left to type or show with; the clipboard is the last resort.
+                    if (!mayLook || lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) {
+                        // Nothing left to type or show with, or no longer allowed to look for the field; the
+                        // clipboard is the last resort.
                         if (!outcome.keptInHistory && outcome.typingText.isNotEmpty()) {
                             copyToClipboard(outcome.typingText, sensitive = true)
                         }
@@ -596,7 +613,7 @@ class YawpAccessibilityService :
         }
         // The cursor may have moved to another chat or app since the words were said.
         if (node == null || !node.isEditable || !sameField(targetField, identityOf(node))) {
-            copyToClipboard(text, sensitive = false)
+            copyToClipboard(text, sensitive = targetField == null)
             return InjectionResult.COPIED_ONLY
         }
 

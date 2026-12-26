@@ -75,8 +75,12 @@ data class Settings(
     val autoStartListening: Boolean = true,
     @SerialName("auto_return_keyboard")
     val autoReturnKeyboard: Boolean = true,
-    @SerialName("floating_capsule")
+    /** On only since its disclosure was agreed to, which `floating_capsule` did not ask for (DECISIONS.md D88). */
+    @SerialName("floating_button_agreed")
     val floatingCapsule: Boolean = false,
+    /** On in 1.1.1 or before: Home asks about it again, until there is an answer. */
+    @SerialName("floating_capsule")
+    val floatingBeforeAgreement: Boolean = false,
     @SerialName("pages_tree_uri")
     val pagesTreeUri: String? = null,
     val transform: TransformConfig = TransformConfig(),

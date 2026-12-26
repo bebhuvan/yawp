@@ -95,7 +95,8 @@ of each page you want to keep into another app: the export leaves pages out.
   Auto-clean is on.
 - The yawp keyboard types dictations into password fields, and into fields that ask keyboards not to learn
   (private browsing), and keeps them nowhere: not in history, not as audio, not sent to Auto-clean.
-- The floating mic refuses password fields, but Android does not tell it which fields are private
+- The floating mic refuses password fields. When an app hides the field from it, it only copies the words and
+  keeps and sends nothing. But Android does not tell it which fields are private
   browsing. What you say there is treated like any other dictation: kept in history, and sent to
   Auto-clean if that is on. Use the yawp keyboard there instead.
 - The provider's API key is stored as plain text in `settings.json` in the app's private storage,

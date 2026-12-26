@@ -21,7 +21,7 @@
 <main>
 <section>
 <h1>Privacy Policy</h1>
-<p><strong>Effective date:</strong> December 25, 2026</p>
+<p><strong>Effective date:</strong> December 26, 2026</p>
 <p>yawp is a local, on-device voice typing and voice note application. We do not operate servers that collect your speech, transcripts, usage analytics, or personal data.</p>
 
 <h2>Speech and Audio</h2>
@@ -31,6 +31,7 @@
 <h2>History, Notes, and Private Fields</h2>
 <p>Dictation history, Pages, and settings are stored only on your device in private app storage (or, for Pages, in a folder you explicitly choose). You can choose how long to keep history—including keeping nothing—and delete all history at any time from Settings.</p>
 <p>When you dictate with the yawp keyboard into password fields or fields that request no personalized learning (such as private browsing), yawp types the words and keeps them nowhere: not in history, not as audio, and never sent to Auto-clean.</p>
+<p>The floating button on Android cannot recognise private browsing. What you dictate with it there is treated like any other dictation: kept in history, and sent to Auto-clean if you turned that on. Use the yawp keyboard there instead.</p>
 
 <h2>Network Usage</h2>
 <p>yawp uses the internet only in two user-initiated situations:</p>
@@ -41,7 +42,8 @@
 
 <h2>Accessibility Service Disclosure (Android)</h2>
 <p>On Android, yawp offers an optional <em>Floating Mic</em> feature powered by Android's <code>AccessibilityService</code> API. This service exists solely to enable voice text input across apps by showing a floating voice-input button above the keyboard and inserting your dictated words at the cursor in the focused text field.</p>
-<p>It reads which app and text field you are in, whether a keyboard is showing, and the text already in that field, so that your words go in at the cursor. To find that field, it may look through the page around it on your screen. It reads none of this until you have agreed to it inside yawp. It never stores, logs, or transmits anything from your screen, and explicitly refuses to operate in password fields. All speech recognition runs locally on your device. Enabling the Floating Mic is optional and can be turned off at any time in yawp's Settings or in Android's Accessibility settings.</p>
+<p>It reads which app and text field you are in, whether a keyboard is showing, and the text already in that field, so that your words go in at the cursor. To find that field, it may look through the page around it on your screen. It reads none of this until you have agreed to it inside yawp. It never stores, logs, or transmits anything from your screen, and refuses to operate in password fields. If an app hides the field you are in from yawp, it is treated like a password field: your words are only copied, not kept or sent.</p>
+<p>If yawp cannot type into a field, it copies your words to the clipboard so that you can paste them. Where it pastes them itself, it puts back what you had copied before, if Android lets it read that. All speech recognition runs locally on your device. Enabling the Floating Mic is optional and can be turned off at any time in yawp's Settings or in Android's Accessibility settings.</p>
 
 <h2>No Tracking or Third-Party SDKs</h2>
 <p>yawp contains no advertisements, no analytics SDKs, no crash-reporting telemetry, and no user accounts.</p>
