@@ -26,16 +26,24 @@ const ALIKE: f64 = 0.64;
 const MOST_CELLS: usize = 300_000;
 
 /// Words that are never offered, on either side: replacing them everywhere would
-/// spoil ordinary sentences.
-const COMMON: &str = "a about after all also always am an and any are as at back be because been \
-    before being but by can could day did do does down each even every few first for from get go \
-    going good got had has have he hello her here hers hi him his how i if in into is it its just \
-    know last let like little look made make many may me mean might mine more most much must my \
-    need new next no not now of off ok okay old on once one only or other our ours out over own \
-    people please put really right said same say see she should so some still such sure take than \
-    thank thanks that the their theirs them then there these they thing think this those though \
-    through time to today too two under up us use used very want was way we well were what when \
-    where which while who whom whose why will with work would yes yet you your yours";
+/// spoil ordinary sentences. Kept strictly sorted for `binary_search`.
+const COMMON: &[&str] = &[
+    "a", "about", "after", "all", "also", "always", "am", "an", "and", "any", "are", "as", "at",
+    "back", "be", "because", "been", "before", "being", "but", "by", "can", "could", "day", "did",
+    "do", "does", "down", "each", "even", "every", "few", "first", "for", "from", "get", "go",
+    "going", "good", "got", "had", "has", "have", "he", "hello", "her", "here", "hers", "hi",
+    "him", "his", "how", "i", "if", "in", "into", "is", "it", "its", "just", "know", "last", "let",
+    "like", "little", "look", "made", "make", "many", "may", "me", "mean", "might", "mine", "more",
+    "most", "much", "must", "my", "need", "new", "next", "no", "not", "now", "of", "off", "ok",
+    "okay", "old", "on", "once", "one", "only", "or", "other", "our", "ours", "out", "over", "own",
+    "people", "please", "put", "really", "right", "said", "same", "say", "see", "she", "should",
+    "so", "some", "still", "such", "sure", "take", "than", "thank", "thanks", "that", "the",
+    "their", "theirs", "them", "then", "there", "these", "they", "thing", "think", "this", "those",
+    "though", "through", "time", "to", "today", "too", "two", "under", "up", "us", "use", "used",
+    "very", "want", "was", "way", "we", "well", "were", "what", "when", "where", "which", "while",
+    "who", "whom", "whose", "why", "will", "with", "work", "would", "yes", "yet", "you", "your",
+    "yours",
+];
 
 /// The names and terms the user has corrected in `passage`, which now reads `now`,
 /// in reading order.
@@ -179,7 +187,7 @@ fn possessive(word: &str) -> Option<&str> {
 
 /// Whether `word`, in lowercase, is too ordinary to be taken for a name.
 pub(crate) fn is_common(word: &str) -> bool {
-    COMMON.split_whitespace().any(|common| common == word)
+    COMMON.binary_search(&word).is_ok()
 }
 
 /// Jaro-Winkler similarity, 0 to 1: shared letters in nearly the same order, with more
@@ -299,6 +307,11 @@ mod tests {
         ] {
             assert_eq!(found(spoken, now), [], "{spoken} -> {now}");
         }
+    }
+
+    #[test]
+    fn common_list_is_sorted_for_binary_search() {
+        assert!(super::COMMON.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]

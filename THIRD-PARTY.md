@@ -8,6 +8,7 @@ yawp itself is MIT (see [LICENSE](LICENSE)). It would not exist without these.
 | --- | --- | --- |
 | [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) and [v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) | NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| [Nemotron 3.5 ASR Streaming 0.6B](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) | NVIDIA | [OpenMDW-1.1](https://openmdw.ai/license/1-1/) |
 | [Silero VAD](https://github.com/snakers4/silero-vad) | Silero Team | MIT |
 
 yawp uses the sherpa-onnx project's conversions of these models to the ONNX format, with 8-bit numbers.

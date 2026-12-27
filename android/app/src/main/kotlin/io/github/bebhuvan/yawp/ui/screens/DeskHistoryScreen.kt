@@ -75,6 +75,7 @@ import io.github.bebhuvan.yawp.data.PageEntry
 import io.github.bebhuvan.yawp.data.UnfinishedRecording
 import io.github.bebhuvan.yawp.engine.EngineStatus
 import io.github.bebhuvan.yawp.engine.YawpUiState
+import io.github.bebhuvan.yawp.ui.components.FloatingMicConsent
 import io.github.bebhuvan.yawp.ui.components.SpeakAction
 import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpConfirmDialog
@@ -151,10 +152,15 @@ fun DeskHistoryScreen(
     hasMicPermission: Boolean,
     isImeEnabled: Boolean,
     isImeSelected: Boolean,
+    isAccessibilityEnabled: Boolean,
     onToggleNote: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
+    onTurnOnFloatingMic: () -> Unit,
+    onDeclineFloatingMic: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenAppDetailsSettings: () -> Unit,
     onOpenPages: () -> Unit,
     onOpenPage: (PageEntry) -> Unit,
     onOpenModels: () -> Unit,
@@ -175,6 +181,7 @@ fun DeskHistoryScreen(
     var starredOnly by rememberSaveable { mutableStateOf(false) }
     var visibleLimit by rememberSaveable { mutableIntStateOf(PAGE_SIZE) }
     var exportDialogOpen by remember { mutableStateOf(false) }
+    var floatingMicAsked by rememberSaveable { mutableStateOf(false) }
     // The keyboard comes up for a search just opened, not for one come back to.
     var searchJustOpened by remember { mutableStateOf(false) }
 
@@ -243,6 +250,19 @@ fun DeskHistoryScreen(
             listState.requestScrollToItem(0)
         }
         onDispose {}
+    }
+
+    if (floatingMicAsked) {
+        FloatingMicConsent(
+            onAgree = {
+                floatingMicAsked = false
+                onTurnOnFloatingMic()
+            },
+            onDecline = {
+                floatingMicAsked = false
+                onDeclineFloatingMic()
+            },
+        )
     }
 
     Column(
@@ -320,7 +340,7 @@ fun DeskHistoryScreen(
                     .fillMaxSize(),
             ) {
                 if (showDesk) {
-                    val notice = deskNotice(state, hasMicPermission, isImeEnabled)
+                    val notice = deskNotice(state, hasMicPermission, isImeEnabled, isAccessibilityEnabled)
                     if (firstRun) {
                         item(key = "first_run") {
                             FirstRunWords(needsModel = noModel, onOpenModels = onOpenModels)
@@ -335,9 +355,25 @@ fun DeskHistoryScreen(
                                         DeskNotice.NO_MODEL, DeskNotice.MODEL_TROUBLE -> onOpenModels
                                         DeskNotice.NO_MICROPHONE -> onRequestMicPermission
                                         DeskNotice.NO_KEYBOARD -> onOpenImeSettings
+                                        DeskNotice.BUTTON_ASKS_AGAIN -> ({ floatingMicAsked = true })
+                                        DeskNotice.BUTTON_NEEDS_ACCESS -> onOpenAccessibilitySettings
                                         DeskNotice.LISTENING_ELSEWHERE -> onToggleNote
                                     },
                                 )
+                                if (notice == DeskNotice.NO_KEYBOARD) {
+                                    YawpTextButton(
+                                        text = "Floating button",
+                                        onClick = { floatingMicAsked = true },
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                                if (notice == DeskNotice.BUTTON_NEEDS_ACCESS) {
+                                    YawpTextButton(
+                                        text = "Greyed out there?",
+                                        onClick = onOpenAppDetailsSettings,
+                                        fontSize = 15.sp,
+                                    )
+                                }
                             }
                         }
                     }
@@ -621,8 +657,20 @@ internal enum class DeskNotice(val title: String, val body: String, val action: 
     ),
     NO_KEYBOARD(
         "Talk in every app",
-        "Turn on the yawp keyboard and it types what you say, wherever you are writing.",
+        "Turn on the yawp keyboard and it types what you say, wherever you are writing. Or keep your own keyboard, " +
+            "with a small yawp button floating over it.",
         "Keyboard settings",
+    ),
+    BUTTON_ASKS_AGAIN(
+        "The floating button needs your OK",
+        "It is off until you have read what it sees on your screen, and agreed.",
+        "Read it",
+    ),
+    BUTTON_NEEDS_ACCESS(
+        "One more step",
+        "Turn on “yawp Floating Mic” in Android's Accessibility settings, and the floating button is ready. If it is " +
+            "greyed out, open App info, ⋮, Allow restricted settings. Changed your mind? Turn it off in yawp's Settings.",
+        "Open settings",
     ),
     LISTENING_ELSEWHERE(
         "Listening",
@@ -639,13 +687,20 @@ internal fun noticeBody(notice: DeskNotice, status: EngineStatus): String =
         notice.body
     }
 
-internal fun deskNotice(state: YawpUiState, hasMicPermission: Boolean, isImeEnabled: Boolean): DeskNotice? {
+internal fun deskNotice(
+    state: YawpUiState,
+    hasMicPermission: Boolean,
+    isImeEnabled: Boolean,
+    isAccessibilityEnabled: Boolean,
+): DeskNotice? {
     val status = state.status
     return when {
         status is EngineStatus.Recording && !state.recordingIsNote -> DeskNotice.LISTENING_ELSEWHERE
         status is EngineStatus.Unavailable -> if (hasAnyModel(state)) DeskNotice.MODEL_TROUBLE else DeskNotice.NO_MODEL
         else -> when {
             !hasMicPermission -> DeskNotice.NO_MICROPHONE
+            state.settings.floatingCapsule && !isAccessibilityEnabled -> DeskNotice.BUTTON_NEEDS_ACCESS
+            !state.settings.floatingCapsule && state.settings.floatingBeforeAgreement -> DeskNotice.BUTTON_ASKS_AGAIN
             // The floating button types everywhere too, so then the keyboard is not missing.
             // It waits until there is something to show for it: first run asks for one thing only.
             !isImeEnabled && !state.settings.floatingCapsule && state.history.isNotEmpty() -> DeskNotice.NO_KEYBOARD

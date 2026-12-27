@@ -40,6 +40,7 @@ pub struct Spool {
     at: i64,
     file: File,
     pending: Vec<u8>,
+    write_failed: bool,
 }
 
 impl Spool {
@@ -68,6 +69,7 @@ impl Spool {
                         at,
                         file,
                         pending: Vec::with_capacity(SPOOL_FLUSH_BYTES),
+                        write_failed: false,
                     });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -86,7 +88,10 @@ impl Spool {
             self.pending.extend_from_slice(&pcm16(sample).to_le_bytes());
         }
         if self.pending.len() >= SPOOL_FLUSH_BYTES {
-            self.file.write_all(&self.pending)?;
+            if let Err(e) = self.file.write_all(&self.pending) {
+                self.write_failed = true;
+                return Err(e);
+            }
             self.pending.clear();
         }
         Ok(())
@@ -98,8 +103,16 @@ impl Spool {
     /// # Errors
     /// When the last seconds cannot be written; what was written before stays.
     pub fn leave(mut self) -> io::Result<()> {
-        self.file.write_all(&self.pending)?;
+        if !self.write_failed {
+            self.file.write_all(&self.pending)?;
+        }
         self.file.sync_all()
+    }
+
+    /// Closes the file handle without deleting the `.pcm` file, so a failed
+    /// spool can stay on disk until the dictation finishes and discards it.
+    pub fn close_without_deleting(self) -> PathBuf {
+        self.path
     }
 
     /// Turns the recording into a WAV file now; `None` when it is too short to
@@ -260,6 +273,13 @@ pub fn list(dir: &Path) -> io::Result<Vec<Unfinished>> {
     Ok(found)
 }
 
+/// Whether a spool file on disk holds enough audio (>= 0.5 s) to recover later.
+#[must_use]
+pub fn is_recoverable(path: &Path) -> bool {
+    fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && (meta.len() & !1) >= MIN_RECOVER_BYTES as u64)
+}
+
 /// Deletes a kept recording; one already gone is fine.
 ///
 /// # Errors
@@ -405,6 +425,20 @@ mod tests {
         );
         assert!(!tiny_pcm.exists(), "too-short spool should be discarded");
         assert!(dir.join("300.wav").is_file(), "valid spool recovered");
+        fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn closed_spool_keeps_file_until_removed() -> io::Result<()> {
+        let dir = dir("closed");
+        let _ = fs::remove_dir_all(&dir);
+        let mut spool = Spool::start(&dir, 400)?;
+        spool.append(&vec![0.1f32; 40_000])?;
+        let path = spool.close_without_deleting();
+        assert!(path.is_file());
+        remove(&path)?;
+        assert!(!path.exists());
+        assert_eq!(recover_spools(&dir)?, 0);
         fs::remove_dir_all(dir)
     }
 }

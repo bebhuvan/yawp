@@ -3,7 +3,7 @@
 # A model is one archive, or several rows with the same name: one per file. Addresses that name
 # a commit are preferred, because release archives have been replaced in place (DECISIONS.md D65).
 # kind: "build" (engine library), "dataset" (benchmark audio), "vad" (phrase detector),
-# or "parakeet" (a speech model the engine loads).
+# "parakeet" (offline transducer), or "nemotron" (cache-aware streaming transducer).
 # name	kind	sha256	bytes	url
 sherpa-onnx-lib	build	f927e695d29b8c7ea3fda97eed215204b210fd57f9faf990a93377bac098ad57	24301893	https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-v2.0.3-linux-x64-static-lib.tar.bz2
 parakeet-v2	parakeet	92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b	652282309	https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8/resolve/84b478d541cdbf0c296a7ab5f1e20a6f8f998114/encoder.int8.onnx
@@ -16,6 +16,11 @@ parakeet-v3	parakeet	0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f03093
 parakeet-v3	parakeet	cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98	6355277	https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/joiner.int8.onnx
 parakeet-v3	parakeet	d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d	93939	https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/tokens.txt
 parakeet-v3	parakeet	701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119	4905	https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/README.md
+nemotron-3.5	nemotron	012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68	657601403	https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/encoder.int8.onnx
+nemotron-3.5	nemotron	19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0	14978075	https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/decoder.int8.onnx
+nemotron-3.5	nemotron	4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce	9504438	https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/joiner.int8.onnx
+nemotron-3.5	nemotron	729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a	131440	https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/tokens.txt
+nemotron-3.5	nemotron	4cec75ccd38f289f3bd39055bd7033bfcbaa145d38b85b31e3943b8f03ae86f1	214	https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/README.md
 librispeech-test-clean	dataset	39fde525e59672dc6d1551919b1478f724438a95aa55f874b576be21967e6c23	346663984	https://www.openslr.org/resources/12/test-clean.tar.gz
 silero-vad	vad	9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6	643854	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 parakeet-110m	parakeet	f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b	108035095	https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2

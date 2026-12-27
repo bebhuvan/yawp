@@ -96,6 +96,74 @@ object TextProcessor {
     }
 
     /**
+     * Precompiled word/phrase replacement rules indexed by their first folded token and sorted
+     * longest-first per bucket, matching `core/src/text.rs::Replacements`.
+     */
+    class CompiledReplacements private constructor(
+        private val byFirst: Map<String, List<Pair<List<String>, String>>>,
+    ) {
+        val isEmpty: Boolean get() = byFirst.isEmpty()
+
+        fun apply(text: String): String {
+            val words = splitWhitespace(text)
+            if (words.isEmpty()) return ""
+            if (byFirst.isEmpty()) return words.joinToString(" ")
+
+            val foldedWords = Array(words.size) { fold(words[it]) }
+            val out = ArrayList<String>(words.size)
+            var i = 0
+            while (i < words.size) {
+                val bucket = byFirst[foldedWords[i]]
+                val match = bucket?.firstOrNull { (fromTokens, _) ->
+                    words.size - i >= fromTokens.size &&
+                        fromTokens.indices.all { offset -> fromTokens[offset] == foldedWords[i + offset] }
+                }
+                if (match != null) {
+                    val (fromTokens, replacement) = match
+                    val first = words[i]
+                    val last = words[i + fromTokens.size - 1]
+                    val before = leadingEdge(first)
+                    val after = trailingEdge(last)
+                    if (replacement.isNotEmpty()) {
+                        out.add("$before$replacement$after")
+                    }
+                    i += fromTokens.size
+                } else {
+                    out.add(words[i])
+                    i += 1
+                }
+            }
+            return out.joinToString(" ")
+        }
+
+        fun applyMultiline(text: String): String {
+            if (byFirst.isEmpty()) return text
+            return text.split('\n').joinToString("\n") { line -> apply(line) }
+        }
+
+        companion object {
+            val EMPTY = CompiledReplacements(emptyMap())
+
+            fun compile(rules: List<WordReplacement>): CompiledReplacements {
+                if (rules.isEmpty()) return EMPTY
+                val grouped = HashMap<String, ArrayList<Pair<List<String>, String>>>()
+                for (rule in rules) {
+                    val tokens = splitWhitespace(rule.from).map(::fold)
+                    if (tokens.isEmpty() || tokens.any { it.isEmpty() }) continue
+                    grouped.getOrPut(tokens[0]) { ArrayList() }.add(tokens to rule.to.trim())
+                }
+                if (grouped.isEmpty()) return EMPTY
+                for (bucket in grouped.values) {
+                    bucket.sortByDescending { (tokens, _) -> tokens.size }
+                }
+                return CompiledReplacements(grouped)
+            }
+        }
+    }
+
+    private val FILLER_COMPILED = CompiledReplacements.compile(FILLER_RULES)
+
+    /**
      * Runs spoken commands, optional filler stripping, line-preserving word replacements and, with
      * [names], the vocabulary by sound, in the same order as `linux/src/service.rs::tidy_text`.
      */
@@ -105,19 +173,27 @@ object TextProcessor {
         spokenCommands: Boolean,
         dropFillers: Boolean,
         names: SoundAlike? = null,
+    ): String = tidyText(
+        raw = raw,
+        compiledRules = CompiledReplacements.compile(rules),
+        spokenCommands = spokenCommands,
+        dropFillers = dropFillers,
+        names = names,
+    )
+
+    fun tidyText(
+        raw: String,
+        compiledRules: CompiledReplacements,
+        spokenCommands: Boolean,
+        dropFillers: Boolean,
+        names: SoundAlike? = null,
     ): String {
         val afterCommands = when {
             spokenCommands -> applySpokenCommands(raw, dropFillers)
-            dropFillers -> replaceWords(raw, FILLER_RULES)
+            dropFillers -> FILLER_COMPILED.apply(raw)
             else -> raw
         }
-        val replaced = if (rules.isEmpty()) {
-            afterCommands
-        } else {
-            afterCommands
-                .split('\n')
-                .joinToString("\n") { line -> replaceWords(line, rules) }
-        }
+        val replaced = compiledRules.applyMultiline(afterCommands)
         return names?.apply(replaced) ?: replaced
     }
 
@@ -126,46 +202,8 @@ object TextProcessor {
      * punctuation. Longest phrases win; an empty replacement removes the matched
      * words along with their edge punctuation.
      */
-    fun replaceWords(text: String, rules: List<WordReplacement>): String {
-        val words = splitWhitespace(text)
-        if (words.isEmpty()) return ""
-
-        val parsedRules = rules
-            .map { rule ->
-                val tokens = splitWhitespace(rule.from).map(::fold)
-                tokens to rule.to.trim()
-            }
-            .filter { (tokens, _) -> tokens.isNotEmpty() && tokens.all { it.isNotEmpty() } }
-            .sortedByDescending { (tokens, _) -> tokens.size }
-
-        if (parsedRules.isEmpty()) {
-            return words.joinToString(" ")
-        }
-
-        val out = ArrayList<String>(words.size)
-        var i = 0
-        while (i < words.size) {
-            val match = parsedRules.firstOrNull { (fromTokens, _) ->
-                words.size - i >= fromTokens.size &&
-                    fromTokens.indices.all { offset -> fromTokens[offset] == fold(words[i + offset]) }
-            }
-            if (match != null) {
-                val (fromTokens, replacement) = match
-                val first = words[i]
-                val last = words[i + fromTokens.size - 1]
-                val before = leadingEdge(first)
-                val after = trailingEdge(last)
-                if (replacement.isNotEmpty()) {
-                    out.add("$before$replacement$after")
-                }
-                i += fromTokens.size
-            } else {
-                out.add(words[i])
-                i += 1
-            }
-        }
-        return out.joinToString(" ")
-    }
+    fun replaceWords(text: String, rules: List<WordReplacement>): String =
+        CompiledReplacements.compile(rules).apply(text)
 
     private fun trimTrailingBreaks(tokens: MutableList<String>) {
         while (tokens.isNotEmpty() && (tokens.last() == "\n" || tokens.last() == "\n\n")) {
@@ -264,8 +302,14 @@ object TextProcessor {
         return i
     }
 
+    /**
+     * Matches Rust's `char::is_alphanumeric()` plus Indic virama/nukta/ZWJ/ZWNJ:
+     * Java's `isAlphabetic` includes Unicode `Other_Alphabetic` combining marks
+     * such as Devanagari and Thai vowel signs, anusvara, candrabindu, and visarga,
+     * while excluding `U+FE0F`, `U+0301`, danda (`।`, `॥`), and punctuation.
+     */
     private fun isEdgeCodePoint(cp: Int): Boolean =
-        !Character.isLetterOrDigit(cp) && !isIndicWordMark(cp)
+        !Character.isAlphabetic(cp) && !Character.isLetterOrDigit(cp) && !isIndicWordMark(cp)
 
     /**
      * Keeps Indic virama/halant, nukta, and ZWJ/ZWNJ as word-internal marks

@@ -32,22 +32,32 @@ data class DictationSpeed(
 /** The last [KEEP] timings, kept on this phone so speed is measured, not guessed (D46). */
 class SpeedLog(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true }
+    private var cached: List<DictationSpeed>? = null
 
     @Synchronized
-    fun add(speed: DictationSpeed) {
-        val lines = (read() + speed).takeLast(KEEP).joinToString("") {
+    fun add(speed: DictationSpeed): List<DictationSpeed> {
+        val existing = cached ?: read()
+        val updated = (existing + speed).takeLast(KEEP)
+        val lines = updated.joinToString("") {
             json.encodeToString(DictationSpeed.serializer(), it) + "\n"
         }
         AtomicFileOps.replaceAtomically(file, lines.toByteArray(Charsets.UTF_8))
+        cached = updated
+        return updated
     }
 
     @Synchronized
     fun read(): List<DictationSpeed> {
-        if (!file.isFile) return emptyList()
+        if (!file.isFile) {
+            cached = emptyList()
+            return emptyList()
+        }
         // Timings are only a measurement: a damaged line is dropped, not repaired.
-        return file.readLines().mapNotNull { line ->
+        val parsed = file.readLines().mapNotNull { line ->
             runCatching { json.decodeFromString(DictationSpeed.serializer(), line) }.getOrNull()
         }
+        cached = parsed
+        return parsed
     }
 
     companion object {

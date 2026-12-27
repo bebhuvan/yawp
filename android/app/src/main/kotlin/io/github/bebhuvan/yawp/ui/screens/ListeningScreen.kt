@@ -75,7 +75,7 @@ private fun clock(seconds: Long) = "%d:%02d".format(seconds / 60, seconds % 60)
 fun ListeningScreen(
     writing: Boolean,
     livePreview: String,
-    level: Float,
+    level: () -> Float,
     onDone: () -> Unit,
     onDiscard: () -> Unit,
     startedAtElapsedMs: Long? = null,

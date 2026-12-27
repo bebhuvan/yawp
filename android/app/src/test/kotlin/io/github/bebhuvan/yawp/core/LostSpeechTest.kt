@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -62,5 +63,34 @@ class LostSpeechTest {
         var decoded = 0
         assertEquals("", LivePhrasePlanner.hear(sound(30)) { decoded += it.size; "" })
         assertTrue(decoded <= 5 * 30 * second)
+    }
+
+    @Test
+    fun streamingEnergyRequires100MsOfSustainedAudibleSound() {
+        val short = LivePhrasePlanner.AudibleWindow()
+        short.push(FloatArray(512) { 0.5f })
+        assertFalse(short.heard)
+
+        // Even a full-scale 32 ms click followed by silence must not latch.
+        val loudClick = LivePhrasePlanner.AudibleWindow()
+        loudClick.push(FloatArray(512) { 1.0f })
+        loudClick.push(FloatArray(3200) { 0f })
+        assertFalse(loudClick.heard)
+
+        val speech = LivePhrasePlanner.AudibleWindow()
+        repeat(3) {
+            speech.push(FloatArray(512) { 0.005f })
+            assertFalse(speech.heard)
+        }
+        speech.push(FloatArray(64) { 0.005f })
+        assertTrue(speech.heard)
+
+        // Quiet speech with brief dips below the floor still latches (8 of 10 sub-windows loud).
+        val dipping = LivePhrasePlanner.AudibleWindow()
+        for (i in 0 until 10) {
+            val amp = if (i == 3 || i == 7) 0.001f else 0.01f
+            dipping.push(FloatArray(160) { amp })
+        }
+        assertTrue(dipping.heard)
     }
 }

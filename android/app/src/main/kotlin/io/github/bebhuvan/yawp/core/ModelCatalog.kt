@@ -16,6 +16,12 @@ data class CuratedModel(
     val english: Boolean = true,
 )
 
+/** One language choice for `nemotron-3.5`. Every [code] is a verified key in `encoder.int8.onnx`'s `prompt_dictionary`. */
+data class StreamingLanguage(
+    val code: String,
+    val label: String,
+)
+
 /** One download: an archive holding a whole model, or a single file of one. */
 data class PinnedFile(
     val sha256: String,
@@ -43,6 +49,7 @@ data class CustomModel(
 
 enum class ModelFamily {
     NEMO_TRANSDUCER,
+    NEMOTRON,
     NEMO_CTC,
     CANARY,
     COHERE_TRANSCRIBE,
@@ -54,6 +61,7 @@ enum class ModelFamily {
     companion object {
         fun parse(kind: String): ModelFamily? = when (kind.trim()) {
             "parakeet", "nemo_transducer" -> NEMO_TRANSDUCER
+            "nemotron", "nemo_streaming", "online_nemo_transducer" -> NEMOTRON
             "nemo_ctc" -> NEMO_CTC
             "canary", "nemo_canary" -> CANARY
             "cohere", "cohere_transcribe" -> COHERE_TRANSCRIBE
@@ -79,6 +87,17 @@ sealed interface ResolvedModelSpec {
         override val threads: Int,
     ) : ResolvedModelSpec {
         override val family: ModelFamily = ModelFamily.NEMO_TRANSDUCER
+    }
+
+    data class OnlineTransducer(
+        val encoder: String,
+        val decoder: String,
+        val joiner: String,
+        val language: String,
+        override val tokensPath: String,
+        override val threads: Int,
+    ) : ResolvedModelSpec {
+        override val family: ModelFamily = ModelFamily.NEMOTRON
     }
 
     data class NemoCtc(
@@ -186,7 +205,164 @@ object ModelCatalog {
             summary = "25 European languages, detected automatically",
             english = false,
         ),
+        CuratedModel(
+            name = "nemotron-3.5",
+            title = "Nemotron Streaming",
+            summary = "40 languages including Hindi · live streaming, near-instant stop",
+            english = false,
+        ),
     )
+
+    val STREAMING_LANGUAGES: List<StreamingLanguage> = listOf(
+        StreamingLanguage("auto", "Detect automatically"),
+        StreamingLanguage("ar", "Arabic"),
+        StreamingLanguage("bn-IN", "Bengali"),
+        StreamingLanguage("bg", "Bulgarian"),
+        StreamingLanguage("zh-CN", "Chinese (Simplified)"),
+        StreamingLanguage("zh-TW", "Chinese (Traditional)"),
+        StreamingLanguage("hr", "Croatian"),
+        StreamingLanguage("cs", "Czech"),
+        StreamingLanguage("da", "Danish"),
+        StreamingLanguage("nl", "Dutch"),
+        StreamingLanguage("en", "English"),
+        StreamingLanguage("et", "Estonian"),
+        StreamingLanguage("fi", "Finnish"),
+        StreamingLanguage("fr", "French"),
+        StreamingLanguage("de", "German"),
+        StreamingLanguage("el", "Greek"),
+        StreamingLanguage("gu-IN", "Gujarati"),
+        StreamingLanguage("he-IL", "Hebrew"),
+        StreamingLanguage("hi", "Hindi"),
+        StreamingLanguage("hu", "Hungarian"),
+        StreamingLanguage("id-ID", "Indonesian"),
+        StreamingLanguage("it", "Italian"),
+        StreamingLanguage("ja-JP", "Japanese"),
+        StreamingLanguage("kn-IN", "Kannada"),
+        StreamingLanguage("ko", "Korean"),
+        StreamingLanguage("lv", "Latvian"),
+        StreamingLanguage("lt", "Lithuanian"),
+        StreamingLanguage("ms-MY", "Malay"),
+        StreamingLanguage("ml-IN", "Malayalam"),
+        StreamingLanguage("mr-IN", "Marathi"),
+        StreamingLanguage("ne-NP", "Nepali"),
+        StreamingLanguage("no", "Norwegian"),
+        StreamingLanguage("fa-IR", "Persian"),
+        StreamingLanguage("pl", "Polish"),
+        StreamingLanguage("pt", "Portuguese"),
+        StreamingLanguage("pt-BR", "Portuguese (Brazil)"),
+        StreamingLanguage("ro", "Romanian"),
+        StreamingLanguage("ru", "Russian"),
+        StreamingLanguage("sk", "Slovak"),
+        StreamingLanguage("sl", "Slovenian"),
+        StreamingLanguage("es", "Spanish"),
+        StreamingLanguage("sv", "Swedish"),
+        StreamingLanguage("ta-IN", "Tamil"),
+        StreamingLanguage("te-IN", "Telugu"),
+        StreamingLanguage("th-TH", "Thai"),
+        StreamingLanguage("tr", "Turkish"),
+        StreamingLanguage("uk", "Ukrainian"),
+        StreamingLanguage("ur-PK", "Urdu"),
+        StreamingLanguage("vi-VN", "Vietnamese"),
+    )
+
+    fun supportsLanguageChoice(modelName: String): Boolean = modelName == "nemotron-3.5"
+
+    fun languageLabel(code: String): String =
+        STREAMING_LANGUAGES.firstOrNull { it.code == code }?.label ?: code
+
+    /**
+     * Maps a BCP-47 or POSIX locale tag (such as `en-IN`, `hi-IN`, `zh-Hant-TW`, `pt_BR`)
+     * to a code in [STREAMING_LANGUAGES], falling back to `"auto"`.
+     */
+    fun defaultLanguageForLocale(localeTag: String): String {
+        val stripped = localeTag.trim().substringBefore('.').substringBefore('@')
+        if (stripped.isEmpty() || stripped.equals("c", ignoreCase = true) || stripped.equals("posix", ignoreCase = true)) {
+            return "auto"
+        }
+        val parts = stripped.split('_', '-').filter { it.isNotEmpty() }
+        val primary = parts.firstOrNull()?.lowercase(Locale.ROOT) ?: return "auto"
+        val region = parts.drop(1)
+            .firstOrNull { it.length == 2 && it.all { ch -> ch in 'a'..'z' || ch in 'A'..'Z' } }
+            ?.uppercase(Locale.ROOT)
+        val hasHans = parts.drop(1).any { it.equals("hans", ignoreCase = true) }
+        val hasHant = parts.drop(1).any { it.equals("hant", ignoreCase = true) }
+
+        return when (primary) {
+            "zh" -> when {
+                hasHans -> "zh-CN"
+                hasHant || region in setOf("TW", "HK", "MO") -> "zh-TW"
+                else -> "zh-CN"
+            }
+            "pt" -> if (region == "BR") "pt-BR" else "pt"
+            "en" -> "en"
+            "hi" -> "hi"
+            "ar" -> "ar"
+            "bn" -> "bn-IN"
+            "bg" -> "bg"
+            "hr" -> "hr"
+            "cs" -> "cs"
+            "da" -> "da"
+            "nl" -> "nl"
+            "et" -> "et"
+            "fi" -> "fi"
+            "fr" -> "fr"
+            "de" -> "de"
+            "el" -> "el"
+            "gu" -> "gu-IN"
+            "he", "iw" -> "he-IL"
+            "hu" -> "hu"
+            "id", "in" -> "id-ID"
+            "it" -> "it"
+            "ja" -> "ja-JP"
+            "kn" -> "kn-IN"
+            "ko" -> "ko"
+            "lv" -> "lv"
+            "lt" -> "lt"
+            "ms" -> "ms-MY"
+            "ml" -> "ml-IN"
+            "mr" -> "mr-IN"
+            "ne" -> "ne-NP"
+            "no", "nb", "nn" -> "no"
+            "fa" -> "fa-IR"
+            "pl" -> "pl"
+            "ro" -> "ro"
+            "ru" -> "ru"
+            "sk" -> "sk"
+            "sl" -> "sl"
+            "es" -> "es"
+            "sv" -> "sv"
+            "ta" -> "ta-IN"
+            "te" -> "te-IN"
+            "th" -> "th-TH"
+            "tr" -> "tr"
+            "uk" -> "uk"
+            "ur" -> "ur-PK"
+            "vi" -> "vi-VN"
+            else -> "auto"
+        }
+    }
+
+    fun effectiveLanguage(
+        configured: String?,
+        localeTag: String = Locale.getDefault().toLanguageTag(),
+    ): String {
+        val chosen = configured?.trim().orEmpty()
+        return chosen.ifEmpty { defaultLanguageForLocale(localeTag) }
+    }
+
+    /** Whether [modelName] with [configuredLanguage] writes English only, so D86 sound-alike matching is safe. */
+    fun writesEnglish(
+        modelName: String,
+        configuredLanguage: String?,
+        localeTag: String = Locale.getDefault().toLanguageTag(),
+    ): Boolean {
+        if (findCurated(modelName)?.english == true) return true
+        if (supportsLanguageChoice(modelName)) {
+            val lang = effectiveLanguage(configuredLanguage, localeTag)
+            return lang == "en" || lang.startsWith("en-") || lang == "enGB"
+        }
+        return false
+    }
 
     val ASSETS: Map<String, PinnedAsset> = listOf(
         PinnedAsset(
@@ -259,6 +435,37 @@ object ModelCatalog {
                     sha256 = "701a3375e3fe77308d280c673d34146162d2f1602b44f97d99086e3f537a1119",
                     bytes = 4_905L,
                     url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/ed5d745623472f97cfc2e6c2916ee248798fc5a8/README.md",
+                ),
+            ),
+        ),
+        PinnedAsset(
+            name = "nemotron-3.5",
+            kind = "nemotron",
+            files = listOf(
+                PinnedFile(
+                    sha256 = "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68",
+                    bytes = 657_601_403L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/encoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0",
+                    bytes = 14_978_075L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/decoder.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce",
+                    bytes = 9_504_438L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/joiner.int8.onnx",
+                ),
+                PinnedFile(
+                    sha256 = "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a",
+                    bytes = 131_440L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/tokens.txt",
+                ),
+                PinnedFile(
+                    sha256 = "4cec75ccd38f289f3bd39055bd7033bfcbaa145d38b85b31e3943b8f03ae86f1",
+                    bytes = 214L,
+                    url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/ab43d895f5985b1bbab8b6eac8607fcdc05343f3/README.md",
                 ),
             ),
         ),
@@ -357,6 +564,18 @@ object ModelCatalog {
                     encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
                     decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
                     joiner = firstFile(dir, "joiner.int8.onnx", "joiner.onnx"),
+                    tokensPath = tokens,
+                    threads = threads,
+                )
+            }
+
+            ModelFamily.NEMOTRON -> {
+                val tokens = firstFile(dir, "tokens.txt")
+                ResolvedModelSpec.OnlineTransducer(
+                    encoder = firstFile(dir, "encoder.int8.onnx", "encoder.onnx"),
+                    decoder = firstFile(dir, "decoder.int8.onnx", "decoder.onnx"),
+                    joiner = firstFile(dir, "joiner.int8.onnx", "joiner.onnx"),
+                    language = optionalText(dir, "language") ?: "auto",
                     tokensPath = tokens,
                     threads = threads,
                 )

@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## 1.2.2 (2026-12-27)
+
+- Android: split microphone loudness out of `YawpUiState` so 31 Hz voice-meter updates no longer recompose app screens or
+  wake the floating-mic accessibility collector while recording; removed redundant overlay layout passes.
+- Linux: stopped the GTK4 voice-line frame-clock tick callback while the line is settled, eliminating continuous idle
+  60–120 Hz wakeups whenever the window is open.
+- Linux and Android: guarded streaming `getResult()` and `EarlyClean` checks so they only run when a streaming chunk
+  actually decoded; skipped the throwaway 1.6 s silence wake-up stream for Nemotron Streaming.
+- Linux and Android: precompiled and cached word-replacement rules and `SoundAlike` phonetic indices across dictations,
+  switched Rust common-word lookup to binary search, anchored seam matching closest to the window midpoint for repeated
+  words, decoded Linux offline retries ≤ 30 s whole-clip to match Android, and removed per-frame spool copies and
+  redundant history/speed-log reads on Android.
+
+## 1.2.1 (2026-12-26)
+
+- Linux and Android: added **Nemotron Streaming** (`nemotron-3.5`, 40 languages including Hindi), a cache-aware streaming
+  model that writes words live as you speak with near-instant stop and personal vocabulary support.
+- Linux and Android: Nemotron Streaming defaults to your system or phone language (including Indian English → English) and
+  adds a Language picker in Speech models that switches language in place without reloading the model.
+- Linux and Android: fewer stray full stops and capitals in the middle of a sentence when pausing with offline models —
+  joins ending in a full stop followed by a capital are now heard across too, after waiting 3 seconds for context.
+- Linux and Android: hardened streaming spool recovery on disk-full or decode failures, prevented brief clicks from
+  latching silent audio as speech, snapshotted the session language for English name matching, fixed Indic and Thai
+  combining-mark trimming on Android, deduplicated floating-button accessibility tree walks, and updated About credits.
+
+## 1.2.0 (2026-12-26)
 
 - Linux and Android: a word in your vocabulary can say what it is misheard as, for example "Yawp", also heard as "EAP".
   yawp listens for the word, and writes it wherever it still hears the other. The words and replacements you have stay;
@@ -18,6 +43,13 @@
   one tap switches to it.
 - A model download survives closing yawp or stopping it. What has arrived is kept, and Resume goes on from there.
 - A phone or computer that loses power right after a model has arrived no longer ends up with one that will not open.
+- Android: before the floating button is turned on, yawp says what it reads on your screen and asks you to agree. Until you
+  do, it looks at nothing, even if it is switched on in Android's Accessibility settings. **If you use the button already,
+  it is off after this update until you agree on Home.**
+- Android: Home offers the floating button beside the keyboard, and says so if Android's own switch is still off. About
+  links to the privacy policy.
+- Android: yawp no longer calls itself an accessibility tool. A few apps hide sensitive fields from it now; use the yawp
+  keyboard there. What you say with the floating button in a field that yawp cannot see is only copied, not kept.
 
 ## 1.1.1 (2026-12-25)
 

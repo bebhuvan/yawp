@@ -1385,3 +1385,141 @@ it away: up to 671 MB on a slow line. And while one model came, no other could b
 
 Looked at: Muesli's model screen, which has several times as many models, sorted by use and language, with labels such
 as "Recommended" and "Experimental". With three models that would be more to read than to choose from.
+
+## D88. The floating button asks first, and yawp is not called an accessibility tool (amends D79, D82)
+
+Google Play accepts the accessibility service only with a consent screen inside the app, and lets only apps made mainly
+for people with disabilities call themselves accessibility tools. yawp helps some of them, but it is made for everyone.
+
+- **`isAccessibilityTool` is gone.** The claim was not true by Google's definition. The cost: apps that hide sensitive
+  fields from ordinary accessibility services now hide them from yawp, and there the keyboard is the way to dictate.
+  Press reports say Advanced Protection in Android 17 switches off every service that is not such a tool; we have not
+  seen that ourselves. The keyboard is the way out there too.
+- **A field that yawp cannot see is treated as a password field.** It may be one, hidden from yawp. The words are copied,
+  and neither kept in history nor sent to Auto-clean. The cost: in an app whose fields yawp cannot find, they are lost if
+  they are not pasted.
+- **One consent screen, every time the button is turned on**, also when Android's own switch is already on. It says what
+  is read, what is done with it and what is kept, and has "Agree" and "No thanks".
+- **Without that agreement the service looks at nothing.** It used to read which field had the cursor as soon as Android's
+  switch was on, even with the floating button off in yawp.
+- **People who had the button on are asked again.** What 1.1.1 told them said less, and nothing at all if Android's switch
+  was on already. So the agreement has a setting of its own, `floating_button_agreed`, and the old `floating_capsule` only
+  makes Home ask. Rejected: taking the old setting for a yes.
+- **Home offers the button beside the keyboard.** Google wants the screen met in ordinary use, not only in settings.
+- **About links to the privacy policy**, which Google also asks for inside the app.
+
+The website and Google Play get the same app, so there is one thing to test and explain. Rejected: a build for Google
+Play without the floating button. That is the way out if Google refuses the service, as the keyboard does not need it.
+
+## D89. Joins that end with a full stop and start with a capital are heard across too (amends D83)
+
+D83 left a full stop followed by a capital alone because its two sides agree, and on read-aloud LibriSpeech a 0.4 s
+pause usually fell at a real sentence end. In spontaneous phone dictations the opposite happened: decoded on its own, a
+passage that settled on a mid-sentence pause ended with a full stop and the next began with a capital. In 40 phone
+dictations of 8 s or more (`parakeet-v2`, 0.4 s pause, before D83), 16 had confirmed mid-sentence full-stop-and-capital
+breaks, against 0 in 66 shorter dictations. In whole-clip decodes of 5 test recordings with 0.5, 1.0 and 1.5 s pauses
+inserted mid-sentence, `parakeet-v2` inserted no false full stop at any length.
+
+- **A join is now heard across unless both sides say the sentence goes on** (no stop and a small letter, or `I` / `I'`
+  with no stop; scripts without capitals stay untouched). Genuine sentence endings are confirmed and kept; invented
+  stops are removed or become commas, and the next word becomes small.
+- **Listening across waits for 3 s after the join instead of 1 s** (`ENOUGH_AFTER_SEAM`), so a 1-second fragment is no
+  longer decoded once and cached before the clause develops. Once the user stops, `finish` still mends a shorter tail
+  with 3 s on each side.
+
+50 utterances of `librispeech-test-clean-every-10` (451.8 s, 1,274 words, 4 threads, laptop on balanced profile, load
+4.3 to 5.3):
+
+| | Words wrong | Wait after speech (p50 / p95 / max) | Speed |
+| --- | --- | --- | --- |
+| `parakeet-v2`, 0.8 s pause, before | 29 (2.28%) | 594 / 1375 / 1410 ms | 10.6x |
+| **`parakeet-v2`, 0.8 s pause, now** | **29 (2.28%)** | **525 / 1216 / 1458 ms** | **11.2x** |
+| `parakeet-v2`, 0.4 s pause, now | 30 (2.35%) | 450 / 1131 / 1337 ms | 9.7x |
+| `parakeet-110m`, 0.8 s pause, now | 29 (2.28%) | 157 / 415 / 453 ms | 30.5x |
+| `parakeet-110m`, 0.4 s pause, now | 30 (2.35%) | 144 / 420 / 454 ms | 28.3x |
+
+Both the Rust core and the Android app apply the same rules. The extra across-seam decodes happen while the user speaks
+except when the final passage after the last join is shorter than 3 s.
+
+## D90. Nemotron 3.5 Streaming as a cache-aware streaming model (amends D14, D16)
+
+D14 rejected `parakeet-unified-en-0.6b` streaming on CPU because its buffered streaming re-encodes 5.6 s of left context
+on every 560 ms chunk (28 s compute for 7.4 s speech). NVIDIA's cache-aware streaming models reuse encoder state across
+chunks instead.
+
+Measured on 50 utterances of `librispeech-test-clean-every-10` (451.8 s, 1,274 words, 4 threads, Core Ultra 7 155H,
+balanced profile) and on the owner's Pixel 9 Pro XL (61.0 s, 6 clips, through the exact `sherpa-onnx 2.0.3` JNI library):
+
+| Model (INT8, 560 ms for streaming) | Laptop WER | Laptop speed | Laptop Stop wait (p50 / p95) | Laptop peak RAM | Pixel 9 Pro XL bg cores 0–6 (3T) |
+| --- | --- | --- | --- | --- | --- |
+| `parakeet-v2` (offline live, 0.8 s) | 2.28% | 10.6x | 594 / 1375 ms | 1.54 GB | ~860–1050 ms (D47, D78) |
+| `parakeet-unified-en-0.6b` (offline live) | 2.75% | 11.6x | 526 / 1207 ms | 1.24 GB | not run |
+| `nemotron-speech-streaming-en-0.6b` (greedy) | 2.75% | 3.2x | 167 / 297 ms | 0.97 GB | **4.11x RT, 123 ms avg** (beam 4: 2.30x, 221 ms) |
+| **`nemotron-3.5-asr-streaming-0.6b` (`auto`)** | **2.75%** | **3.8x** | **140 / 261 ms** | **1.00 GB** | **3.05x RT, 169 ms avg** (all cores: 4.67x, 115 ms) |
+
+- **Added as `nemotron-3.5` ("Nemotron Streaming"), pinned file by file to commit `ab43d895...` (D65), OpenMDW-1.1.**
+  Covers 40 language-locales (32 out of the box, including Hindi, Arabic, Japanese, Korean, Mandarin, and European
+  languages) with `language = "auto"` (or a `language` file in a custom model dir).
+- **Both apps now support `OnlineRecognizer` (`kind = "nemotron"`, also `"nemo_streaming"` / `"online_nemo_transducer"`).**
+  Audio streams directly into one `OnlineStream` with endpointing disabled and flushes 0.6 s of trailing silence on Stop:
+  zero 8 s chunk cuts or seams by design, live preview as words arrive, and `modified_beam_search` hotwords when a
+  personal vocabulary is set.
+- **Kept `parakeet-110m`, `parakeet-v2`, and `parakeet-v3` alongside it.** `parakeet-v2` remains more accurate on
+  English with richer commas and sentence-final punctuation (Nemotron streaming omits the final period/question mark at
+  the end of a recording).
+- **Rejected `parakeet-unified-en-0.6b`:** buffered streaming is still too slow on CPU (D14), and its non-streaming
+  offline export was no faster and slightly less accurate than `parakeet-v2`. Also skipped `nemotron-labs-unified-asr-0.6b`
+  (no `sherpa-onnx` release yet; PR `#4141` is buffered streaming only) and `NVIDIA-Nemotron-3.5-Transcribe-30B-A4B`
+  (34B parameters).
+
+## D91. Nemotron Streaming defaults to the system locale and offers a Language picker (amends D90)
+
+D90 defaulted `nemotron-3.5` to `language = "auto"` (`auto_prompt_id = 101`). Its encoder `prompt_dictionary` includes
+`en`/`en-US` (`0`), `en-GB` (`1`), and Indian locales such as `hi-IN` (`6`), but no `en-IN`. In real dictations on the
+owner's phone and in a 53.9 s laptop test clip of natural Indian-accented English, `auto` frequently misclassified the
+opening as `hi-IN` and phonetically transliterated English speech into Devanagari (and dropped words when switching back).
+On the exact same 53.9 s clip, `nemotron-3.5` with `language = "en"` (and `"en-GB"`, identical output) stayed 100%
+English with zero script flips, and outperformed the English-only `nemotron-speech-streaming-en-0.6b` on both wording
+and punctuation.
+
+- **Default from system/device locale:** when `settings.language` is unset (`None`/`null`), both Linux (`LC_ALL` /
+  `LC_MESSAGES` / `LANG`) and Android (`Locale.getDefault()`) map the locale to one of 49 verified keys in
+  `nemotron-3.5`'s `prompt_dictionary`, falling back to `"auto"` only for unsupported locales. English devices (including
+  `en-IN`) start on `"en"` without any manual setup; Hindi, Japanese, European and other devices start on their own
+  language.
+- **Language picker only when `nemotron-3.5` is selected:** shown in Preferences › Models (desktop) and Speech models
+  (Android, plus summarized on the Settings › Speech model row). Changing language updates the active `OnlineRecognizer`
+  stream option in place with zero model reload.
+- **English name matching (D86) follows the chosen language:** enabled when `nemotron-3.5` is set to English and
+  disabled for other languages or `"auto"`.
+- **Rejected adding `nemotron-speech-streaming-en-0.6b` as a 5th curated model:** keeps the 4-model catalog uncluttered
+  (D87) once `nemotron-3.5` is locked cleanly to the user's language.
+
+## D92. Streaming hardening, spool recovery, and multilingual parity (amends D35, D86, D88, D90, D91)
+
+An audit of D88–D91 turned up edge cases across spool failure, streaming speech detection, language switching, and
+multilingual word matching that both apps now handle consistently:
+
+- **Spools are preserved rather than deleted on write failure (amends D35, D90):** if a streaming spool write fails
+  mid-recording (such as disk full), the `.pcm` file is closed without deleting instead of discarded, RAM trimming only
+  drops samples already flushed to disk (`flushedSamples`), and any unflushed RAM tail is saved alongside the spool on
+  failure (while clean finishes and cancellations still remove the closed spool). If finalizing a spool throws while
+  the `.pcm` stays recoverable on disk, the user is told it returns on restart instead of saving a tiny RAM tail as if
+  the whole recording were kept.
+- **Streaming speech detection ignores single-frame clicks (amends D90):** both apps use a 100 ms sliding window of ten
+  10 ms sub-windows (`AudibleWindow`), latching speech only when overall RMS is at least -46 dBFS and at least 6 of 10
+  sub-windows meet that floor, so a 32 ms click cannot turn silent audio into `"No words were recognised"`.
+- **D86 English name matching snapshots the session's active language (amends D86, D91):** changing language mid-session
+  or inside the reload debounce no longer tidies an active dictation with the new language while the stream decoded in
+  the old one.
+- **Locale mapping checks `Hans` before region and rejects NUL bytes (amends D91):** `zh-Hans-HK`/`TW`/`MO` map to
+  `"zh-CN"` before region fallbacks; both Linux and Android reject `'\0'` in `language` settings (and Rust filters it
+  in `Engine::set_language` and custom model `language` files) so `sherpa-onnx` cannot abort on `CString::new`.
+- **Android word-edge trimming matches Rust for Indic and Thai combining marks:** `TextProcessor.isEdgeCodePoint` uses
+  `Character.isAlphabetic(cp)` alongside `isLetterOrDigit` and Indic marks so Devanagari vowel signs, anusvara,
+  candrabindu, visarga, and Thai combining vowels are no longer stripped as punctuation while danda (`।`, `॥`) stays an
+  edge.
+- **Floating mic tap walks the accessibility tree at most once and treats non-editable fallback pages as private
+  (amends D88):** `handleCapsulePressDown` reuses `refreshWindowContext`'s resolved node, and non-editable container
+  nodes fall back to private/copied-only mode.
+

@@ -1,6 +1,7 @@
 package io.github.bebhuvan.yawp.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,20 +10,32 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.bebhuvan.yawp.R
@@ -30,10 +43,12 @@ import io.github.bebhuvan.yawp.core.ModelCatalog
 import io.github.bebhuvan.yawp.data.InstallPhase
 import io.github.bebhuvan.yawp.engine.DownloadProgress
 import io.github.bebhuvan.yawp.engine.YawpUiState
-import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
+import io.github.bebhuvan.yawp.ui.components.YawpButtonShape
 import io.github.bebhuvan.yawp.ui.components.YawpInkButton
-import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
+import io.github.bebhuvan.yawp.ui.components.YawpLinkRow
+import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
+import io.github.bebhuvan.yawp.ui.components.YawpSoftButton
 import io.github.bebhuvan.yawp.ui.components.YawpToolIconButton
 import io.github.bebhuvan.yawp.ui.theme.Formatters
 import io.github.bebhuvan.yawp.ui.theme.AlbertSans
@@ -45,6 +60,7 @@ fun ModelsScreen(
     state: YawpUiState,
     onBack: () -> Unit,
     onSelectModel: (String) -> Unit,
+    onSelectLanguage: (String) -> Unit,
     onDownloadModel: (String) -> Unit,
     onCancelDownload: (String) -> Unit,
     onDiscardDownload: (String) -> Unit,
@@ -54,6 +70,10 @@ fun ModelsScreen(
 ) {
     val colors = LocalYawpColors.current
     val running = state.downloads.keys.firstOrNull()?.let(ModelCatalog::displayTitle)
+    var pickingLanguage by remember { mutableStateOf(false) }
+    val showLanguage = ModelCatalog.supportsLanguageChoice(state.settings.model) &&
+        state.settings.model in state.installedModels
+    val activeLanguage = ModelCatalog.effectiveLanguage(state.settings.language)
 
     Column(
         modifier = modifier
@@ -103,6 +123,15 @@ fun ModelsScreen(
                         onCancel = { onCancelDownload(model.name) },
                         onDiscard = { onDiscardDownload(model.name) },
                         onRemove = { onRemoveModel(model.name) },
+                    )
+                }
+
+                if (showLanguage) {
+                    Spacer(Modifier.height(6.dp))
+                    YawpLinkRow(
+                        title = "Language",
+                        value = "${ModelCatalog.languageLabel(activeLanguage)} · pick what you speak, or let it guess",
+                        onClick = { pickingLanguage = true },
                     )
                 }
 
@@ -172,6 +201,127 @@ fun ModelsScreen(
             }
         }
     }
+
+    if (pickingLanguage) {
+        LanguagePickerDialog(
+            selectedCode = activeLanguage,
+            onSelect = { code ->
+                onSelectLanguage(code)
+                pickingLanguage = false
+            },
+            onDismiss = { pickingLanguage = false },
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = LocalYawpColors.current
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query) {
+        val needle = query.trim()
+        if (needle.isEmpty()) {
+            ModelCatalog.STREAMING_LANGUAGES
+        } else {
+            ModelCatalog.STREAMING_LANGUAGES.filter { lang ->
+                lang.label.contains(needle, ignoreCase = true) ||
+                    lang.code.contains(needle, ignoreCase = true)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.dialog,
+        titleContentColor = colors.ink,
+        textContentColor = colors.dim,
+        title = {
+            Text(
+                text = "Language",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.ink,
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(YawpButtonShape)
+                        .background(colors.field)
+                        .border(1.dp, colors.line, YawpButtonShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Filter languages",
+                            fontSize = 14.sp,
+                            color = colors.dim,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontFamily = AlbertSans,
+                            fontSize = 14.sp,
+                            color = colors.ink,
+                        ),
+                        cursorBrush = SolidColor(colors.ink),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                ) {
+                    items(filtered, key = { it.code }) { lang ->
+                        val active = lang.code == selectedCode
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = active, role = Role.RadioButton) {
+                                    onSelect(lang.code)
+                                }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                        ) {
+                            RadioMark(selected = active, enabled = true)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = lang.label,
+                                    fontSize = 15.sp,
+                                    color = colors.ink,
+                                )
+                                if (lang.code == "auto") {
+                                    Text(
+                                        text = "Guesses as you speak",
+                                        fontSize = 12.5.sp,
+                                        color = colors.dim,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = colors.dim, fontWeight = FontWeight.SemiBold)
+            }
+        },
+    )
 }
 
 /** How far a download is, in the words `linux/src/ui/preferences.rs` uses. */

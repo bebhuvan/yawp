@@ -4,21 +4,21 @@ package io.github.bebhuvan.yawp.core
  * The stop and the capital where two separately decoded passages meet, matching
  * `core/src/seam.rs` (D83).
  *
- * The model often ends a passage with a full stop, or starts one with a capital, in the middle
- * of a sentence. Where the two sides contradict each other, one of them is wrong; which one is
- * decided by what is heard when both are decoded together.
+ * Decoded on its own, a passage often ends with a full stop and the next starts with a capital
+ * right in the middle of a sentence. Unless both sides agree the sentence goes on (no stop, small
+ * letter), what is heard when both are decoded together decides the stop and the capital.
  */
 object Seams {
     private val space = Regex("\\s+")
 
-    /** Whether one side says that a sentence ends here and the other that it goes on. */
+    /** Whether a seam has a sentence stop or a capital that separate decoding may have invented. */
     fun looksWrong(before: CharSequence, after: CharSequence): Boolean {
         val last = lastWord(before) ?: return false
         val first = firstWord(after) ?: return false
         val letter = first.firstOrNull { it.isLetter() } ?: return false
         return when {
             letter.isLowerCase() -> endsSentence(last)
-            letter.isUpperCase() -> !endsSentence(last) && first != "I" && !first.startsWith("I'")
+            letter.isUpperCase() -> endsSentence(last) || (first != "I" && !first.startsWith("I'"))
             else -> false
         }
     }
@@ -31,8 +31,14 @@ object Seams {
         val unchanged = before to after
         val last = lastWord(before) ?: return unchanged
         val first = firstWord(after) ?: return unchanged
-        val (heardLast, heardFirst) = heard.trim().split(space).zipWithNext()
-            .firstOrNull { (a, b) -> sameWord(a, last) && sameWord(b, first) } ?: return unchanged
+        val words = heard.trim().split(space)
+        val mid = words.size / 2
+        val match = words.zipWithNext()
+            .withIndex()
+            .filter { (_, pair) -> sameWord(pair.first, last) && sameWord(pair.second, first) }
+            .minByOrNull { (idx, _) -> kotlin.math.abs((idx + 1) - mid) }
+            ?.value ?: return unchanged
+        val (heardLast, heardFirst) = match
         val kept = before.trimEnd().length - last.length
         val start = after.length - after.trimStart().length
         val end = heardLast.drop(withoutEnd(heardLast).length)

@@ -72,6 +72,55 @@ class ModelCatalogAndConfigTest {
     }
 
     @Test
+    fun bothAppsOfferTheSameStreamingLanguages() {
+        val desktop = generateSequence(File("").absoluteFile) { it.parentFile }
+            .map { File(it, "linux/src/models.rs") }
+            .first { it.isFile }
+            .readText()
+            .substringAfter("pub const STREAMING_LANGUAGES")
+            .substringBefore("];")
+        val quoted = Regex("\"([^\"]*)\"").findAll(desktop).map { it.groupValues[1] }.toList()
+        assertEquals(quoted, ModelCatalog.STREAMING_LANGUAGES.flatMap { listOf(it.code, it.label) })
+    }
+
+    @Test
+    fun localeMapsToVerifiedStreamingLanguageCodesAndEnglishRule() {
+        val cases = listOf(
+            "en-IN" to "en",
+            "en-US" to "en",
+            "en-GB" to "en",
+            "hi-IN" to "hi",
+            "ja-JP" to "ja-JP",
+            "zh-TW" to "zh-TW",
+            "zh-Hant-HK" to "zh-TW",
+            "zh-Hant-CN" to "zh-TW",
+            "zh-Hans-HK" to "zh-CN",
+            "zh-Hans-TW" to "zh-CN",
+            "zh-Hans-MO" to "zh-CN",
+            "zh-CN" to "zh-CN",
+            "pt-BR" to "pt-BR",
+            "pt-PT" to "pt",
+            "ta-IN" to "ta-IN",
+            "iw-IL" to "he-IL",
+            "in-ID" to "id-ID",
+            "C.UTF-8" to "auto",
+            "xx-XX" to "auto",
+        )
+        val validCodes = ModelCatalog.STREAMING_LANGUAGES.map { it.code }.toSet()
+        for ((locale, expected) in cases) {
+            val code = ModelCatalog.defaultLanguageForLocale(locale)
+            assertEquals("locale=$locale", expected, code)
+            assertTrue("code=$code missing", code in validCodes)
+        }
+
+        assertTrue(ModelCatalog.writesEnglish("parakeet-110m", null, "hi-IN"))
+        assertTrue(ModelCatalog.writesEnglish("nemotron-3.5", "en", "hi-IN"))
+        assertTrue(ModelCatalog.writesEnglish("nemotron-3.5", null, "en-IN"))
+        assertTrue(!ModelCatalog.writesEnglish("nemotron-3.5", "hi", "en-IN"))
+        assertTrue(!ModelCatalog.writesEnglish("nemotron-3.5", "auto", "en-IN"))
+    }
+
+    @Test
     fun estimateOnnxBytesIncludesExternalWeightsAndOrtGraphs() {
         val dir = temp.newFolder("weights")
         File(dir, "encoder.onnx").writeBytes(ByteArray(12))
@@ -97,6 +146,37 @@ class ModelCatalogAndConfigTest {
         assertTrue(spec.encoder.endsWith("encoder.onnx"))
         assertTrue(spec.decoder.endsWith("decoder.int8.onnx"))
         assertTrue(spec.joiner.endsWith("joiner.onnx"))
+    }
+
+    @Test
+    fun resolvesNemotronStreamingWithLanguageAndHotwordsConfig() {
+        val dir = makeModelDir(
+            "nemotron",
+            "kind" to "nemotron\n",
+            "tokens.txt" to "a 0\n",
+            "encoder.int8.onnx" to "",
+            "decoder.int8.onnx" to "",
+            "joiner.int8.onnx" to "",
+        )
+        val spec = ModelCatalog.resolveSpec(dir, threads = 3) as ResolvedModelSpec.OnlineTransducer
+        assertEquals(ModelFamily.NEMOTRON, spec.family)
+        assertEquals("auto", spec.language)
+        assertEquals(3, spec.threads)
+
+        val greedy = SherpaConfigBuilder.buildOnlineRecognizerConfig(spec)
+        assertEquals("greedy_search", greedy.decodingMethod)
+        assertEquals(false, greedy.enableEndpoint)
+        assertEquals(3, greedy.modelConfig.numThreads)
+        assertTrue(greedy.modelConfig.transducer.encoder.endsWith("encoder.int8.onnx"))
+
+        val beam = SherpaConfigBuilder.buildOnlineRecognizerConfig(spec, piecesPath = "/tmp/bpe.vocab")
+        assertEquals("modified_beam_search", beam.decodingMethod)
+        assertEquals("bpe", beam.modelConfig.modelingUnit)
+        assertEquals("/tmp/bpe.vocab", beam.modelConfig.bpeVocab)
+
+        File(dir, "language").writeText("hi\n")
+        val hiSpec = ModelCatalog.resolveSpec(dir, threads = 3) as ResolvedModelSpec.OnlineTransducer
+        assertEquals("hi", hiSpec.language)
     }
 
     @Test

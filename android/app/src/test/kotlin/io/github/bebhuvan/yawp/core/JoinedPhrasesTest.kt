@@ -58,9 +58,35 @@ class JoinedPhrasesTest {
     @Test
     fun aStopTakenAwayComesBackWhenTheNextWordTurnsOutDifferent() {
         val phrases = JoinedPhrases()
-        val passages = arrayOf(9 to "It is late.", 11 to "we", 16 to "When we go home")
+        val passages = arrayOf(9 to "It is late.", 12 to "we", 16 to "When we go home")
         assertEquals(1, phrases.withSeams("is late we", *passages))
         assertEquals("It is late. When we go home", phrases.text)
+    }
+
+    @Test
+    fun aSeamWaitsForEnoughContextAfterItBeforeListeningAcross() {
+        val phrases = JoinedPhrases()
+        val passages = arrayOf(
+            9 to "Accessible to.",
+            10 to "Researchers",
+            13 to "Researchers and scholars",
+        )
+        assertEquals(1, phrases.withSeams("accessible to researchers and scholars", *passages))
+        assertEquals("Accessible to researchers and scholars", phrases.text)
+    }
+
+    @Test
+    fun anAbruptStopAndCapitalAcrossASeamAreMended() {
+        val phrases = JoinedPhrases()
+        assertEquals(
+            1,
+            phrases.withSeams("accessible to researchers and", 9 to "Accessible to.", 14 to "Researchers and scholars"),
+        )
+        assertEquals("Accessible to researchers and scholars", phrases.text)
+
+        val genuine = JoinedPhrases()
+        assertEquals(1, genuine.withSeams("is hot. Pour it.", 9 to "It is hot.", 14 to "Pour it."))
+        assertEquals("It is hot. Pour it.", genuine.text)
     }
 
     @Test
@@ -76,10 +102,10 @@ class JoinedPhrasesTest {
     }
 
     @Test
-    fun aSeamWhoseSidesAgreeCostsNothing() {
+    fun aContinuingSeamCostsNothing() {
         val phrases = JoinedPhrases()
-        assertEquals(0, phrases.withSeams("wrong", 9 to "It is hot.", 18 to "Pour it."))
-        assertEquals("It is hot. Pour it.", phrases.text)
+        assertEquals(0, phrases.withSeams("wrong", 9 to "The kettle", 18 to "is hot."))
+        assertEquals("The kettle is hot.", phrases.text)
     }
 
     @Test

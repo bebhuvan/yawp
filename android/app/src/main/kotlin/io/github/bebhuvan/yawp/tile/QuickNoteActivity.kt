@@ -224,7 +224,7 @@ class QuickNoteActivity : ComponentActivity() {
 
                         VoiceLine(
                             mode = mode,
-                            level = state.level,
+                            level = { coordinator.level.value },
                             height = 56.dp,
                             color = colors.sun,
                         )

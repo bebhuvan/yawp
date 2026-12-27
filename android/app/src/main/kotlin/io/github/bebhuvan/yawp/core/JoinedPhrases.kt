@@ -139,8 +139,8 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
     }
 
     /**
-     * Where the settled text and the open passage contradict each other about a sentence ending
-     * between them, listens across the seam and follows that (D83).
+     * Where the settled text and the open passage have a sentence stop or capital between them
+     * that separate decoding may have invented, listens across the seam and follows that (D83).
      */
     private fun mendSeam(transcribe: (from: Int, to: Int) -> String) {
         val seam = seam ?: return
@@ -169,7 +169,7 @@ class JoinedPhrases(private val joinSamples: Int = JOIN_SAMPLES) {
         private const val ACROSS_AT_THE_END = LivePhrasePlanner.SAMPLE_RATE * 3
 
         /** A seam can be mended once this much after it has been decoded. */
-        private const val ENOUGH_AFTER_SEAM = LivePhrasePlanner.SAMPLE_RATE
+        private const val ENOUGH_AFTER_SEAM = LivePhrasePlanner.SAMPLE_RATE * 3
 
         /** Stays inside Whisper's 30 s window and bounds the work left at the end. */
         const val MAX_JOINED_SAMPLES = LivePhrasePlanner.SAMPLE_RATE * 30

@@ -29,6 +29,7 @@ class HistoryStore(private val file: File) {
     }
 
     private val items = ArrayList<Dictation>()
+    private var newestFirstCache: List<Dictation>? = null
     private var nextId = 1L
 
     /** False until the whole file has been read; writing before that would lose what is in it. */
@@ -37,6 +38,7 @@ class HistoryStore(private val file: File) {
     @Synchronized
     fun open(): HistoryOpenResult {
         items.clear()
+        newestFirstCache = null
         nextId = 1L
         opened = false
         if (!file.exists()) {
@@ -75,8 +77,9 @@ class HistoryStore(private val file: File) {
 
     /** By when the words were said: a recording recovered later belongs with its own day. */
     @Synchronized
-    fun itemsNewestFirst(): List<Dictation> =
-        items.sortedWith(compareByDescending<Dictation> { it.at }.thenByDescending { it.id })
+    fun itemsNewestFirst(): List<Dictation> = newestFirstCache
+        ?: items.sortedWith(compareByDescending<Dictation> { it.at }.thenByDescending { it.id })
+            .also { newestFirstCache = it }
 
     @Synchronized
     fun add(
@@ -99,6 +102,18 @@ class HistoryStore(private val file: File) {
         AtomicFileOps.appendLine(file, line)
         items.add(item)
         nextId += 1L
+        val cached = newestFirstCache
+        if (cached != null) {
+            val head = cached.firstOrNull()
+            newestFirstCache = if (head == null || item.at > head.at || (item.at == head.at && item.id > head.id)) {
+                ArrayList<Dictation>(cached.size + 1).apply {
+                    add(item)
+                    addAll(cached)
+                }
+            } else {
+                null
+            }
+        }
         return item
     }
 
@@ -115,6 +130,7 @@ class HistoryStore(private val file: File) {
             items[idx] = previous
             throw e
         }
+        newestFirstCache = null
         return true
     }
 
@@ -129,6 +145,7 @@ class HistoryStore(private val file: File) {
             items.add(idx, removed)
             throw e
         }
+        newestFirstCache = null
         return removed
     }
 
@@ -146,6 +163,7 @@ class HistoryStore(private val file: File) {
             nextId = prevNextId
             throw e
         }
+        newestFirstCache = null
     }
 
     /** Deletes every dictation, and the copies set aside when a damaged file was repaired. */
@@ -162,6 +180,7 @@ class HistoryStore(private val file: File) {
             items.addAll(snapshot)
             throw e
         }
+        newestFirstCache = emptyList()
     }
 
     @Synchronized
@@ -180,6 +199,7 @@ class HistoryStore(private val file: File) {
                 items.addAll(snapshot)
                 throw e
             }
+            newestFirstCache = null
         }
         return removed
     }

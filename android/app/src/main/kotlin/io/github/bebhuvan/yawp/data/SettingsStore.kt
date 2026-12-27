@@ -55,6 +55,8 @@ enum class Keep(val label: String) {
 @Serializable
 data class Settings(
     val model: String = ModelCatalog.DEFAULT_MODEL,
+    /** Speech language override for language-selectable models (such as `nemotron-3.5`); null follows device locale. */
+    val language: String? = null,
     val keep: Keep = Keep.MONTH,
     @SerialName("pause_seconds")
     val pauseSeconds: Float = 0.8f,
@@ -75,8 +77,12 @@ data class Settings(
     val autoStartListening: Boolean = true,
     @SerialName("auto_return_keyboard")
     val autoReturnKeyboard: Boolean = true,
-    @SerialName("floating_capsule")
+    /** On only since its disclosure was agreed to, which `floating_capsule` did not ask for (DECISIONS.md D88). */
+    @SerialName("floating_button_agreed")
     val floatingCapsule: Boolean = false,
+    /** On in 1.1.1 or before: Home asks about it again, until there is an answer. */
+    @SerialName("floating_capsule")
+    val floatingBeforeAgreement: Boolean = false,
     @SerialName("pages_tree_uri")
     val pagesTreeUri: String? = null,
     val transform: TransformConfig = TransformConfig(),
@@ -85,6 +91,9 @@ data class Settings(
     fun validate(): String? {
         if (!io.github.bebhuvan.yawp.core.ModelCatalog.isValidModelName(model)) {
             return "invalid model name"
+        }
+        if (language != null && (language.trim().isEmpty() || '\u0000' in language)) {
+            return "language must not be blank or contain NUL"
         }
         if (pauseSeconds !in PAUSE_MIN..PAUSE_MAX) {
             return "pause_seconds must be $PAUSE_MIN to $PAUSE_MAX"

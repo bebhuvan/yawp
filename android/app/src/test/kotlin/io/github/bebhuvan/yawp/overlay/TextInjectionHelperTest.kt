@@ -161,6 +161,21 @@ class TextInjectionHelperTest {
     }
 
     @Test
+    fun aFloatingButtonFromBeforeTheDisclosureHasToBeAgreedToAgain() {
+        val dir = createTempDirectory("yawp-settings-agreed").toFile()
+        try {
+            val file = File(dir, "settings.json")
+            file.writeText("""{"floating_capsule": true, "sounds": false}""")
+            val settings = SettingsStore(file).load().settings
+            assertFalse(settings.floatingCapsule)
+            assertTrue(settings.floatingBeforeAgreement)
+            assertFalse(settings.sounds)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun textIsNeverTypedIntoAnotherFieldThanTheOneItWasSaidFor() {
         val chat = FieldIdentity("chat.app", windowId = 4, viewId = 11)
         assertTrue(sameField(chat, chat.copy()))

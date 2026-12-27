@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import kotlin.math.abs
@@ -55,6 +56,13 @@ class PersistenceStoresTest {
         val r2 = SettingsStore(broken).load()
         assertNotNull(r2.warning)
         assertTrue(File(temp.root, "settings.json.damaged-2").exists())
+
+        broken.writeText("""{"language": "en\u0000"}""")
+        val r3 = SettingsStore(broken).load()
+        assertNotNull(r3.warning)
+        assertNull(r3.settings.language)
+        assertNotNull(Settings(language = "   ").validate())
+        assertNotNull(Settings(language = "en\u0000").validate())
     }
 
     @Test
@@ -432,5 +440,283 @@ class PersistenceStoresTest {
         for (i in samples.indices) {
             assertTrue(abs(back[i] - samples[i]) < 1e-3f)
         }
+    }
+
+    @Test
+    fun keepFailedAudioDefersToRestartInsteadOfReplacingSpoolWithShortRamTail() {
+        val dir = temp.newFolder("spool-defer")
+        val store = UnfinishedStore(dir)
+        val at = 1_800_000_010L
+        val spool = store.startSpool(at)
+        spool.append(FloatArray(32_000) { 0.25f })
+        spool.closeWithoutDeleting()
+
+        // Exhaust all 99 WAV slots so keepFromSpool throws IOException.
+        for (attempt in 1 until 100) {
+            val name = if (attempt == 1) "$at.wav" else "$at-$attempt.wav"
+            File(dir, name).writeBytes(ByteArray(44))
+        }
+
+        var ramRead = false
+        val outcome = store.keepFailedAudio(
+            spool = spool,
+            ramBaseSample = 16_000,
+            ramTotalSamples = 32_000,
+            ramSlice = { _, _ ->
+                ramRead = true
+                FloatArray(16_000) { 0.25f }
+            },
+            atEpochSeconds = at,
+        )
+        assertEquals(FailedAudioOutcome.DeferredToRestart(incomplete = false), outcome)
+        assertTrue(!ramRead)
+        assertTrue(spool.pcmFile.isFile)
+    }
+
+    @Test
+    fun keepFailedAudioDeferredReportsIncompleteWhenTailCannotBeSaved() {
+        val dir = temp.newFolder("spool-defer-tail")
+        val store = UnfinishedStore(dir)
+        val at = 1_800_000_015L
+        val pcmFile = File(dir, ".recording-$at.pcm")
+        val written = ByteArrayOutputStream()
+        var failWrites = false
+        val spool = RecordingSpool(
+            pcmFile,
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    if (failWrites) throw IOException("No space left")
+                    written.write(b)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (failWrites) {
+                        // Simulate a partial OS write before failing with ENOSPC.
+                        written.write(b, off, minOf(1000, len))
+                        throw IOException("No space left")
+                    }
+                    written.write(b, off, len)
+                }
+            },
+        )
+        spool.append(FloatArray(32_000) { 0.2f })
+        pcmFile.writeBytes(written.toByteArray())
+        failWrites = true
+        assertThrows(IOException::class.java) { spool.append(FloatArray(32_000) { 0.4f }) }
+        spool.closeWithoutDeleting()
+
+        // Exhaust all 99 WAV slots so both keepFromSpool and tail save fail.
+        for (attempt in 1 until 100) {
+            val name = if (attempt == 1) "$at.wav" else "$at-$attempt.wav"
+            File(dir, name).writeBytes(ByteArray(44))
+        }
+
+        val outcome = store.keepFailedAudio(
+            spool = spool,
+            ramBaseSample = 32_000,
+            ramTotalSamples = 64_000,
+            ramSlice = { from, to -> FloatArray(to - from) { 0.4f } },
+            atEpochSeconds = at,
+        )
+        assertEquals(FailedAudioOutcome.DeferredToRestart(incomplete = true), outcome)
+        assertTrue(pcmFile.isFile)
+    }
+
+    @Test
+    fun keepFailedAudioOfflineSavesFullRamInsteadOfTruncatedSpool() {
+        val dir = temp.newFolder("spool-offline-full")
+        val store = UnfinishedStore(dir)
+        val at = 1_800_000_018L
+        val pcmFile = File(dir, ".recording-$at.pcm")
+        val written = ByteArrayOutputStream()
+        var failWrites = false
+        val spool = RecordingSpool(
+            pcmFile,
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    if (failWrites) throw IOException("No space left")
+                    written.write(b)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (failWrites) {
+                        // Simulate a partial OS write before failing with ENOSPC.
+                        written.write(b, off, minOf(1000, len))
+                        throw IOException("No space left")
+                    }
+                    written.write(b, off, len)
+                }
+            },
+        )
+        val buffer = ChunkedAudioBuffer()
+        val first = FloatArray(32_000) { 0.2f }
+        buffer.append(first)
+        spool.append(first)
+        pcmFile.writeBytes(written.toByteArray())
+        val rest = FloatArray(32_000) { 0.4f }
+        buffer.append(rest)
+        failWrites = true
+        assertThrows(IOException::class.java) { spool.append(rest) }
+        spool.closeWithoutDeleting()
+
+        // Offline dictation under 30 s still has baseSample == 0.
+        val outcome = store.keepFailedAudio(
+            spool = spool,
+            ramBaseSample = buffer.baseSample,
+            ramTotalSamples = buffer.totalSamples,
+            ramSlice = buffer::slice,
+            atEpochSeconds = at,
+        )
+        assertTrue(outcome is FailedAudioOutcome.Kept && !outcome.incomplete)
+        assertTrue(!pcmFile.exists())
+        val saved = readAll((outcome as FailedAudioOutcome.Kept).file)
+        assertEquals(64_000, saved.size)
+        assertTrue(abs(saved[0] - 0.2f) < 1e-3f)
+        assertTrue(abs(saved[40_000] - 0.4f) < 1e-3f)
+    }
+
+    @Test
+    fun failedStreamingSpoolPreservesAllSamplesWithZeroGapUsingFlushedSamples() {
+        val dir = temp.newFolder("spool-split")
+        val store = UnfinishedStore(dir)
+        val pcmFile = File(dir, ".recording-1800000020.pcm")
+        val written = ByteArrayOutputStream()
+        var failWrites = false
+        val spool = RecordingSpool(
+            pcmFile,
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    if (failWrites) throw IOException("No space left")
+                    written.write(b)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (failWrites) {
+                        // Simulate a partial OS write before failing with ENOSPC.
+                        written.write(b, off, minOf(1000, len))
+                        throw IOException("No space left")
+                    }
+                    written.write(b, off, len)
+                }
+            },
+        )
+        val buffer = ChunkedAudioBuffer()
+        // Mirror onAudioFrame with 512-sample frames: discard only before spool.flushedSamples.
+        var totalFrames = 0
+        repeat(150) { frameIdx ->
+            val value = if (frameIdx < 64) 0.1f else if (frameIdx < 128) 0.3f else 0.6f
+            val frame = FloatArray(512) { value }
+            buffer.append(frame)
+            totalFrames += 1
+            try {
+                if (frameIdx == 125) failWrites = true
+                spool.append(frame)
+                if (!spool.writeFailed) {
+                    pcmFile.writeBytes(written.toByteArray())
+                    buffer.discardBefore(spool.flushedSamples)
+                }
+            } catch (_: IOException) {
+                // Mirror the partial OS write reaching the .pcm file before ENOSPC.
+                pcmFile.writeBytes(written.toByteArray())
+                spool.closeWithoutDeleting()
+            }
+        }
+        val bytesBeforeClose = written.size().toLong()
+        failWrites = false
+        spool.closeWithoutDeleting()
+        assertEquals(bytesBeforeClose, written.size().toLong())
+        assertTrue(pcmFile.length() > spool.flushedSamples.toLong() * 2L)
+        assertTrue(spool.flushedSamples > 0)
+        assertTrue(buffer.baseSample <= spool.flushedSamples)
+
+        val outcome = store.keepFailedAudio(
+            spool = spool,
+            ramBaseSample = buffer.baseSample,
+            ramTotalSamples = buffer.totalSamples,
+            ramSlice = buffer::slice,
+            atEpochSeconds = 1_800_000_020L,
+        )
+        assertTrue(outcome is FailedAudioOutcome.Kept && !outcome.incomplete)
+        assertTrue(!pcmFile.exists())
+        // Reconstructed sample count across both WAVs equals the entire 150 * 512 recording with zero gap or duplicate.
+        val totalRecoveredSamples = store.list().sumOf { readAll(it.file).size }
+        assertEquals(totalFrames * 512, totalRecoveredSamples)
+
+        // A dropped tail shorter than 0.5 s must still be reported as incomplete.
+        val shortTailFile = File(dir, ".recording-1800000021.pcm")
+        val shortBuf = ByteArrayOutputStream()
+        var failShort = false
+        val shortSpool = RecordingSpool(
+            shortTailFile,
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    if (failShort) throw IOException("No space left")
+                    shortBuf.write(b)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (failShort) throw IOException("No space left")
+                    shortBuf.write(b, off, len)
+                }
+            },
+        )
+        shortSpool.append(FloatArray(32_000) { 0.1f })
+        shortTailFile.writeBytes(shortBuf.toByteArray())
+        failShort = true
+        assertThrows(IOException::class.java) { shortSpool.append(FloatArray(32_000) { 0.2f }) }
+        val shortOutcome = store.keepFailedAudio(
+            spool = shortSpool,
+            ramBaseSample = 16_000,
+            ramTotalSamples = 33_000,
+            ramSlice = { from, to -> FloatArray(to - from) { 0.2f } },
+            atEpochSeconds = 1_800_000_021L,
+        )
+        assertTrue(shortOutcome is FailedAudioOutcome.Kept && shortOutcome.incomplete)
+    }
+
+    @Test
+    fun failedSpoolIsDeletedOnCleanDiscardAndMarkedEarlierWhenHistoryFails() {
+        val dir = temp.newFolder("spool-discard")
+        val store = UnfinishedStore(dir)
+        val spool = store.startSpool(1_800_000_030L)
+        spool.append(FloatArray(32_000) { 0.1f })
+        spool.closeWithoutDeleting()
+        assertTrue(spool.pcmFile.isFile)
+        spool.discard()
+        assertTrue(!spool.pcmFile.exists())
+        assertEquals(0, store.recoverSpools())
+
+        val incomplete = store.startSpool(1_800_000_031L).also { it.append(FloatArray(32_000)) }
+        val msg = store.discardOnceSaved(incomplete, 1_800_000_031L, incomplete = true) {
+            throw IOException("Disk full")
+        }
+        assertTrue(msg!!.contains("Earlier audio kept"))
+
+        // Final flush failure inside discardOnceSaved must also be reported as partial.
+        val lateFailFile = File(dir, ".recording-1800000032.pcm")
+        val lateBuf = ByteArrayOutputStream()
+        var failLate = false
+        val lateFail = RecordingSpool(
+            lateFailFile,
+            object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    if (failLate) throw IOException("Disk full")
+                    lateBuf.write(b)
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    if (failLate) throw IOException("Disk full")
+                    lateBuf.write(b, off, len)
+                }
+            },
+        )
+        lateFail.append(FloatArray(32_000) { 0.1f })
+        lateFailFile.writeBytes(lateBuf.toByteArray())
+        lateFail.append(FloatArray(1_600) { 0.2f })
+        failLate = true
+        val lateMsg = store.discardOnceSaved(lateFail, 1_800_000_032L, incomplete = false) {
+            throw IOException("History full")
+        }
+        assertTrue("got: $lateMsg", lateMsg!!.contains("Earlier audio kept"))
     }
 }

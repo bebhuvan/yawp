@@ -18,7 +18,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use yawp_core::{Correction, SoundAlike};
+use yawp_core::{Correction, Replacements, SoundAlike};
 use yawp_ctl::Command;
 
 use crate::{
@@ -300,15 +300,15 @@ fn show_appearance(appearance: Appearance) {
 }
 
 fn words(settings: &Settings) -> WordRules {
-    // In another language the same spelling sounds different.
-    let english = models::model(&settings.model).is_some_and(|model| model.english);
+    // Sound-alike is gated in the transcriber by the session's active model and language (D86).
+    let pairs: Vec<(String, String)> = settings
+        .replacements
+        .iter()
+        .map(|r| (r.from.clone(), r.to.clone()))
+        .collect();
     WordRules {
-        replacements: settings
-            .replacements
-            .iter()
-            .map(|r| (r.from.clone(), r.to.clone()))
-            .collect(),
-        names: SoundAlike::new(if english { &settings.vocabulary } else { &[] }),
+        replacements: Replacements::new(&pairs),
+        names: SoundAlike::new(&settings.vocabulary),
     }
 }
 
@@ -323,6 +323,8 @@ fn auto_clean_options(settings: &Settings) -> AutoCleanOptions {
 fn config(settings: &Settings) -> Config {
     Config {
         model: settings.model.clone(),
+        language: models::supports_language_choice(&settings.model)
+            .then(|| models::effective_language(settings.language.as_deref())),
         threads: settings.threads,
         pause_seconds: settings.pause_seconds,
         vocabulary: settings.vocabulary.clone(),
@@ -597,11 +599,11 @@ impl App {
         if after.keep != before.keep {
             self.prune_history();
         }
-        if after.replacements != before.replacements
-            || after.vocabulary != before.vocabulary
-            || after.model != before.model
-        {
+        if after.replacements != before.replacements || after.vocabulary != before.vocabulary {
             self.service.set_words(words(&after));
+        }
+        if after.model != before.model || after.language != before.language {
+            self.refresh_preferences();
         }
         if after.spoken_commands != before.spoken_commands
             || after.drop_fillers != before.drop_fillers

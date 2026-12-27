@@ -10,6 +10,9 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import io.github.bebhuvan.yawp.core.Hotwords
@@ -93,6 +96,10 @@ object SherpaConfigBuilder {
                 )
             }
 
+            is ResolvedModelSpec.OnlineTransducer -> {
+                throw IllegalArgumentException("Use buildOnlineRecognizerConfig for streaming transducers")
+            }
+
             is ResolvedModelSpec.Qwen3Asr -> {
                 modelConfig.qwen3Asr = OfflineQwen3AsrModelConfig(
                     convFrontend = spec.convFrontend,
@@ -107,6 +114,39 @@ object SherpaConfigBuilder {
         modelConfig.bpeVocab = piecesPath
         return OfflineRecognizerConfig(
             modelConfig = modelConfig,
+            decodingMethod = "modified_beam_search",
+            maxActivePaths = Hotwords.BEAM,
+            hotwordsScore = Hotwords.SCORE,
+        )
+    }
+
+    /** Builds a streaming `sherpa-onnx` config for cache-aware Nemotron models (DECISIONS.md D90). */
+    fun buildOnlineRecognizerConfig(
+        spec: ResolvedModelSpec.OnlineTransducer,
+        piecesPath: String? = null,
+    ): OnlineRecognizerConfig {
+        val modelConfig = OnlineModelConfig(
+            transducer = OnlineTransducerModelConfig(
+                encoder = spec.encoder,
+                decoder = spec.decoder,
+                joiner = spec.joiner,
+            ),
+            tokens = spec.tokensPath,
+            numThreads = spec.threads,
+            provider = "cpu",
+        )
+        if (piecesPath == null) {
+            return OnlineRecognizerConfig(
+                modelConfig = modelConfig,
+                enableEndpoint = false,
+                decodingMethod = "greedy_search",
+            )
+        }
+        modelConfig.modelingUnit = "bpe"
+        modelConfig.bpeVocab = piecesPath
+        return OnlineRecognizerConfig(
+            modelConfig = modelConfig,
+            enableEndpoint = false,
             decodingMethod = "modified_beam_search",
             maxActivePaths = Hotwords.BEAM,
             hotwordsScore = Hotwords.SCORE,

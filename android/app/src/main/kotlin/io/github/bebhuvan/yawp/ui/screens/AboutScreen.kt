@@ -24,11 +24,13 @@ import io.github.bebhuvan.yawp.BuildConfig
 import io.github.bebhuvan.yawp.R
 import io.github.bebhuvan.yawp.ui.components.YawpPageHeader
 import io.github.bebhuvan.yawp.ui.components.YawpSectionTitle
+import io.github.bebhuvan.yawp.ui.components.YawpTextButton
 import io.github.bebhuvan.yawp.ui.theme.LocalYawpColors
 
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalYawpColors.current
@@ -70,12 +72,19 @@ fun AboutScreen(
                         color = colors.dim,
                         modifier = Modifier.padding(top = 12.dp),
                     )
+                    YawpTextButton(
+                        text = "Privacy policy",
+                        onClick = onOpenPrivacyPolicy,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                     YawpSectionTitle("Credits and licences", modifier = Modifier.padding(top = 34.dp, bottom = 8.dp))
                     Text(
                         text = "yawp is open-source software (MIT).\n" +
                             "Speech recognition runs on sherpa-onnx by the k2-fsa project (Apache-2.0) and ONNX Runtime by Microsoft (MIT).\n" +
                             "Parakeet models by NVIDIA (CC BY 4.0).\n" +
+                            "Nemotron 3.5 ASR Streaming by NVIDIA (OpenMDW-1.1).\n" +
                             "Silero VAD by the Silero Team (MIT).\n" +
+                            "Matching names by sound adapted from Hex by Christopher Langton (MIT).\n" +
                             "Kotlin by JetBrains, AndroidX and Jetpack Compose by Google, Commons Compress by Apache (Apache-2.0).\n" +
                             "Albert Sans typeface by the Albert Sans Project Authors (SIL OFL 1.1).",
                         fontSize = 14.sp,

@@ -17,8 +17,8 @@ class DeskWordsTest {
     private val said = listOf(Dictation(id = 1, at = 1, seconds = 1f, model = "parakeet-110m", text = "Hello"))
     private val ready = YawpUiState(status = EngineStatus.Ready("parakeet-110m"), history = said)
 
-    private fun notice(state: YawpUiState, mic: Boolean = true, keyboard: Boolean = false) =
-        deskNotice(state, hasMicPermission = mic, isImeEnabled = keyboard)
+    private fun notice(state: YawpUiState, mic: Boolean = true, keyboard: Boolean = false, access: Boolean = false) =
+        deskNotice(state, hasMicPermission = mic, isImeEnabled = keyboard, isAccessibilityEnabled = access)
 
     @Test
     fun aNoteStaysANoteWhileItIsWritten() {
@@ -32,7 +32,19 @@ class DeskWordsTest {
         assertEquals(DeskNotice.NO_KEYBOARD, notice(ready))
         assertNull(notice(ready.copy(history = emptyList())))
         assertNull(notice(ready, keyboard = true))
-        assertNull(notice(ready.copy(settings = ready.settings.copy(floatingCapsule = true))))
+        assertNull(notice(ready.copy(settings = ready.settings.copy(floatingCapsule = true)), access = true))
+    }
+
+    @Test
+    fun theFloatingButtonSaysWhatItStillNeeds() {
+        val agreed = ready.copy(settings = ready.settings.copy(floatingCapsule = true))
+        assertEquals(DeskNotice.BUTTON_NEEDS_ACCESS, notice(agreed, keyboard = true))
+        assertNull(notice(agreed, keyboard = true, access = true))
+
+        val fromBefore = ready.copy(settings = ready.settings.copy(floatingBeforeAgreement = true))
+        assertEquals(DeskNotice.BUTTON_ASKS_AGAIN, notice(fromBefore, keyboard = true, access = true))
+        val answeredNo = fromBefore.copy(settings = fromBefore.settings.copy(floatingBeforeAgreement = false))
+        assertNull(notice(answeredNo, keyboard = true, access = true))
     }
 
     @Test

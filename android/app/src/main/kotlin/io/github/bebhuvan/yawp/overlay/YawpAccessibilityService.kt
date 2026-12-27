@@ -22,6 +22,7 @@ import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.WindowManager
@@ -135,6 +136,8 @@ class YawpAccessibilityService :
     /** The dictation the capsule started; one from elsewhere in yawp is not its to stop. */
     private val ownDictation = mutableStateOf<Long?>(null)
 
+    /** Turned on in yawp, which is where the disclosure is agreed to. Android's own switch alone is not enough (D88). */
+    private var mayLook = false
     private var hasEditableFocus = false
     private var isPasswordFocused = false
     private var isOwnAppForeground = false
@@ -162,20 +165,25 @@ class YawpAccessibilityService :
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         coordinator.ensureLoaded()
-        refreshWindowContext()
-        syncOverlayVisibility()
 
         serviceScope.launch {
             coordinator.state.collectLatest { state ->
-                if (!state.settings.floatingCapsule) stopOwnDictation()
+                if (mayLook != state.settings.floatingCapsule) {
+                    mayLook = state.settings.floatingCapsule
+                    if (mayLook) {
+                        refreshWindowContext()
+                    } else {
+                        forgetWindowContext()
+                        stopOwnDictation()
+                    }
+                }
                 syncOverlayVisibility()
-                updateOverlayPosition(face(state.status))
             }
         }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
+        if (event == null || !mayLook) return
         val pkg = event.packageName?.toString()
         if (pkg != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             isOwnAppForeground = pkg == packageName
@@ -206,7 +214,20 @@ class YawpAccessibilityService :
         super.onDestroy()
     }
 
-    private fun refreshWindowContext() {
+    private fun forgetWindowContext() {
+        hasEditableFocus = false
+        isPasswordFocused = false
+        isOwnAppForeground = false
+        imeVisible = false
+        imeTopPx = null
+    }
+
+    private data class WindowContext(
+        val focused: AccessibilityNodeInfo?,
+        val lookedInside: Boolean,
+    )
+
+    private fun refreshWindowContext(): WindowContext {
         var foundIme = false
         var foundImeTop: Int? = null
         var activeAppPkg: String? = null
@@ -244,6 +265,7 @@ class YawpAccessibilityService :
             hasEditableFocus = false
             isPasswordFocused = false
         }
+        return WindowContext(focused = focused, lookedInside = foundIme)
     }
 
     private fun face(status: EngineStatus): CapsuleFace =
@@ -304,7 +326,7 @@ class YawpAccessibilityService :
                 YawpTheme(appearance = state.settings.appearance) {
                     FloatingCapsuleContent(
                         face = face(state.status),
-                        level = state.level,
+                        level = { coordinator.level.value },
                         notice = notice,
                         showDoneTick = doneMode,
                         onPressDown = { handleCapsulePressDown() },
@@ -399,7 +421,7 @@ class YawpAccessibilityService :
     }
 
     private fun handleCapsulePressDown() {
-        refreshWindowContext()
+        val windowContext = refreshWindowContext()
         if (isPasswordFocused) {
             showTransientNotice("Not in password fields", delayMs = 1800L)
             return
@@ -414,7 +436,7 @@ class YawpAccessibilityService :
             return
         }
         when (val status = coordinator.state.value.status) {
-            is EngineStatus.Ready -> startCapsuleRecording()
+            is EngineStatus.Ready -> startCapsuleRecording(windowContext)
             // A tap must always answer: these two used to do nothing, which looked broken.
             is EngineStatus.Starting, is EngineStatus.Recording -> {
                 if (ownDictation.value == null) showTransientNotice(LISTENING_ELSEWHERE, delayMs = 1800L)
@@ -463,16 +485,30 @@ class YawpAccessibilityService :
         syncOverlayVisibility()
     }
 
-    private fun startCapsuleRecording() {
+    private fun startCapsuleRecording(windowContext: WindowContext) {
         clearNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
         capsuleNotice.value = null
         capsuleDoneMode.value = false
         // The field that has the cursor now is the only one these words may be typed into.
-        val targetField = focusedNode()?.let(::identityOf)
+        val focused = if (!windowContext.lookedInside && windowContext.focused != null && !windowContext.focused.isEditable) {
+            runCatching { lookInsideNode(windowContext.focused) }.getOrNull()
+        } else {
+            windowContext.focused
+        }
+        if (focused != null && focused.isPassword) {
+            hasEditableFocus = focused.isEditable
+            isPasswordFocused = true
+            showTransientNotice("Not in password fields", delayMs = 1800L)
+            return
+        }
+        val targetField = focused?.takeIf { it.isEditable }?.let(::identityOf)
+        // An app can hide a password field from yawp altogether, so what cannot be seen is treated as one.
+        val private = targetField == null
         startMicForeground()
 
         val token = coordinator.startDictation(
             isNote = false,
+            private = private,
             callbacks = object : RecordingCallbacks {
                 override fun onLivePreview(token: Long, previewText: String) = Unit
 
@@ -481,8 +517,9 @@ class YawpAccessibilityService :
                     ownDictation.value = null
                     tapStartedThisGesture = false
                     stopMicForeground()
-                    if (lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) {
-                        // Nothing left to type or show with; the clipboard is the last resort.
+                    if (!mayLook || lifecycleRegistry.currentState == Lifecycle.State.DESTROYED) {
+                        // Nothing left to type or show with, or no longer allowed to look for the field; the
+                        // clipboard is the last resort.
                         if (!outcome.keptInHistory && outcome.typingText.isNotEmpty()) {
                             copyToClipboard(outcome.typingText, sensitive = true)
                         }
@@ -570,14 +607,18 @@ class YawpAccessibilityService :
     private fun focusedNode(lookInside: Boolean = true): AccessibilityNodeInfo? = runCatching {
         val named = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (named == null || named.isEditable || !lookInside) return@runCatching named
+        lookInsideNode(named)
+    }.getOrNull()
+
+    private fun lookInsideNode(named: AccessibilityNodeInfo): AccessibilityNodeInfo {
         val stopAt = SystemClock.uptimeMillis() + LONGEST_SEARCH_MS
-        firstInside(
+        return firstInside(
             root = named,
             children = { node -> (0 until node.childCount).asSequence().mapNotNull(node::getChild) },
             mayGoOn = { SystemClock.uptimeMillis() < stopAt },
             wanted = { it.isEditable && it.isFocused },
         ) ?: named
-    }.getOrNull()
+    }
 
     private fun identityOf(node: AccessibilityNodeInfo) = FieldIdentity(
         packageName = node.packageName?.toString(),
@@ -593,7 +634,7 @@ class YawpAccessibilityService :
         }
         // The cursor may have moved to another chat or app since the words were said.
         if (node == null || !node.isEditable || !sameField(targetField, identityOf(node))) {
-            copyToClipboard(text, sensitive = false)
+            copyToClipboard(text, sensitive = targetField == null)
             return InjectionResult.COPIED_ONLY
         }
 
@@ -685,6 +726,8 @@ class YawpAccessibilityService :
             }
             ServiceCompat.startForeground(this, RECORDING_NOTIFICATION_ID, notification, type)
             isForegroundActive = true
+        }.onFailure { err ->
+            Log.w("yawp", "could not start floating mic foreground service: ${err.message}")
         }
     }
 
@@ -760,7 +803,7 @@ private const val BUBBLE_DP = 44f
 @Composable
 private fun FloatingCapsuleContent(
     face: CapsuleFace,
-    level: Float,
+    level: () -> Float,
     notice: String?,
     showDoneTick: Boolean,
     onPressDown: () -> Unit,

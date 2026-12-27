@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 /// Turns raw model output into what gets typed: whitespace collapsed per line
 /// (preserving explicit newlines from spoken commands), and one trailing space
 /// so back-to-back dictations read as separate words.
@@ -133,47 +135,101 @@ fn join_tokens(tokens: &[String]) -> String {
     out
 }
 
+/// Precompiled word/phrase replacement rules, indexed by their first folded
+/// token and ordered longest-first within each bucket so applying them across
+/// lines or dictations avoids re-parsing and re-sorting on every call.
+#[derive(Debug, Default)]
+pub struct Replacements {
+    by_first: HashMap<String, Vec<(Vec<String>, String)>>,
+}
+
+impl Replacements {
+    #[must_use]
+    pub fn new(rules: &[(String, String)]) -> Self {
+        let mut by_first: HashMap<String, Vec<(Vec<String>, String)>> = HashMap::new();
+        for (from, to) in rules {
+            let tokens: Vec<String> = from.split_whitespace().map(fold).collect();
+            // A rule of only punctuation would match every lone dash or dot.
+            if tokens.is_empty() || tokens.iter().any(String::is_empty) {
+                continue;
+            }
+            by_first
+                .entry(tokens[0].clone())
+                .or_default()
+                .push((tokens, to.trim().to_owned()));
+        }
+        for bucket in by_first.values_mut() {
+            bucket.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
+        }
+        Self { by_first }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.by_first.is_empty()
+    }
+
+    /// Replaces whole words or phrases on a single line, collapsing runs of whitespace
+    /// to single spaces.
+    #[must_use]
+    pub fn apply(&self, text: &str) -> String {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        if words.is_empty() {
+            return String::new();
+        }
+        if self.by_first.is_empty() {
+            return words.join(" ");
+        }
+        let folded: Vec<String> = words.iter().map(|word| fold(word)).collect();
+        let mut out: Vec<String> = Vec::with_capacity(words.len());
+        let mut i = 0;
+        while i < words.len() {
+            let found = self.by_first.get(&folded[i]).and_then(|bucket| {
+                bucket.iter().find(|(from, _)| {
+                    folded.len() - i >= from.len()
+                        && from
+                            .iter()
+                            .zip(&folded[i..])
+                            .all(|(want, have)| want == have)
+                })
+            });
+            if let Some((from, to)) = found {
+                let last = words[i + from.len() - 1];
+                let before = &words[i][..words[i].len() - words[i].trim_start_matches(edge).len()];
+                let after = &last[last.trim_end_matches(edge).len()..];
+                // An empty replacement removes the words with their punctuation.
+                if !to.is_empty() {
+                    out.push(format!("{before}{to}{after}"));
+                }
+                i += from.len();
+            } else {
+                out.push(words[i].to_owned());
+                i += 1;
+            }
+        }
+        out.join(" ")
+    }
+
+    /// Applies replacements to each `\n`-delimited line while preserving line breaks.
+    #[must_use]
+    pub fn apply_multiline(&self, text: &str) -> String {
+        if self.by_first.is_empty() {
+            return text.to_owned();
+        }
+        text.split('\n')
+            .map(|line| self.apply(line))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 /// Replaces whole words or phrases, matched without regard to case or to
 /// punctuation around them: with `("handy hex", "Handy, Hex")`, "handy hex?"
 /// becomes "Handy, Hex?". Longer phrases win over shorter ones. The result has
 /// single spaces between words.
 #[must_use]
 pub fn replace_words(text: &str, rules: &[(String, String)]) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let mut rules: Vec<(Vec<String>, &str)> = rules
-        .iter()
-        .map(|(from, to)| (from.split_whitespace().map(fold).collect(), to.trim()))
-        // A rule of only punctuation would match every lone dash or dot.
-        .filter(|(from, _): &(Vec<String>, &str)| {
-            !from.is_empty() && from.iter().all(|word| !word.is_empty())
-        })
-        .collect();
-    rules.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
-    let mut out: Vec<String> = Vec::with_capacity(words.len());
-    let mut i = 0;
-    while i < words.len() {
-        let found = rules.iter().find(|(from, _)| {
-            words.len() - i >= from.len()
-                && from
-                    .iter()
-                    .zip(&words[i..])
-                    .all(|(want, word)| *want == fold(word))
-        });
-        if let Some((from, to)) = found {
-            let last = words[i + from.len() - 1];
-            let before = &words[i][..words[i].len() - words[i].trim_start_matches(edge).len()];
-            let after = &last[last.trim_end_matches(edge).len()..];
-            // An empty replacement removes the words with their punctuation.
-            if !to.is_empty() {
-                out.push(format!("{before}{to}{after}"));
-            }
-            i += from.len();
-        } else {
-            out.push(words[i].to_owned());
-            i += 1;
-        }
-    }
-    out.join(" ")
+    Replacements::new(rules).apply(text)
 }
 
 /// Punctuation around a word, not part of it. Keeps letters, digits, and
@@ -335,5 +391,23 @@ mod tests {
         let rules = rules(&[("सत्", "सत्य"), ("தமிழ்", "தமிழ்நாடு")]);
         assert_eq!(replace_words("सत्।", &rules), "सत्य।");
         assert_eq!(replace_words("தமிழ்,", &rules), "தமிழ்நாடு,");
+    }
+
+    #[test]
+    fn indic_combining_marks_stay_part_of_word_while_dandas_are_edges() {
+        assert_eq!(super::trimmed("है"), "है");
+        assert_eq!(super::trimmed("हो"), "हो");
+        assert_ne!(super::fold("है"), super::fold("हो"));
+        assert_eq!(super::trimmed("माँ"), "माँ");
+        assert_eq!(super::trimmed("हिंदी"), "हिंदी");
+        assert_eq!(super::trimmed("।प्रातः॥"), "प्रातः");
+        let rules = rules(&[("नमस्ते", "Namaste")]);
+        assert_eq!(replace_words("नमस्ते।", &rules), "Namaste।");
+        assert_eq!(replace_words("नमस्ते॥", &rules), "Namaste॥");
+        assert_eq!(super::trimmed("☺️"), "");
+        assert_eq!(super::trimmed("a\u{0301}"), "a");
+        assert_eq!(super::trimmed("ดี"), "ดี");
+        assert_eq!(super::trimmed("ดู"), "ดู");
+        assert_ne!(super::fold("ดี"), super::fold("ดู"));
     }
 }
