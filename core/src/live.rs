@@ -169,7 +169,8 @@ impl Live {
                 }
                 if let Some(stream) = &self.stream {
                     match engine.feed_stream(stream, samples) {
-                        Ok(text) => self.open = text,
+                        Ok(Some(text)) => self.open = text,
+                        Ok(None) => {}
                         Err(error) => self.error = Some(error),
                     }
                 }

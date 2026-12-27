@@ -50,7 +50,7 @@ enum class VoiceMode {
 @Composable
 fun VoiceLine(
     mode: VoiceMode,
-    level: Float,
+    level: () -> Float,
     color: Color,
     height: Dp,
     modifier: Modifier = Modifier,
@@ -74,7 +74,7 @@ fun VoiceLine(
                 val passed = if (last == 0L) 0.0 else ((now - last) / 1e9).coerceIn(0.0, 0.1)
                 last = now
                 // Falls away gently between readings, which come less often than frames.
-                loudest = max(latestLevel.toDouble(), loudest * max(0.0, 1.0 - passed * 14.0))
+                loudest = max(latestLevel().toDouble(), loudest * max(0.0, 1.0 - passed * 14.0))
                 squiggle.advance(passed, loudest, animated)
                 frame = now
             }

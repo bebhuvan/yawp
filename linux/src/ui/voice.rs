@@ -48,6 +48,8 @@ struct Line {
     /// Seconds of silence while listening.
     silence: f64,
     still: bool,
+    /// Whether a GTK frame-clock tick callback is currently registered.
+    ticking: bool,
 }
 
 type OnQuiet = Rc<RefCell<Option<Box<dyn Fn(bool)>>>>;
@@ -73,6 +75,7 @@ impl VoiceLine {
             last_frame: None,
             silence: 0.0,
             still: false,
+            ticking: false,
         }));
         let area = gtk::DrawingArea::builder()
             .content_width(width)
@@ -86,22 +89,48 @@ impl VoiceLine {
             draw(area, cairo, width, height, bleeds, &drawn.borrow());
         });
         let on_quiet: OnQuiet = Rc::default();
-        let (ticking, tell) = (Rc::clone(&line), Rc::clone(&on_quiet));
-        area.add_tick_callback(move |area, clock| {
-            let (moved, quiet) = ticking.borrow_mut().advance(clock.frame_time());
+        let voice = Self {
+            area,
+            line,
+            on_quiet,
+        };
+        voice.ensure_ticking();
+        voice
+    }
+
+    /// Registers a frame-clock tick callback only while animation is active,
+    /// stopping it once the line settles so GTK's frame clock stays idle at rest.
+    fn ensure_ticking(&self) {
+        {
+            let mut line = self.line.borrow_mut();
+            if line.ticking || line.still {
+                return;
+            }
+            line.ticking = true;
+        }
+        let (ticking, tell) = (Rc::clone(&self.line), Rc::clone(&self.on_quiet));
+        self.area.add_tick_callback(move |area, clock| {
+            let (moved, quiet, still) = {
+                let mut line = ticking.borrow_mut();
+                let (moved, quiet) = line.advance(clock.frame_time());
+                if line.still {
+                    line.ticking = false;
+                    line.last_frame = None;
+                }
+                (moved, quiet, line.still)
+            };
             if moved {
                 area.queue_draw();
             }
             if let (Some(quiet), Some(tell)) = (quiet, tell.borrow().as_ref()) {
                 tell(quiet);
             }
-            glib::ControlFlow::Continue
+            if still {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
         });
-        Self {
-            area,
-            line,
-            on_quiet,
-        }
     }
 
     pub fn widget(&self) -> &gtk::DrawingArea {
@@ -128,6 +157,7 @@ impl VoiceLine {
         line.since = 0.0;
         line.still = false;
         drop(line);
+        self.ensure_ticking();
         self.area.queue_draw();
     }
 

@@ -26,10 +26,15 @@ pub fn mend(before: &mut String, after: &mut String, heard: &str) {
         return;
     };
     let words: Vec<&str> = heard.split_whitespace().collect();
-    let Some((heard_last, heard_first)) = words
+    // The across-seam window is symmetric around the join, so when the same word
+    // pair repeats ("no, no. No it was"), prefer the occurrence nearest the middle.
+    let mid = words.len() / 2;
+    let Some((_, (heard_last, heard_first))) = words
         .windows(2)
-        .map(|pair| (pair[0], pair[1]))
-        .find(|(a, b)| same_word(a, last) && same_word(b, first))
+        .enumerate()
+        .map(|(idx, pair)| (idx, (pair[0], pair[1])))
+        .filter(|(_, (a, b))| same_word(a, last) && same_word(b, first))
+        .min_by_key(|(idx, _)| (idx + 1).abs_diff(mid))
     else {
         return;
     };
@@ -178,6 +183,15 @@ mod tests {
         assert_eq!(
             mended("please tell. ", "us that", "tell US that"),
             "please tell |us that"
+        );
+        // Repeated word pair near a join picks the occurrence closest to the middle.
+        assert_eq!(
+            mended(
+                "wait no. No. ",
+                "No it was fine",
+                "wait no. No, no it was fine"
+            ),
+            "wait no. No, |no it was fine"
         );
     }
 

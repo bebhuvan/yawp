@@ -614,7 +614,7 @@ private fun YawpRoot(
             ListeningScreen(
                 writing = state.status is EngineStatus.Transcribing,
                 livePreview = state.livePreview,
-                level = state.level,
+                level = { coordinator.level.value },
                 startedAtElapsedMs = state.recordingStartedAtMs,
                 onDone = ::toggleNoteRecording,
                 onDiscard = { coordinator.cancelDictation() },

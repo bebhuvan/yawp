@@ -27,6 +27,7 @@ class RecordingSpool internal constructor(
     private val out: OutputStream,
 ) {
     private val pending = ByteArrayOutputStream(FLUSH_BYTES)
+    private var scratch = ByteArray(1024)
     private var pendingSamples = 0
     var flushedSamples: Int = 0
         private set
@@ -34,7 +35,11 @@ class RecordingSpool internal constructor(
         private set
 
     fun append(samples: FloatArray) {
-        val bytes = ByteArray(samples.size * 2)
+        val needed = samples.size * 2
+        if (scratch.size < needed) {
+            scratch = ByteArray(needed)
+        }
+        val bytes = scratch
         var idx = 0
         for (sample in samples) {
             val pcm = (sample.coerceIn(-1.0f, 1.0f) * Short.MAX_VALUE.toFloat())
@@ -44,11 +49,11 @@ class RecordingSpool internal constructor(
             bytes[idx++] = (pcm.toInt() and 0xFF).toByte()
             bytes[idx++] = ((pcm.toInt() ushr 8) and 0xFF).toByte()
         }
-        pending.write(bytes)
+        pending.write(bytes, 0, needed)
         pendingSamples += samples.size
         if (pending.size() >= FLUSH_BYTES) {
             try {
-                out.write(pending.toByteArray())
+                pending.writeTo(out)
                 out.flush()
                 flushedSamples += pendingSamples
                 pendingSamples = 0
@@ -67,7 +72,7 @@ class RecordingSpool internal constructor(
         if (!writeFailed) {
             try {
                 if (pending.size() > 0) {
-                    out.write(pending.toByteArray())
+                    pending.writeTo(out)
                     out.flush()
                     flushedSamples += pendingSamples
                     pendingSamples = 0

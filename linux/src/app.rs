@@ -18,7 +18,7 @@ use std::{
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use yawp_core::{Correction, SoundAlike};
+use yawp_core::{Correction, Replacements, SoundAlike};
 use yawp_ctl::Command;
 
 use crate::{
@@ -301,12 +301,13 @@ fn show_appearance(appearance: Appearance) {
 
 fn words(settings: &Settings) -> WordRules {
     // Sound-alike is gated in the transcriber by the session's active model and language (D86).
+    let pairs: Vec<(String, String)> = settings
+        .replacements
+        .iter()
+        .map(|r| (r.from.clone(), r.to.clone()))
+        .collect();
     WordRules {
-        replacements: settings
-            .replacements
-            .iter()
-            .map(|r| (r.from.clone(), r.to.clone()))
-            .collect(),
+        replacements: Replacements::new(&pairs),
         names: SoundAlike::new(&settings.vocabulary),
     }
 }

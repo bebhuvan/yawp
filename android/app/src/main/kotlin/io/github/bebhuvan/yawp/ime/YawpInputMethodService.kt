@@ -157,7 +157,7 @@ class YawpInputMethodService :
                 YawpTheme(appearance = state.settings.appearance) {
                     YawpImeKeyboard(
                         status = state.status,
-                        level = state.level,
+                        level = { coordinator.level.value },
                         livePreview = state.livePreview,
                         lastDictationText = state.lastDictationText,
                         notice = notice,
@@ -657,7 +657,7 @@ class YawpInputMethodService :
 @Composable
 private fun YawpImeKeyboard(
     status: EngineStatus,
-    level: Float,
+    level: () -> Float,
     livePreview: String,
     lastDictationText: String?,
     notice: String?,
@@ -904,7 +904,7 @@ private fun ImeVoiceZone(
     isListening: Boolean,
     pressed: Boolean,
     mode: VoiceMode,
-    level: Float,
+    level: () -> Float,
     livePreview: String,
     hasMicPermission: Boolean,
     onQuiet: (Boolean) -> Unit,

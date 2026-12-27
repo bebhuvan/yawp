@@ -178,7 +178,6 @@ class YawpAccessibilityService :
                     }
                 }
                 syncOverlayVisibility()
-                updateOverlayPosition(face(state.status))
             }
         }
     }
@@ -327,7 +326,7 @@ class YawpAccessibilityService :
                 YawpTheme(appearance = state.settings.appearance) {
                     FloatingCapsuleContent(
                         face = face(state.status),
-                        level = state.level,
+                        level = { coordinator.level.value },
                         notice = notice,
                         showDoneTick = doneMode,
                         onPressDown = { handleCapsulePressDown() },
@@ -804,7 +803,7 @@ private const val BUBBLE_DP = 44f
 @Composable
 private fun FloatingCapsuleContent(
     face: CapsuleFace,
-    level: Float,
+    level: () -> Float,
     notice: String?,
     showDoneTick: Boolean,
     onPressDown: () -> Unit,

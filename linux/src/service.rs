@@ -29,8 +29,8 @@ use std::{
 };
 
 use yawp_core::{
-    Engine, EngineError, FILLERS, Live, PhraseDetector, PhraseRules, SAMPLE_RATE, SoundAlike,
-    apply_spoken_commands, for_typing, read_wav, replace_words,
+    Engine, EngineError, FILLERS, Live, PhraseDetector, PhraseRules, Replacements, SAMPLE_RATE,
+    SoundAlike, apply_spoken_commands, for_typing, read_wav, replace_words,
 };
 use yawp_ctl::Command;
 
@@ -161,8 +161,8 @@ pub struct Config {
 /// What is written instead of what the model heard.
 #[derive(Debug, Default)]
 pub struct WordRules {
-    /// Exact words or phrases, and what replaces them.
-    pub replacements: Vec<(String, String)>,
+    /// Precompiled exact words or phrases, and what replaces them.
+    pub replacements: Replacements,
     /// The vocabulary, by sound.
     pub names: SoundAlike,
 }
@@ -1098,10 +1098,12 @@ impl<'a> Transcriber<'a> {
 
     /// Reads a long unused model back into memory while the user starts to speak,
     /// instead of after they stop. The login service never swaps (DECISIONS.md D67);
-    /// a yawp started by hand can.
+    /// a yawp started by hand can. Skipped for streaming models, whose first live
+    /// audio chunk pages weights in directly without a throwaway silence stream.
     fn wake(&mut self) {
         if self.used.elapsed() >= MAY_BE_SWAPPED
             && let Some(l) = &self.loaded
+            && !l.engine.is_streaming()
             && let Err(e) = l.engine.transcribe(&vec![0.0; SAMPLE_RATE as usize])
         {
             eprintln!("yawp: waking the model: {e}");
@@ -1216,18 +1218,21 @@ impl<'a> Transcriber<'a> {
             return;
         };
         let before = dictation.samples();
+        let prev_settled_len = dictation.settled().len();
         dictation.feed(&l.engine, &mut l.detector, piece);
-        let english = self.session_english.unwrap_or(false);
-        self.early
-            .hear(dictation.settled(), &self.auto_clean, |text| {
-                tidy_text(
-                    text,
-                    &self.words,
-                    english,
-                    self.spoken_commands,
-                    self.drop_fillers,
-                )
-            });
+        if self.auto_clean.active() && dictation.settled().len() != prev_settled_len {
+            let english = self.session_english.unwrap_or(false);
+            self.early
+                .hear(dictation.settled(), &self.auto_clean, |text| {
+                    tidy_text(
+                        text,
+                        &self.words,
+                        english,
+                        self.spoken_commands,
+                        self.drop_fillers,
+                    )
+                });
+        }
         if before < max_samples && dictation.samples() >= max_samples {
             eprintln!("yawp: recording reached its time limit; stopping it");
             self.stop_recording();
@@ -1444,13 +1449,23 @@ impl<'a> Transcriber<'a> {
         // Whatever the failed dictation had begun to clean is out of date.
         self.early = EarlyClean::default();
         let decoded = read_wav(path).map_err(|e| e.to_string()).and_then(|audio| {
-            let mut live = Live::begin(&mut l.detector);
-            for piece in audio.chunks(SAMPLE_RATE as usize / 10) {
-                live.feed(&l.engine, &mut l.detector, piece);
+            // Up to 30 s, decoding an offline clip whole avoids VAD cuts and seams
+            // (matching Android's `retryUnfinished`).
+            const MAX_WHOLE_RETRY: usize = SAMPLE_RATE as usize * 30;
+            if !l.engine.is_streaming() && audio.len() <= MAX_WHOLE_RETRY {
+                l.engine
+                    .transcribe(&audio)
+                    .map(|text| (text, audio.len()))
+                    .map_err(|e| e.to_string())
+            } else {
+                let mut live = Live::begin(&mut l.detector);
+                for piece in audio.chunks(SAMPLE_RATE as usize / 10) {
+                    live.feed(&l.engine, &mut l.detector, piece);
+                }
+                live.finish(&l.engine, &mut l.detector)
+                    .map(|text| (text, audio.len()))
+                    .map_err(|e| e.to_string())
             }
-            live.finish(&l.engine, &mut l.detector)
-                .map(|text| (text, audio.len()))
-                .map_err(|e| e.to_string())
         });
         let model = l.config.model.clone();
         let english = models::writes_english(&l.config.model, l.config.language.as_deref());
@@ -1496,15 +1511,7 @@ fn tidy_text(
     } else {
         raw.to_owned()
     };
-    let replaced = if words.replacements.is_empty() {
-        after_commands
-    } else {
-        after_commands
-            .split('\n')
-            .map(|line| replace_words(line, &words.replacements))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let replaced = words.replacements.apply_multiline(&after_commands);
     if english {
         words.names.apply(&replaced)
     } else {
@@ -1684,7 +1691,8 @@ mod tests {
             vocabulary: Vec::new(),
         }));
         assert!(transcriber.loaded.is_some(), "model loads");
-        transcriber.words.replacements = vec![("proprietor".into(), "owner".into())];
+        transcriber.words.replacements =
+            yawp_core::Replacements::new(&[("proprietor".into(), "owner".into())]);
 
         transcriber.handle(Job::Begin(1, std::sync::mpsc::channel().0));
         transcriber.handle(Job::Audio(audio));
@@ -2118,7 +2126,7 @@ mod tests {
     #[test]
     fn exact_replacements_go_before_names_by_sound() {
         let words = WordRules {
-            replacements: vec![("EAP".into(), "Yawp".into())],
+            replacements: yawp_core::Replacements::new(&[("EAP".into(), "Yawp".into())]),
             names: SoundAlike::new(&["Yawp".into(), "Zerodha".into()]),
         };
         assert_eq!(

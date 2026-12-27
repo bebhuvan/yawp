@@ -186,24 +186,31 @@ impl Engine {
         Some(stream)
     }
 
-    /// Feeds audio into an open streaming session and returns the text heard so far.
+    /// Feeds audio into an open streaming session and returns the updated text
+    /// when at least one chunk was decoded (`Ok(None)` when waiting for more audio).
     pub(crate) fn feed_stream(
         &self,
         stream: &OnlineStream,
         samples: &[f32],
-    ) -> Result<String, EngineError> {
+    ) -> Result<Option<String>, EngineError> {
         let Recognizer::Online { recognizer, .. } = &self.recognizer else {
             return Err(EngineError::NoResult);
         };
-        if !samples.is_empty() {
-            stream.accept_waveform(SAMPLE_RATE.cast_signed(), samples);
-            while recognizer.is_ready(stream) {
-                recognizer.decode(stream);
-            }
+        if samples.is_empty() {
+            return Ok(None);
+        }
+        stream.accept_waveform(SAMPLE_RATE.cast_signed(), samples);
+        let mut decoded_any = false;
+        while recognizer.is_ready(stream) {
+            recognizer.decode(stream);
+            decoded_any = true;
+        }
+        if !decoded_any {
+            return Ok(None);
         }
         recognizer
             .get_result(stream)
-            .map(|result| result.text)
+            .map(|result| Some(result.text))
             .ok_or(EngineError::NoResult)
     }
 

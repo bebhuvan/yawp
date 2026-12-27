@@ -141,6 +141,7 @@ fun PagesScreen(
         PageEditorView(
             pages = pages,
             state = state,
+            level = { coordinator.level.value },
             presets = state.settings.presets,
             hasMicPermission = hasMicPermission,
             onBack = ::leavePage,
@@ -436,6 +437,7 @@ private fun PagesLibraryView(
 private fun PageEditorView(
     pages: PagesState,
     state: YawpUiState,
+    level: () -> Float,
     presets: List<TransformPreset>,
     hasMicPermission: Boolean,
     onBack: () -> Unit,
@@ -578,7 +580,7 @@ private fun PageEditorView(
             ) {
                 VoiceLine(
                     mode = if (isRecording) VoiceMode.LISTENING else VoiceMode.WRITING,
-                    level = state.level,
+                    level = level,
                     color = colors.voice,
                     height = 56.dp,
                     bleeds = true,

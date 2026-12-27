@@ -27,6 +27,7 @@ import io.github.bebhuvan.yawp.core.Seams
 import io.github.bebhuvan.yawp.core.SoundAlike
 import io.github.bebhuvan.yawp.core.TextProcessor
 import io.github.bebhuvan.yawp.core.WavCodec
+import io.github.bebhuvan.yawp.core.WordReplacement
 import io.github.bebhuvan.yawp.data.AtomicFileOps
 import io.github.bebhuvan.yawp.data.Cleaned
 import io.github.bebhuvan.yawp.data.DictationSpeed
@@ -108,7 +109,6 @@ interface RecordingCallbacks {
 
 data class YawpUiState(
     val status: EngineStatus = EngineStatus.Loading(ModelCatalog.DEFAULT_MODEL),
-    val level: Float = 0f,
     val livePreview: String = "",
     val settings: Settings = Settings(),
     val history: List<Dictation> = emptyList(),
@@ -129,7 +129,7 @@ data class YawpUiState(
 ) {
     /** Recording has stopped. A note is still a note, so its page stays up until it is written. */
     internal fun writingDown(isNote: Boolean): YawpUiState =
-        copy(status = EngineStatus.Transcribing, level = 0f, recordingIsNote = isNote)
+        copy(status = EngineStatus.Transcribing, recordingIsNote = isNote)
 }
 
 /**
@@ -181,6 +181,17 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private val _state = MutableStateFlow(YawpUiState())
     val state: StateFlow<YawpUiState> = _state.asStateFlow()
+
+    // Kept outside YawpUiState so 31.25 Hz microphone loudness ticks never recompose screens
+    // or wake accessibility/IME state collectors.
+    private val _level = MutableStateFlow(0f)
+    val level: StateFlow<Float> = _level.asStateFlow()
+
+    @Volatile private var cachedVocabulary: List<String> = emptyList()
+    @Volatile private var cachedSoundAlike: SoundAlike = SoundAlike(emptyList())
+    @Volatile private var cachedReplacementRules: List<WordReplacement> = emptyList()
+    @Volatile private var cachedReplacements: TextProcessor.CompiledReplacements =
+        TextProcessor.CompiledReplacements.EMPTY
 
     private val _toasts = Channel<String>(capacity = 16)
     val toasts: Flow<String> = _toasts.receiveAsFlow()
@@ -422,7 +433,7 @@ class YawpEngineCoordinator(private val context: Context) {
 
             audioRecorder.start(
                 onSamples = { samples, loudness ->
-                    _state.update { it.copy(level = loudness) }
+                    _level.value = loudness
                     worker.execute {
                         onAudioFrame(samples)
                     }
@@ -453,10 +464,10 @@ class YawpEngineCoordinator(private val context: Context) {
                 if (_state.value.settings.sounds) {
                     CuePlayer.play(Cue.START)
                 }
+                _level.value = 0f
                 _state.update {
                     it.copy(
                         status = EngineStatus.Recording,
-                        level = 0f,
                         livePreview = "",
                         recordingIsNote = isNote,
                         recordingStartedAtMs = SystemClock.elapsedRealtime(),
@@ -472,7 +483,7 @@ class YawpEngineCoordinator(private val context: Context) {
                 onMain { callbacks.onFailed(token, msg) }
                 return
             }
-            wakeModel(rec, onlineRec)
+            wakeModel(rec)
         }.onFailure { err ->
             active?.releaseOnlineStream()
             active?.discardSpools()
@@ -486,22 +497,17 @@ class YawpEngineCoordinator(private val context: Context) {
     /**
      * Reads a model Android may have moved out of memory back in while the user starts to speak,
      * instead of after they stop. The microphone is open by then, and its sound waits its turn.
-     * Only for Parakeet and Nemotron: other models can take seconds over silence.
+     * Only for offline Parakeet: other offline models can take seconds over silence, and streaming
+     * Nemotron pages weights in directly on the user's first live audio chunk without wasting a
+     * throwaway 1.6 s silence stream.
      */
-    private fun wakeModel(rec: OfflineRecognizer?, onlineRec: OnlineRecognizer?) {
+    private fun wakeModel(rec: OfflineRecognizer?) {
         val now = SystemClock.elapsedRealtime()
         if (now - modelUsedAtMs >= MAY_BE_SWAPPED_MS) {
-            when {
-                rec != null && loadedFamily == ModelFamily.NEMO_TRANSDUCER -> {
-                    runCatching { transcribeOnce(rec, FloatArray(WavCodec.SAMPLE_RATE)) }
-                        .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
-                        .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
-                }
-                onlineRec != null && loadedFamily == ModelFamily.NEMOTRON -> {
-                    runCatching { transcribeOnlineWhole(onlineRec, FloatArray(WavCodec.SAMPLE_RATE)) }
-                        .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
-                        .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
-                }
+            if (rec != null && loadedFamily == ModelFamily.NEMO_TRANSDUCER) {
+                runCatching { transcribeOnce(rec, FloatArray(WavCodec.SAMPLE_RATE)) }
+                    .onSuccess { Log.i("yawp", "woke the model in ${SystemClock.elapsedRealtime() - now} ms") }
+                    .onFailure { Log.w("yawp", "waking the model: ${it.message}") }
             }
         }
         modelUsedAtMs = now
@@ -581,14 +587,20 @@ class YawpEngineCoordinator(private val context: Context) {
                 try {
                     stream.acceptWaveform(samples, WavCodec.SAMPLE_RATE)
                     if (gate.isLive(session.token)) {
-                        while (onlineRec.isReady(stream)) onlineRec.decode(stream)
-                        val preview = onlineRec.getResult(stream).text.trim()
-                        if (preview != session.streamingText) {
-                            session.streamingText = preview
-                            if (!session.private) _state.update { it.copy(livePreview = preview) }
-                            onMain { session.callbacks.onLivePreview(session.token, preview) }
-                            session.early?.hear(Seams.withoutLastWord(preview)) { text ->
-                                tidy(text, session.modelName, session.language)
+                        var decodedAny = false
+                        while (onlineRec.isReady(stream)) {
+                            onlineRec.decode(stream)
+                            decodedAny = true
+                        }
+                        if (decodedAny) {
+                            val preview = onlineRec.getResult(stream).text.trim()
+                            if (preview != session.streamingText) {
+                                session.streamingText = preview
+                                if (!session.private) _state.update { it.copy(livePreview = preview) }
+                                onMain { session.callbacks.onLivePreview(session.token, preview) }
+                                session.early?.hear(Seams.withoutLastWord(preview)) { text ->
+                                    tidy(text, session.modelName, session.language)
+                                }
                             }
                         }
                     }
@@ -646,6 +658,7 @@ class YawpEngineCoordinator(private val context: Context) {
             return
         }
         val isNote = session.isNote || overrideAsNote
+        _level.value = 0f
         _state.update { it.writingDown(isNote) }
 
         val decodingFrom = SystemClock.elapsedRealtime()
@@ -778,8 +791,8 @@ class YawpEngineCoordinator(private val context: Context) {
             }
             _state.update { it.copy(history = historyStore.itemsNewestFirst()) }
             try {
-                speedLog.add(speed)
-                _state.update { it.copy(speeds = speedLog.read()) }
+                val updatedSpeeds = speedLog.add(speed)
+                _state.update { it.copy(speeds = updatedSpeeds) }
             } catch (e: IOException) {
                 // Only a measurement: not worth interrupting anyone for.
                 Log.w("yawp", "could not keep timings: ${e.message}")
@@ -835,10 +848,10 @@ class YawpEngineCoordinator(private val context: Context) {
         modelUsedAtMs = SystemClock.elapsedRealtime()
         gate.end(session.token)
         RecordingForegroundService.stop(context, session.token)
+        _level.value = 0f
         _state.update {
             it.copy(
                 status = readyOrUnavailableStatus(),
-                level = 0f,
                 livePreview = "",
                 recordingIsNote = false,
                 recordingStartedAtMs = null,
@@ -1535,13 +1548,33 @@ class YawpEngineCoordinator(private val context: Context) {
 
     private fun tidy(raw: String, modelName: String, language: String): String {
         val settings = _state.value.settings
+        val compiledRules = if (settings.replacements == cachedReplacementRules) {
+            cachedReplacements
+        } else {
+            TextProcessor.CompiledReplacements.compile(settings.replacements).also {
+                cachedReplacements = it
+                cachedReplacementRules = settings.replacements
+            }
+        }
+        val names = if (ModelCatalog.writesEnglish(modelName, language)) {
+            if (settings.vocabulary == cachedVocabulary) {
+                cachedSoundAlike
+            } else {
+                SoundAlike(settings.vocabulary).also {
+                    cachedSoundAlike = it
+                    cachedVocabulary = settings.vocabulary
+                }
+            }
+        } else {
+            null
+        }
         return TextProcessor.tidyText(
             raw = raw,
-            rules = settings.replacements,
+            compiledRules = compiledRules,
             spokenCommands = settings.spokenCommands,
             dropFillers = settings.dropFillers,
             // In another language the same spelling sounds different.
-            names = if (ModelCatalog.writesEnglish(modelName, language)) SoundAlike(settings.vocabulary) else null,
+            names = names,
         )
     }
 

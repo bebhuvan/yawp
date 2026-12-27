@@ -31,8 +31,14 @@ object Seams {
         val unchanged = before to after
         val last = lastWord(before) ?: return unchanged
         val first = firstWord(after) ?: return unchanged
-        val (heardLast, heardFirst) = heard.trim().split(space).zipWithNext()
-            .firstOrNull { (a, b) -> sameWord(a, last) && sameWord(b, first) } ?: return unchanged
+        val words = heard.trim().split(space)
+        val mid = words.size / 2
+        val match = words.zipWithNext()
+            .withIndex()
+            .filter { (_, pair) -> sameWord(pair.first, last) && sameWord(pair.second, first) }
+            .minByOrNull { (idx, _) -> kotlin.math.abs((idx + 1) - mid) }
+            ?.value ?: return unchanged
+        val (heardLast, heardFirst) = match
         val kept = before.trimEnd().length - last.length
         val start = after.length - after.trimStart().length
         val end = heardLast.drop(withoutEnd(heardLast).length)

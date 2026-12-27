@@ -20,6 +20,8 @@
 //!
 //! Vocabulary with anything but the letters A to Z, or digits in a compound, is left out.
 
+use std::collections::{HashMap, HashSet};
+
 use crate::correction::is_common;
 
 /// Most edits between a heard word and the one it sounds like.
@@ -33,9 +35,12 @@ const MAX_SPAN: usize = 3;
 #[derive(Debug, Default)]
 pub struct SoundAlike {
     /// Every entry in lowercase: what is spelled like one of them is right already.
-    listed: Vec<String>,
+    listed: HashSet<String>,
     names: Vec<Term>,
-    compounds: Vec<Term>,
+    by_folded: HashMap<String, Vec<usize>>,
+    by_sound: HashMap<Sound, Vec<usize>>,
+    /// Lowercase compound letters -> preferred spelling (first listed wins).
+    compounds: HashMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -63,7 +68,7 @@ impl SoundAlike {
     pub fn new(vocabulary: &[String]) -> Self {
         let mut this = Self::default();
         for text in vocabulary.iter().map(|text| text.trim()) {
-            this.listed.push(text.to_lowercase());
+            this.listed.insert(text.to_lowercase());
             let has = |kind: fn(&char) -> bool| text.chars().any(|c| kind(&c));
             let lower = has(char::is_ascii_lowercase);
             if text.len() >= 3
@@ -71,7 +76,17 @@ impl SoundAlike {
                 && text.starts_with(|c: char| c.is_ascii_uppercase())
                 && lower
             {
-                this.names.push(Term::new(text));
+                let idx = this.names.len();
+                let term = Term::new(text);
+                this.by_folded
+                    .entry(term.folded.clone())
+                    .or_default()
+                    .push(idx);
+                this.by_sound
+                    .entry(term.sound.clone())
+                    .or_default()
+                    .push(idx);
+                this.names.push(term);
             }
             let capital_inside = lower && text.chars().skip(1).any(|c| c.is_ascii_uppercase());
             if text.len() >= 4
@@ -79,7 +94,9 @@ impl SoundAlike {
                 && (capital_inside
                     || (!has(char::is_ascii_uppercase) && text.len() >= LONG_COMPOUND))
             {
-                this.compounds.push(Term::new(text));
+                this.compounds
+                    .entry(text.to_ascii_lowercase())
+                    .or_insert_with(|| text.to_owned());
             }
         }
         this
@@ -124,8 +141,8 @@ impl SoundAlike {
                 return None;
             }
             let glued: String = group.iter().map(|w| w.stem.to_ascii_lowercase()).collect();
-            let term = self.compounds.iter().find(|term| term.letters == glued)?;
-            Some((term.text.as_str(), span))
+            let term = self.compounds.get(&glued)?;
+            Some((term.as_str(), span))
         })
     }
 
@@ -151,22 +168,24 @@ impl SoundAlike {
             i > 0 && words[i - 1].capitalized() && !opens_sentence(words[i - 1].start, text);
         let heard = word.stem.to_ascii_lowercase();
         let spelling = folded(&heard);
-        let sound = (!in_title).then(|| Sound::of(&heard));
-        nearest(self.names.iter().filter_map(|term| {
-            if term.folded == spelling {
-                return Some((term, 0));
-            }
-            if sound.as_ref() != Some(&term.sound) {
-                return None;
-            }
+        if let Some(indices) = self.by_folded.get(&spelling) {
+            return nearest(indices.iter().map(|&idx| (&self.names[idx], 0)))
+                .map(|(term, _)| term.text.as_str());
+        }
+        if in_title {
+            return None;
+        }
+        let sound = Sound::of(&heard);
+        let indices = self.by_sound.get(&sound)?;
+        nearest(indices.iter().filter_map(|&idx| {
+            let term = &self.names[idx];
             edits(&heard, &term.letters, MAX_EDITS).map(|edits| (term, 1 + edits))
         }))
         .map(|(term, _)| term.text.as_str())
     }
 
     fn lists(&self, stem: &str) -> bool {
-        let stem = stem.to_lowercase();
-        self.listed.contains(&stem)
+        self.listed.contains(&stem.to_lowercase())
     }
 }
 
@@ -299,7 +318,7 @@ fn folded(letters: &str) -> String {
 /// Roughly how a word sounds: the consonants of Metaphone (Lawrence Philips, 1990) with
 /// "b" and "p", "d" and "t" kept apart, the first vowel, whether a vowel ends it, and the
 /// number of syllables.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Sound {
     consonants: String,
     first_vowel: &'static str,
@@ -431,22 +450,24 @@ fn edits(a: &str, b: &str, limit: usize) -> Option<usize> {
     if a.len().abs_diff(b.len()) > limit {
         return None;
     }
-    let mut d = vec![vec![0; b.len() + 1]; a.len() + 1];
-    for i in 0..=a.len() {
-        for j in 0..=b.len() {
-            d[i][j] = if i == 0 || j == 0 {
-                i + j
-            } else {
-                let changed = d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
-                let mut least = changed.min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
-                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                    least = least.min(d[i - 2][j - 2] + 1);
-                }
-                least
-            };
+    let cols = b.len() + 1;
+    let mut prev2 = vec![0; cols];
+    let mut prev1: Vec<usize> = (0..cols).collect();
+    let mut curr = vec![0; cols];
+    for i in 1..=a.len() {
+        curr[0] = i;
+        for j in 1..=b.len() {
+            let changed = prev1[j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut least = changed.min(prev1[j] + 1).min(curr[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(prev2[j - 2] + 1);
+            }
+            curr[j] = least;
         }
+        std::mem::swap(&mut prev2, &mut prev1);
+        std::mem::swap(&mut prev1, &mut curr);
     }
-    Some(d[a.len()][b.len()]).filter(|edits| *edits <= limit)
+    Some(prev1[b.len()]).filter(|edits| *edits <= limit)
 }
 
 #[cfg(test)]

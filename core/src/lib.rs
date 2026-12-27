@@ -21,5 +21,5 @@ pub use history::{Dictation, Format, Query, export};
 pub use live::{Live, PhraseDetector, PhraseRules};
 pub use score::{WordErrors, word_errors};
 pub use sound::SoundAlike;
-pub use text::{FILLERS, apply_spoken_commands, for_typing, replace_words};
+pub use text::{FILLERS, Replacements, apply_spoken_commands, for_typing, replace_words};
 pub use wav::{WavError, read_wav};

@@ -44,6 +44,10 @@ class SeamsTest {
         assertEquals("un |été chaud", mended("un ", "Été chaud", "un été"))
         assertEquals("I asked |NASA about it", mended("I asked ", "NASA about it", "asked nasa about"))
         assertEquals("please tell |us that", mended("please tell. ", "us that", "tell US that"))
+        assertEquals(
+            "wait no. No, |no it was fine",
+            mended("wait no. No. ", "No it was fine", "wait no. No, no it was fine"),
+        )
     }
 
     @Test

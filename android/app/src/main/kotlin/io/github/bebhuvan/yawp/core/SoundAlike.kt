@@ -19,8 +19,9 @@ import java.util.Locale
 class SoundAlike(vocabulary: List<String>) {
     /** Every entry in lowercase: what is spelled like one of them is right already. */
     private val listed = vocabulary.map { it.trim().lowercase(Locale.ROOT) }.toSet()
-    private val names = ArrayList<Term>()
-    private val compounds = ArrayList<Term>()
+    private val byFolded = HashMap<String, ArrayList<Term>>()
+    private val bySound = HashMap<Sound, ArrayList<Term>>()
+    private val compounds = HashMap<String, String>()
 
     private class Term(val text: String) {
         val letters = text.lowercase(Locale.ROOT)
@@ -32,19 +33,21 @@ class SoundAlike(vocabulary: List<String>) {
         for (text in vocabulary.map { it.trim() }) {
             val hasLower = text.any { it in 'a'..'z' }
             if (text.length >= 3 && text.all(::isLetter) && text[0] in 'A'..'Z' && hasLower) {
-                names.add(Term(text))
+                val term = Term(text)
+                byFolded.getOrPut(term.folded) { ArrayList() }.add(term)
+                bySound.getOrPut(term.sound) { ArrayList() }.add(term)
             }
             val capitalInside = hasLower && text.drop(1).any { it in 'A'..'Z' }
             val longLowercase = text.length >= LONG_COMPOUND && text.none { it in 'A'..'Z' }
             if (text.length >= 4 && text.all { isLetter(it) || it in '0'..'9' } && (capitalInside || longLowercase)) {
-                compounds.add(Term(text))
+                compounds.putIfAbsent(text.lowercase(Locale.ROOT), text)
             }
         }
     }
 
     /** [text] with the vocabulary's spelling where it sounds the same. */
     fun apply(text: String): String {
-        if (names.isEmpty() && compounds.isEmpty()) return text
+        if (byFolded.isEmpty() && compounds.isEmpty()) return text
         val words = words(text)
         val out = StringBuilder(text.length)
         var copied = 0
@@ -73,7 +76,7 @@ class SoundAlike(vocabulary: List<String>) {
                 group.zipWithNext().all { (a, b) -> text.substring(a.stemEnd, b.start).let { it == " " || it == "-" } }
             if (!joinable) continue
             val glued = group.joinToString("") { it.stem.lowercase(Locale.ROOT) }
-            compounds.find { it.letters == glued }?.let { return it.text to span }
+            compounds[glued]?.let { return it to span }
         }
         return null
     }
@@ -92,17 +95,20 @@ class SoundAlike(vocabulary: List<String>) {
         // Nor in a title, such as "A Study in Scarlet", but there the spelling still does.
         val inTitle = i > 0 && words[i - 1].capitalized && !opensSentence(words[i - 1].start, text)
         val spelling = folded(heard)
-        val sound = if (inTitle) null else Sound.of(heard)
+        byFolded[spelling]?.let { foldedMatches ->
+            val first = foldedMatches.first().text
+            return if (foldedMatches.all { it.text == first }) first else null
+        }
+        if (inTitle) return null
+        val sound = Sound.of(heard)
+        val soundMatches = bySound[sound] ?: return null
 
         var best: Term? = null
         var lowest = Int.MAX_VALUE
         var tied = false
-        for (term in names) {
-            val rank = when {
-                term.folded == spelling -> 0
-                term.sound == sound -> 1 + (edits(heard, term.letters, MAX_EDITS) ?: continue)
-                else -> continue
-            }
+        for (term in soundMatches) {
+            val dist = edits(heard, term.letters, MAX_EDITS) ?: continue
+            val rank = 1 + dist
             if (rank < lowest) {
                 best = term
                 lowest = rank
@@ -326,22 +332,27 @@ class SoundAlike(vocabulary: List<String>) {
 
         /** Letters to insert, delete, change or swap to get from [a] to [b]; null past [limit]. */
         fun edits(a: String, b: String, limit: Int): Int? {
-            val d = Array(a.length + 1) { IntArray(b.length + 1) }
-            for (i in 0..a.length) {
-                for (j in 0..b.length) {
-                    if (i == 0 || j == 0) {
-                        d[i][j] = i + j
-                        continue
-                    }
-                    val changed = d[i - 1][j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
-                    var least = minOf(changed, d[i - 1][j] + 1, d[i][j - 1] + 1)
+            if (kotlin.math.abs(a.length - b.length) > limit) return null
+            val cols = b.length + 1
+            var prev2 = IntArray(cols)
+            var prev1 = IntArray(cols) { it }
+            var curr = IntArray(cols)
+            for (i in 1..a.length) {
+                curr[0] = i
+                for (j in 1..b.length) {
+                    val changed = prev1[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1
+                    var least = minOf(changed, prev1[j] + 1, curr[j - 1] + 1)
                     if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                        least = minOf(least, d[i - 2][j - 2] + 1)
+                        least = minOf(least, prev2[j - 2] + 1)
                     }
-                    d[i][j] = least
+                    curr[j] = least
                 }
+                val tmp = prev2
+                prev2 = prev1
+                prev1 = curr
+                curr = tmp
             }
-            return d[a.length][b.length].takeIf { it <= limit }
+            return prev1[b.length].takeIf { it <= limit }
         }
     }
 }
