@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.2 (2026-12-27)
+
+- Android: split microphone loudness out of `YawpUiState` so 31 Hz voice-meter updates no longer recompose app screens or
+  wake the floating-mic accessibility collector while recording; removed redundant overlay layout passes.
+- Linux: stopped the GTK4 voice-line frame-clock tick callback while the line is settled, eliminating continuous idle
+  60–120 Hz wakeups whenever the window is open.
+- Linux and Android: guarded streaming `getResult()` and `EarlyClean` checks so they only run when a streaming chunk
+  actually decoded; skipped the throwaway 1.6 s silence wake-up stream for Nemotron Streaming.
+- Linux and Android: precompiled and cached word-replacement rules and `SoundAlike` phonetic indices across dictations,
+  switched Rust common-word lookup to binary search, anchored seam matching closest to the window midpoint for repeated
+  words, decoded Linux offline retries ≤ 30 s whole-clip to match Android, and removed per-frame spool copies and
+  redundant history/speed-log reads on Android.
+
 ## 1.2.1 (2026-12-26)
 
 - Linux and Android: added **Nemotron Streaming** (`nemotron-3.5`, 40 languages including Hindi), a cache-aware streaming
