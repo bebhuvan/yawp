@@ -27,7 +27,7 @@
 </header>
 <section class="opening">
 <h1>Go on, say something.</h1>
-<p>Hold a key, talk, let go. Your words are typed where your cursor is, and your voice never leaves your device.</p>
+<p>Hold a key — or press to start and press to stop. Your words are typed where your cursor is, and your voice never leaves your device.</p>
 <p class="get"><a class="button" href="https://github.com/bebhuvan/yawp/releases/latest">Download for Linux and Android</a> <span>Free and open source. No account.</span></p>
 </section>
 <!-- Written by the app's own pen, linux/src/ui/squiggle.rs. -->
@@ -52,17 +52,21 @@
 <section id="install" class="install">
 <div>
 <h2>Install on Linux</h2>
-<p>yawp needs an x86-64 computer with Wayland and PipeWire. It types on Hyprland, Sway and similar desktops. On GNOME and KDE, which are untested, expect to paste the text yourself.</p>
+<p>One x86-64 download works across Ubuntu 24.04 &amp; 26.04 LTS, Linux Mint 22, Pop!_OS 24.04, Debian 13, Fedora, Arch and openSUSE — on Wayland (Hyprland, Sway, GNOME, KDE Plasma, COSMIC) and X11 (Cinnamon, Xfce, MATE, i3), with PipeWire.</p>
 </div>
 <ol>
-<li><p>Install what it runs on. On Arch:</p>
-<pre tabindex="0"><code>sudo pacman -S --needed pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl</code></pre>
-<p>On Debian 13:</p>
-<pre tabindex="0"><code>sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2</code></pre></li>
+<li><p>Install what it runs on. On Ubuntu 24.04 LTS / Linux Mint 22 / Pop!_OS 24.04:</p>
+<pre tabindex="0"><code>sudo apt install pipewire libgtk-4-1 libadwaita-1-0 librsvg2-common adwaita-icon-theme fontconfig curl bzip2 wl-clipboard xclip xdotool</code></pre>
+<p>On Ubuntu 26.04 LTS / Debian 13:</p>
+<pre tabindex="0"><code>sudo apt install pipewire libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme fontconfig curl bzip2 wl-clipboard wtype</code></pre>
+<p>On Fedora:</p>
+<pre tabindex="0"><code>sudo dnf install pipewire gtk4 libadwaita gtk4-layer-shell librsvg2 adwaita-icon-theme fontconfig curl bzip2 wl-clipboard wtype</code></pre>
+<p>On Arch:</p>
+<pre tabindex="0"><code>sudo pacman -S --needed pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell fontconfig curl</code></pre></li>
 <li><p><a href="https://github.com/bebhuvan/yawp/releases/latest">Download yawp</a>, then unpack and install it for your user:</p>
 <pre tabindex="0"><code>tar -xzf yawp-*-linux-x86_64.tar.gz
 yawp-*-linux-x86_64/install</code></pre></li>
-<li><p>Open yawp, choose a speech model (110 or 660 MB), and <a href="https://github.com/bebhuvan/yawp#bind-a-key">pick the key you will hold</a>.</p></li>
+<li><p>Open yawp, choose a speech model, and <a href="https://github.com/bebhuvan/yawp#bind-a-key">set up hold-to-talk or press-to-toggle</a> (built into Preferences › Shortcut on GNOME 48+, KDE Plasma 6 and Hyprland).</p></li>
 </ol>
 </section>
 
@@ -70,7 +74,7 @@ yawp-*-linux-x86_64/install</code></pre></li>
 <div>
 <h2>On your phone, too</h2>
 <p>On Android there is a voice keyboard, a floating button for any app, and quick notes. It needs Android 8 or newer.</p>
-<p>On a 64-bit ARM phone, <a href="https://github.com/bebhuvan/yawp/releases/latest">download the file ending in .apk</a> and open it. Android will ask you to allow it, because it does not come from a store.</p>
+<p>On a 64-bit ARM phone, install from <a href="https://github.com/bebhuvan/yawp/releases/latest">GitHub Releases</a> (download the file ending in <code>.apk</code> and open it; Android asks you to allow sideloading when installing outside a store).</p>
 </div>
 <img src="phone.webp" width="810" height="1688" alt="yawp on a phone while it listens: a yellow page with the words so far, the looping line, and a stop button." loading="lazy">
 </section>

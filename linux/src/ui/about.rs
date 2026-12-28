@@ -37,6 +37,7 @@ pub fn show(app: &Rc<App>) {
             "Matching names by sound, adapted from Hex by Christopher Langton (MIT)",
             "GTK https://gtk.org",
             "libadwaita https://gnome.pages.gitlab.gnome.org/libadwaita/",
+            "gtk4-layer-shell https://github.com/wmww/gtk4-layer-shell (MIT)",
         ],
     );
     app.show_window();

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Builds the SHA-256-pinned gtk4-layer-shell C library into .assets/gtk4-layer-shell-prefix
+# so portable release builds can compile and bundle libgtk4-layer-shell.so.0 on Ubuntu 24.04
+# (where the distribution does not package it).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+scripts/fetch gtk4-layer-shell
+row=$(grep -v '^#' assets.tsv | awk -F'\t' '$1 == "gtk4-layer-shell" && $2 == "build"')
+[[ -n $row ]] || { echo "build-layer-shell: gtk4-layer-shell missing from assets.tsv" >&2; exit 1; }
+IFS=$'\t' read -r _ _ sha _ url <<<"$row"
+archive=".assets/$(basename "$url")"
+prefix="$PWD/.assets/gtk4-layer-shell-prefix"
+
+if [[ -f $prefix/lib/libgtk4-layer-shell.so.0 && -f $prefix/lib/pkgconfig/gtk4-layer-shell-0.pc && -f $prefix/.sha256 ]] &&
+	[[ $(cat "$prefix/.sha256") == "$sha" ]]; then
+	echo "$prefix"
+	exit 0
+fi
+
+rm -rf "$prefix"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+tar -xzf "$archive" -C "$work"
+src=("$work"/gtk4-layer-shell-*)
+
+meson setup "$work/build" "${src[0]}" \
+	--prefix="$prefix" \
+	--libdir=lib \
+	--buildtype=release \
+	-Dintrospection=false \
+	-Dvapi=false \
+	-Ddocs=false \
+	-Dexamples=false \
+	-Dtests=false >/dev/null
+ninja -C "$work/build" install >/dev/null
+printf '%s\n' "$sha" >"$prefix/.sha256"
+echo "$prefix"

@@ -1,6 +1,6 @@
-# Builds the Linux download, then installs it the way a stranger would, on a fresh Debian and a
-# fresh Arch. release.yml runs this before it drafts anything. To run it alone, push to a branch
-# named try-download. It fetches a speech model, so it is not part of the checks on every push.
+# Builds the portable Linux download on Ubuntu 24.04 (glibc 2.39, Pango 1.52, GTK 4.14),
+# enforces the ELF ABI ceiling, then installs it the way a stranger would across Ubuntu 24.04,
+# Ubuntu 26.04, Debian 13, Arch and Fedora. release.yml runs this before it drafts anything.
 name: linux-download
 on:
   workflow_call:
@@ -14,25 +14,23 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 # 2026-11-24
     steps:
       - name: Build tools and system libraries
         run: |
-          apt-get update
-          apt-get install --yes --no-install-recommends \
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
             ca-certificates curl git bzip2 build-essential pkg-config clang libclang-dev \
-            rustup jq libpipewire-0.3-dev libasound2-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+            jq meson ninja-build libwayland-dev wayland-protocols \
+            libpipewire-0.3-dev libasound2-dev libgtk-4-dev libadwaita-1-dev
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build
+      - name: Build portable Linux archive
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          # Debian's rustup installs what rust-toolchain.toml pins when asked to show it; newer ones do not.
           rustup show active-toolchain || rustup toolchain install
-          scripts/fetch sherpa-onnx-lib
-          scripts/package
+          scripts/fetch sherpa-onnx-lib gtk4-layer-shell
+          BUNDLE_LAYER_SHELL=1 scripts/package
+          scripts/check-abi --require-runpath target/release/yawp target/release/yawp-ctl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-download
@@ -45,21 +43,42 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The newest images on purpose: that is what people have. The first list is what
-          # README.md tells them to install; the second is only what the test needs.
-          # Arch's sway asks for a scheduling privilege that a container refuses, so that is taken off.
+          - system: ubuntu-24.04-x11
+            image: ubuntu:24.04
+            args: "--x11"
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends
+              pipewire xclip xdotool libgtk-4-1 libadwaita-1-0 librsvg2-common adwaita-icon-theme curl bzip2 fontconfig
+              ca-certificates xvfb dbus-daemon
+          - system: ubuntu-26.04
+            image: ubuntu:26.04
+            args: ""
+            install: >-
+              apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends
+              pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2 fontconfig
+              ca-certificates sway grim jq dbus-daemon
           - system: debian
             image: debian:trixie-slim
+            args: ""
             install: >-
               apt-get update && apt-get install --yes --no-install-recommends
-              pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2
+              pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2 fontconfig
               ca-certificates sway grim jq dbus-daemon
           - system: arch
             image: archlinux:latest
+            args: ""
             install: >-
               pacman -Syu --noconfirm --needed
-              pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
+              pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl fontconfig
               sway grim jq
+              && setcap -r /usr/bin/sway
+          - system: fedora
+            image: fedora:latest
+            args: ""
+            install: >-
+              dnf install -y --setopt=install_weak_deps=False
+              pipewire wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell librsvg2 adwaita-icon-theme curl bzip2 fontconfig
+              ca-certificates sway grim jq dbus-daemon util-linux libcap
               && setcap -r /usr/bin/sway
     container: ${{ matrix.image }}
     steps:
@@ -74,9 +93,9 @@ jobs:
       - run: |
           useradd --create-home stranger
           chown -R stranger download
-          su stranger -c 'scripts/try-download download'
+          su stranger -c "scripts/try-download ${{ matrix.args }} download"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && matrix.args == ''
         with:
           name: window-on-${{ matrix.system }}
           path: download/window.png

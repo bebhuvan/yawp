@@ -492,7 +492,7 @@ object ModelCatalog {
     fun asset(name: String): PinnedAsset? = ASSETS[name]
 
     fun isValidModelName(name: String): Boolean {
-        if (name.isEmpty() || name == "." || name == "..") return false
+        if (name.isBlank() || name != name.trim() || name == "." || name == "..") return false
         if (name.startsWith(".") || name.endsWith(".removing")) return false
         return name.none { it == '/' || it == '\\' || it == '\u0000' || it.isISOControl() }
     }
@@ -738,7 +738,7 @@ object ModelCatalog {
     private fun optionalText(dir: File, name: String): String? {
         val file = File(dir, name)
         if (!file.isFile) return null
-        val trimmed = runCatching { file.readText().trim() }.getOrNull().orEmpty()
+        val trimmed = runCatching { file.readText().replace("\u0000", "").trim() }.getOrNull().orEmpty()
         return trimmed.ifEmpty { null }
     }
 }

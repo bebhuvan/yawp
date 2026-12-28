@@ -1523,3 +1523,44 @@ multilingual word matching that both apps now handle consistently:
   (amends D88):** `handleCapsulePressDown` reuses `refreshWindowContext`'s resolved node, and non-editable container
   nodes fall back to private/copied-only mode.
 
+## D93. Universal Linux distribution & desktop support with zero new Rust crates (amends D25, D27, D30)
+
+Three build choices previously restricted the Linux release archive to Debian 13 / Arch / 2025+ wlroots desktops:
+`pango v1_56` (used solely to register the bundled font), compiling against Debian 13's `glibc 2.41`, and linking
+`libgtk4-layer-shell.so.0` without a fallback for distributions (Ubuntu 24.04 LTS, Linux Mint 22) that do not package
+it. Meanwhile `sherpa-onnx` v2.0.3 static libraries require only `GLIBCXX_3.4.29`, and yawp already targets GTK 4.14
+and libadwaita 1.5 (the exact Ubuntu 24.04 LTS versions).
+
+- **Drop `pango v1_56` (amends D27):** `AlbertSans.ttf` is now installed into `$XDG_DATA_HOME/fonts/yawp/` by
+  `scripts/install` and ensured before GTK initializes in `ui::ensure_bundled_font()`. Fontconfig discovers it on every
+  Pango version (including Ubuntu 24.04's Pango 1.52) with one fewer crate and no `unsafe` FFI.
+- **Build portable releases on Ubuntu 24.04 (`glibc 2.39`) with an ELF ABI gate (amends D25):** `linux-download.yml`
+  builds on `ubuntu-24.04`, pins `gtk4-layer-shell` v1.3.0 by commit + SHA-256 in `assets.tsv`, sets
+  `RUNPATH=$ORIGIN/../lib/yawp`, and runs `scripts/check-abi` to fail CI if `GLIBC > 2.39`, `GLIBCXX > 3.4.32`, or
+  `pango_font_map_add_font_file` ever re-enters the binary. `scripts/install` uses the host system's
+  `libgtk4-layer-shell.so.0` when present (so rolling distros keep it matched to their GTK 4) and installs the bundled
+  fallback copy only when absent.
+- **Clean multi-backend pasting without new crates (amends D30):**
+  - *wlroots / virtual-keyboard Wayland* (Hyprland, Sway, Niri, River, COSMIC): unchanged (`wl-clipboard` + `wtype`).
+  - *X11* (Linux Mint Cinnamon, Xfce, MATE, i3, Ubuntu X11): `xclip` (saving/restoring both `clipboard` and `primary`
+    with `UTF8_STRING` support and `x-kde-passwordManagerHint` exclusion) + `xdotool key --clearmodifiers Shift+Insert`.
+  - *GNOME & KDE Plasma 6 Wayland*: `org.freedesktop.portal.RemoteDesktop` (`NotifyKeyboardKeysym` for `Shift+Insert`,
+    `persist_mode = 2`, rolling single-use `restore_token` persisted atomically at `0600` in
+    `$XDG_STATE_HOME/yawp/portal-token`) + `org.freedesktop.portal.Clipboard` (avoids `wl-copy`'s focus-stealing
+    workaround on GNOME Mutter, which omits `wlr-data-control`), all implemented directly over `gtk::gio::DBusConnection`
+    with zero new crates and zero `unsafe`.
+- **Both hold-to-talk and press-to-toggle everywhere:** `portal::GlobalShortcuts` integrates
+  `org.freedesktop.portal.GlobalShortcuts` silently on startup (no unasked dialog) and exposes a native *Choose…* button
+  in Preferences › Shortcut for *Hold to talk* (`Activated` → `Start`, `Deactivated` → `Stop`) and *Press to start,
+  press to stop* (`Activated` → `Toggle`) on GNOME 48+ (Ubuntu 26.04+), KDE Plasma 6, and Hyprland. Preferences ›
+  Shortcut also adapts to `$XDG_CURRENT_DESKTOP` and resolves the full `yawp-ctl` path when `~/.local/bin` is not in
+  `PATH`.
+- **Autostart across systemd and XDG desktops:** `login::set` uses `yawp.service` (keeping D67's `MemorySwapMax=0`)
+  when `graphical-session.target` is active, and `~/.config/autostart/io.github.bebhuvan.Yawp.desktop` on desktops that
+  do not activate `graphical-session.target` (Linux Mint Cinnamon, Xfce, MATE, plain X11).
+- **Rejected:** `ydotool` / `/dev/uinput` (root daemon / `input` group security trade-off, D30), GNOME Shell extensions
+  (break across releases), IBus engine (conflicts with user keyboard layouts / IMEs), Flatpak as primary package
+  (adds `yawp-ctl` latency and fights systemd/clipboard/local-CLI Polish pipes), and heavy D-Bus/async Rust crates
+  (`zbus`, `tokio`, `ashpd`) when `gio::DBusConnection` is already linked.
+
+

@@ -13,8 +13,9 @@ use gtk::glib;
 use super::window::plural;
 use crate::{
     app::App,
-    login, models, paths,
+    login, models, paths, portal,
     settings::{Appearance, Keep, PAUSE_RANGE, Settings, THREAD_RANGE},
+    typing::{self, Desktop, Session},
 };
 
 struct LanguageRow {
@@ -62,6 +63,9 @@ pub struct Preferences {
     /// Failed dictations kept as audio; hidden when there are none.
     unfinished: adw::PreferencesGroup,
     unfinished_rows: RefCell<Vec<adw::ActionRow>>,
+    portal_paste_row: Option<adw::ActionRow>,
+    portal_shortcuts_group: adw::PreferencesGroup,
+    portal_shortcuts: RefCell<Vec<(String, adw::ActionRow)>>,
 }
 
 struct CustomModelRow {
@@ -89,7 +93,7 @@ impl Preferences {
         let dialog = adw::PreferencesDialog::builder()
             .search_enabled(false)
             .build();
-        let general = general(app);
+        let (general, portal_paste_row) = general(app);
         let unfinished = adw::PreferencesGroup::builder()
             .title("Unfinished recordings")
             .description(
@@ -103,7 +107,8 @@ impl Preferences {
         dialog.add(&page);
         dialog.add(&super::words::page(app));
         dialog.add(&polish_page(app));
-        dialog.add(&shortcut_page());
+        let (shortcuts_page, portal_shortcuts_group, portal_shortcuts) = shortcut_page(app);
+        dialog.add(&shortcuts_page);
         let preferences = Self {
             app: Rc::downgrade(app),
             dialog,
@@ -112,6 +117,9 @@ impl Preferences {
             language,
             unfinished,
             unfinished_rows: RefCell::default(),
+            portal_paste_row,
+            portal_shortcuts_group,
+            portal_shortcuts: RefCell::new(portal_shortcuts),
         };
         preferences.refresh();
         preferences
@@ -128,6 +136,8 @@ impl Preferences {
             return;
         };
         self.refresh_unfinished(&app);
+        self.refresh_portal_paste();
+        self.refresh_portal_shortcuts(&app);
         let settings = app.settings();
         let chosen = settings.model;
         let show_language = models::supports_language_choice(&chosen)
@@ -206,6 +216,39 @@ impl Preferences {
 }
 
 impl Preferences {
+    fn refresh_portal_paste(&self) {
+        let Some(row) = &self.portal_paste_row else {
+            return;
+        };
+        row.set_subtitle(match portal::remote_paste_status() {
+            portal::RemotePasteStatus::Ready => "Allowed — yawp can paste into focused windows",
+            portal::RemotePasteStatus::Declined => {
+                "Not allowed — click Allow to enable automatic pasting"
+            }
+            portal::RemotePasteStatus::NeedsPermission => {
+                "Grant one-time desktop permission so yawp can paste into focused windows"
+            }
+        });
+    }
+
+    fn refresh_portal_shortcuts(&self, app: &Rc<App>) {
+        let available = app.has_global_shortcuts();
+        self.portal_shortcuts_group.set_visible(available);
+        if !available {
+            return;
+        }
+        let bound = app.bound_shortcuts();
+        for (id, row) in self.portal_shortcuts.borrow().iter() {
+            let trigger = bound
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| s.trigger.as_str())
+                .filter(|t| !t.is_empty())
+                .unwrap_or("Not set");
+            row.set_subtitle(trigger);
+        }
+    }
+
     fn refresh_unfinished(&self, app: &Rc<App>) {
         for row in self.unfinished_rows.borrow_mut().drain(..) {
             self.unfinished.remove(&row);
@@ -281,7 +324,7 @@ fn confirm_forget(button: &gtk::Button, app: &Weak<App>, path: &Path) {
     confirm.present(Some(button));
 }
 
-fn general(app: &Rc<App>) -> adw::PreferencesPage {
+fn general(app: &Rc<App>) -> (adw::PreferencesPage, Option<adw::ActionRow>) {
     let settings = app.settings();
     let page = adw::PreferencesPage::builder()
         .title("General")
@@ -289,20 +332,50 @@ fn general(app: &Rc<App>) -> adw::PreferencesPage {
         .name("general")
         .build();
 
-    page.add(&dictation_group(app, &settings));
+    let (dictation, paste_row) = dictation_group(app, &settings);
+    page.add(&dictation);
     page.add(&history_group(app, &settings));
     page.add(&system_group(app, &settings));
-    page
+    (page, paste_row)
 }
 
-fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup {
+fn portal_paste_row(app: &Rc<App>) -> Option<adw::ActionRow> {
+    if typing::current_session() != Session::Wayland
+        || typing::uses_virtual_keyboard()
+        || !portal::remote_desktop_available()
+    {
+        return None;
+    }
+    let paste_row = adw::ActionRow::builder()
+        .title("Automatic pasting")
+        .subtitle("Grant one-time desktop permission so yawp can paste into focused windows")
+        .build();
+    let allow = gtk::Button::builder()
+        .label("Allow…")
+        .valign(gtk::Align::Center)
+        .build();
+    allow.add_css_class("line");
+    let weak = Rc::downgrade(app);
+    allow.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.authorize_portal_paste();
+        }
+    });
+    paste_row.add_suffix(&allow);
+    Some(paste_row)
+}
+
+fn dictation_group(
+    app: &Rc<App>,
+    settings: &Settings,
+) -> (adw::PreferencesGroup, Option<adw::ActionRow>) {
     let dictation = adw::PreferencesGroup::builder().title("Dictation").build();
     let indicator = adw::SwitchRow::builder()
         .title("Recording indicator")
         .subtitle("A small pill at the top of the screen while yawp listens")
         .active(settings.indicator)
         .build();
-    if !gtk4_layer_shell::is_supported() {
+    if !super::indicator::is_supported() {
         indicator.set_sensitive(false);
         indicator.set_subtitle("This desktop does not support overlays (wlr layer shell)");
     }
@@ -313,6 +386,10 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         }
     });
     dictation.add(&indicator);
+    let paste_row = portal_paste_row(app);
+    if let Some(row) = &paste_row {
+        dictation.add(row);
+    }
     let pause = adw::SpinRow::builder()
         .title("Pause that ends a phrase")
         .subtitle("Seconds. Shorter shows text sooner; longer keeps sentences whole")
@@ -388,7 +465,7 @@ fn dictation_group(app: &Rc<App>, settings: &Settings) -> adw::PreferencesGroup 
         }
     });
     dictation.add(&auto_clean);
-    dictation
+    (dictation, paste_row)
 }
 
 /// The microphone to record from. One that was chosen but is not connected now
@@ -1232,39 +1309,214 @@ fn show_model_picker(anchor: &gtk::Button, target: &adw::EntryRow, models: &[Str
     popover.popup();
 }
 
-fn shortcut_page() -> adw::PreferencesPage {
+fn bin_command_prefix(name: &str) -> String {
+    let exe = std::env::current_exe().ok();
+    let dir = exe.as_ref().and_then(|p| p.parent());
+    let path_env = std::env::var_os("PATH");
+    bin_command_for_env(name, dir, path_env.as_deref())
+}
+
+fn bin_command_for_env(
+    name: &str,
+    bin_dir: Option<&Path>,
+    path_env: Option<&std::ffi::OsStr>,
+) -> String {
+    let Some(dir) = bin_dir else {
+        return name.to_owned();
+    };
+    let in_path =
+        path_env.is_some_and(|paths| std::env::split_paths(paths).any(|entry| entry == dir));
+    if in_path {
+        name.to_owned()
+    } else {
+        let full = dir.join(name).to_string_lossy().into_owned();
+        if full.contains(char::is_whitespace) {
+            format!("\"{}\"", full.replace('\\', "\\\\").replace('"', "\\\""))
+        } else {
+            full
+        }
+    }
+}
+
+fn shortcut_page(
+    app: &Rc<App>,
+) -> (
+    adw::PreferencesPage,
+    adw::PreferencesGroup,
+    Vec<(String, adw::ActionRow)>,
+) {
     let page = adw::PreferencesPage::builder()
         .title("Shortcut")
         .icon_name("preferences-desktop-keyboard-shortcuts-symbolic")
         .name("shortcut")
         .build();
+    let mut portal_rows = Vec::new();
+    let ctl = bin_command_prefix("yawp-ctl");
+    let yawp_bin = bin_command_prefix("yawp");
+
+    // Always build the portal shortcuts group and toggle its visibility from
+    // refresh_portal_shortcuts() so it appears even if Preferences opens while
+    // GlobalShortcuts finishes connecting on the idle callback.
+    let native = adw::PreferencesGroup::builder()
+        .title("Desktop shortcuts")
+        .description(
+            "Choose any key or key combination in your desktop's shortcut dialog. \
+             Both hold-to-talk and press-to-start/stop are supported.",
+        )
+        .visible(app.has_global_shortcuts())
+        .build();
+    let configure_row = adw::ActionRow::builder()
+        .title("Configure shortcuts")
+        .subtitle("Bind hold-to-talk, press-to-toggle, note and cancel")
+        .build();
+    let button = gtk::Button::builder()
+        .label("Choose…")
+        .valign(gtk::Align::Center)
+        .build();
+    button.add_css_class("line");
+    let weak = Rc::downgrade(app);
+    button.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            app.configure_shortcuts();
+        }
+    });
+    configure_row.add_suffix(&button);
+    native.add(&configure_row);
+    for (id, title) in [
+        (portal::SHORTCUT_HOLD, "Hold to talk"),
+        (portal::SHORTCUT_TOGGLE, "Press to start, press to stop"),
+        (portal::SHORTCUT_NOTE, "Record a note"),
+        (portal::SHORTCUT_CANCEL, "Cancel dictation"),
+    ] {
+        let row = adw::ActionRow::builder()
+            .title(title)
+            .subtitle("Not set")
+            .build();
+        native.add(&row);
+        portal_rows.push((id.to_owned(), row));
+    }
+    page.add(&native);
+
+    add_desktop_shortcut_guide(&page, typing::desktop_family(), &ctl);
+
     let commands = adw::PreferencesGroup::builder()
         .title("Commands")
-        .description("Bind these in your desktop's keyboard settings. For hold-to-talk, run start when the key goes down and stop when it comes up.")
+        .description(
+            "Bind these in any desktop's keyboard settings. For hold-to-talk, run start when the \
+             key goes down and stop when it comes up; for press-to-toggle, bind toggle.",
+        )
         .build();
     for (title, command) in [
-        ("Start listening", "yawp-ctl start"),
-        ("Stop and type", "yawp-ctl stop"),
-        ("Start or stop with one key", "yawp-ctl toggle"),
-        ("Throw the recording away", "yawp-ctl cancel"),
-        ("Record a note into history, or stop it", "yawp-ctl note"),
-        ("Paste the last dictation again", "yawp-ctl paste-last"),
-        ("Open this window", "yawp"),
+        ("Start listening (hold key down)", format!("{ctl} start")),
+        ("Stop and type (hold key up)", format!("{ctl} stop")),
+        ("Press to start, press to stop", format!("{ctl} toggle")),
+        ("Throw the recording away", format!("{ctl} cancel")),
+        (
+            "Record a note into history, or stop it",
+            format!("{ctl} note"),
+        ),
+        (
+            "Paste the last dictation again",
+            format!("{ctl} paste-last"),
+        ),
+        ("Open this window", yawp_bin),
     ] {
-        commands.add(&command_row(title, command));
+        commands.add(&command_row(title, &command));
     }
     page.add(&commands);
-    let hyprland = adw::PreferencesGroup::builder()
-        .title("Hyprland")
-        .description("Hold F9 to talk. Prefer a key without modifiers: text typed while one is still held can trigger other shortcuts.")
-        .build();
-    hyprland.add(&command_row(
-        "Key down",
-        "bind = , F9, exec, yawp-ctl start",
-    ));
-    hyprland.add(&command_row("Key up", "bindr = , F9, exec, yawp-ctl stop"));
-    page.add(&hyprland);
-    page
+    (page, native, portal_rows)
+}
+
+fn add_desktop_shortcut_guide(page: &adw::PreferencesPage, desktop: Desktop, ctl: &str) {
+    match desktop {
+        Desktop::Gnome => {
+            let gnome = adw::PreferencesGroup::builder()
+                .title("Ubuntu / GNOME")
+                .description(
+                    "Open Settings › Keyboard › View and Customize Shortcuts › Custom Shortcuts \
+                     and bind a key or combo to press-to-toggle. On GNOME 48+ (Ubuntu 26.04+), \
+                     use Desktop shortcuts above for hold-to-talk too.",
+                )
+                .build();
+            gnome.add(&command_row(
+                "Press to start, press to stop",
+                &format!("{ctl} toggle"),
+            ));
+            gnome.add(&command_row("Record a note", &format!("{ctl} note")));
+            page.add(&gnome);
+        }
+        Desktop::Kde => {
+            let kde = adw::PreferencesGroup::builder()
+                .title("KDE Plasma")
+                .description(
+                    "Use Desktop shortcuts above for hold-to-talk and press-to-toggle, or add a \
+                     command under System Settings › Keyboard › Shortcuts.",
+                )
+                .build();
+            kde.add(&command_row(
+                "Press to start, press to stop",
+                &format!("{ctl} toggle"),
+            ));
+            page.add(&kde);
+        }
+        Desktop::Sway | Desktop::I3 => {
+            let title = if desktop == Desktop::I3 { "i3" } else { "Sway" };
+            let wm = adw::PreferencesGroup::builder()
+                .title(title)
+                .description("Hold F9 to talk, or press Shift+F9 to start and press again to stop.")
+                .build();
+            wm.add(&command_row(
+                "Hold to talk (key down)",
+                &format!("bindsym --no-repeat F9 exec {ctl} start"),
+            ));
+            wm.add(&command_row(
+                "Hold to talk (key up)",
+                &format!("bindsym --release F9 exec {ctl} stop"),
+            ));
+            wm.add(&command_row(
+                "Press to start, press to stop",
+                &format!("bindsym Shift+F9 exec {ctl} toggle"),
+            ));
+            page.add(&wm);
+        }
+        Desktop::Cinnamon | Desktop::Xfce | Desktop::Cosmic => {
+            let group = adw::PreferencesGroup::builder()
+                .title("Keyboard shortcuts")
+                .description(
+                    "Open your desktop's Keyboard › Custom Shortcuts settings and bind a key or \
+                     combination to press-to-start/stop.",
+                )
+                .build();
+            group.add(&command_row(
+                "Press to start, press to stop",
+                &format!("{ctl} toggle"),
+            ));
+            group.add(&command_row("Record a note", &format!("{ctl} note")));
+            page.add(&group);
+        }
+        Desktop::Hyprland | Desktop::Other => {
+            let hyprland = adw::PreferencesGroup::builder()
+                .title("Hyprland")
+                .description(
+                    "Hold F9 (or a combo like SUPER, H) to talk, or press Shift+F9 to start and \
+                     press again to stop.",
+                )
+                .build();
+            hyprland.add(&command_row(
+                "Hold to talk (key down)",
+                &format!("bind = , F9, exec, {ctl} start"),
+            ));
+            hyprland.add(&command_row(
+                "Hold to talk (key up)",
+                &format!("bindr = , F9, exec, {ctl} stop"),
+            ));
+            hyprland.add(&command_row(
+                "Press to start, press to stop",
+                &format!("bind = SHIFT, F9, exec, {ctl} toggle"),
+            ));
+            page.add(&hyprland);
+        }
+    }
 }
 
 fn command_row(title: &str, command: &str) -> adw::ActionRow {
@@ -1379,6 +1631,36 @@ mod tests {
                 Some("zh-HK".into()),
                 u32::try_from(crate::models::STREAMING_LANGUAGES.len()).unwrap_or(0)
             )
+        );
+    }
+
+    #[test]
+    fn bin_command_uses_full_quoted_path_when_bin_dir_is_not_in_path() {
+        let bin = std::path::Path::new("/home/a/.local/bin");
+        assert_eq!(
+            super::bin_command_for_env(
+                "yawp-ctl",
+                Some(bin),
+                Some(std::ffi::OsStr::new("/usr/bin:/bin"))
+            ),
+            "/home/a/.local/bin/yawp-ctl"
+        );
+        assert_eq!(
+            super::bin_command_for_env(
+                "yawp-ctl",
+                Some(bin),
+                Some(std::ffi::OsStr::new("/home/a/.local/bin:/usr/bin"))
+            ),
+            "yawp-ctl"
+        );
+        let spaced = std::path::Path::new("/home/a b/.local/bin");
+        assert_eq!(
+            super::bin_command_for_env(
+                "yawp-ctl",
+                Some(spaced),
+                Some(std::ffi::OsStr::new("/usr/bin"))
+            ),
+            "\"/home/a b/.local/bin/yawp-ctl\""
         );
     }
 }

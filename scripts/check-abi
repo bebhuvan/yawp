@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Verifies that the built Linux binaries stay compatible with Ubuntu 24.04 LTS
+# (glibc 2.39, libstdc++ GCC 13 / GLIBCXX_3.4.32, Pango 1.52) and carry the
+# fallback RUNPATH for bundled libgtk4-layer-shell.so.0.
+#   scripts/check-abi [--max-glibc 2.39] [--max-glibcxx 3.4.32] [--require-runpath] BIN...
+set -euo pipefail
+
+for tool in nm readelf; do
+	command -v "$tool" >/dev/null 2>&1 || {
+		echo "check-abi: required tool not found: $tool" >&2
+		exit 1
+	}
+done
+
+max_glibc=2.39
+max_glibcxx=3.4.32
+require_runpath=0
+bins=()
+
+while [[ $# -gt 0 ]]; do
+	case $1 in
+	--max-glibc)
+		max_glibc=$2
+		shift 2
+		;;
+	--max-glibcxx)
+		max_glibcxx=$2
+		shift 2
+		;;
+	--require-runpath)
+		require_runpath=1
+		shift
+		;;
+	*)
+		bins+=("$1")
+		shift
+		;;
+	esac
+done
+
+[[ ${#bins[@]} -gt 0 ]] || {
+	echo "usage: scripts/check-abi [--max-glibc VER] [--max-glibcxx VER] [--require-runpath] BIN..." >&2
+	exit 1
+}
+
+version_le() {
+	[[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1) == "$2" ]]
+}
+
+for bin in "${bins[@]}"; do
+	[[ -x $bin ]] || {
+		echo "check-abi: missing executable $bin" >&2
+		exit 1
+	}
+
+	# Reject Pango 1.56-only symbols (breaks Ubuntu 24.04 Pango 1.52).
+	if grep -Fq "pango_font_map_add_font_file" < <(nm -D --undefined-only "$bin"); then
+		echo "check-abi: $bin references pango_font_map_add_font_file (requires Pango >= 1.56)" >&2
+		exit 1
+	fi
+
+	# Check maximum required GLIBC_* version.
+	top_glibc=$(readelf -V "$bin" | sed -n 's/.*Name: GLIBC_\([0-9.]*\).*/\1/p' | sort -uV | tail -n 1 || true)
+	if [[ -n $top_glibc ]] && ! version_le "$top_glibc" "$max_glibc"; then
+		echo "check-abi: $bin requires GLIBC_$top_glibc (limit: GLIBC_$max_glibc)" >&2
+		exit 1
+	fi
+
+	# Check maximum required GLIBCXX_* version.
+	top_glibcxx=$(readelf -V "$bin" | sed -n 's/.*Name: GLIBCXX_\([0-9.]*\).*/\1/p' | sort -uV | tail -n 1 || true)
+	if [[ -n $top_glibcxx ]] && ! version_le "$top_glibcxx" "$max_glibcxx"; then
+		echo "check-abi: $bin requires GLIBCXX_$top_glibcxx (limit: GLIBCXX_$max_glibcxx)" >&2
+		exit 1
+	fi
+
+	if [[ $require_runpath -eq 1 && $(basename "$bin") == yawp ]]; then
+		# Require DT_RUNPATH specifically (not legacy DT_RPATH) so --enable-new-dtags stays enforced.
+		# shellcheck disable=SC2016
+		if ! grep -Eq '\(RUNPATH\).*\$ORIGIN/\.\./lib/yawp' < <(readelf -d "$bin"); then
+			echo "check-abi: $bin is missing RUNPATH \$ORIGIN/../lib/yawp" >&2
+			exit 1
+		fi
+	fi
+
+	echo "check-abi: $bin ok (GLIBC<=${top_glibc:-none}, GLIBCXX<=${top_glibcxx:-none})"
+done

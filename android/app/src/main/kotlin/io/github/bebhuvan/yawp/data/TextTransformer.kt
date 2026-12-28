@@ -182,9 +182,12 @@ object TextTransformer {
         val endpoint = completionsUrl(config.baseUrl)
         val model = config.model.trim()
         if (model.isEmpty()) {
-            throw IOException("Set a model name in Preferences › Polish")
+            throw IOException("Set a model name in Settings › Pages and Polish")
         }
         val key = config.apiKey.trim().takeIf { it.isNotEmpty() }
+        if (key != null && key.any { it.isISOControl() }) {
+            throw IOException("API key contains invalid control characters")
+        }
         val payload = buildChatRequest(
             model = model,
             instruction = instruction,

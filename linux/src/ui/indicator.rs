@@ -27,9 +27,17 @@ pub struct Indicator {
     generation: Rc<Cell<u64>>,
 }
 
+/// Whether this desktop supports the wlr layer-shell overlay. Checking GTK's
+/// live Wayland backend avoids a `GLib` CRITICAL inside `gtk4-layer-shell` on
+/// X11 or under `GDK_BACKEND=x11`.
+pub fn is_supported() -> bool {
+    gtk::gdk::Display::default().is_some_and(|display| display.backend().is_wayland())
+        && gtk4_layer_shell::is_supported()
+}
+
 impl Indicator {
     pub fn new() -> Option<Self> {
-        if !gtk4_layer_shell::is_supported() {
+        if !is_supported() {
             return None;
         }
         let window = gtk::Window::new();

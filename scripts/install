@@ -4,23 +4,65 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -x $here/yawp ]]; then
-    programs=$here dist=$here
+	programs=$here dist=$here fonts=$here bundled_ls=$here/lib/libgtk4-layer-shell.so.0
 else
-    programs=$here/../target/release dist=$here/../dist
+	programs=$here/../target/release dist=$here/../dist fonts=$here/../linux/src/ui/fonts
+	bundled_ls=$here/../.assets/gtk4-layer-shell-prefix/lib/libgtk4-layer-shell.so.0
 fi
 id=io.github.bebhuvan.Yawp
-bin=$HOME/.local/bin share=${XDG_DATA_HOME:-$HOME/.local/share}
+bin=$HOME/.local/bin
+lib=$HOME/.local/lib/yawp
+share=${XDG_DATA_HOME:-}
+[[ $share == /* ]] || share=$HOME/.local/share
 
 install -Dm755 -t "$bin" "$programs/yawp" "$programs/yawp-ctl"
 install -Dm644 -t "$share/applications" "$dist/$id.desktop"
-# With its full path, because a desktop often starts without ~/.local/bin in PATH.
-sed -i "s|^Exec=yawp$|Exec=\"$bin/yawp\"|" "$share/applications/$id.desktop"
+# Write full Exec path safely (Desktop Entry Exec= quoting + keyfile backslash escaping)
+# using ENVIRON so backslashes in $HOME are never interpreted by awk -v.
+BIN="$bin" awk '{
+	if ($0 == "Exec=yawp") {
+		p = ENVIRON["BIN"] "/yawp"
+		gsub(/\\/, "\\\\", p)
+		gsub(/"/, "\\\"", p)
+		gsub(/\$/, "\\$", p)
+		gsub(/`/, "\\`", p)
+		gsub(/%/, "%%", p)
+		gsub(/\\/, "\\\\", p)
+		print "Exec=\"" p "\""
+	} else {
+		print
+	}
+}' "$dist/$id.desktop" >"$share/applications/$id.desktop"
 install -Dm644 -t "$share/icons/hicolor/scalable/apps" "$dist/$id.svg"
 
+if [[ -f $fonts/AlbertSans.ttf ]]; then
+	install -Dm644 -t "$share/fonts/yawp" "$fonts/AlbertSans.ttf"
+	if command -v fc-cache >/dev/null 2>&1; then
+		fc-cache -f "$share/fonts/yawp" >/dev/null 2>&1 || true
+	fi
+fi
+
+# Prefer the distribution's 64-bit gtk4-layer-shell when present (so rolling distros
+# keep it matched to their GTK 4), and fall back to the bundled copy otherwise.
+if grep -Eq 'libgtk4-layer-shell\.so\.0 \(.*x86-64' < <(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null); then
+	rm -f "$lib/libgtk4-layer-shell.so.0"
+elif [[ -f $bundled_ls ]]; then
+	install -Dm644 "$bundled_ls" "$lib/libgtk4-layer-shell.so.0"
+fi
+
 echo "Installed. Open yawp from your app launcher."
-for tool in wtype wl-copy; do
-    command -v "$tool" >/dev/null || echo "Missing: $tool. yawp needs wtype and wl-clipboard to type."
-done
+if [[ -z ${WAYLAND_DISPLAY:-} && -n ${DISPLAY:-} ]]; then
+	for tool in xclip xdotool; do
+		command -v "$tool" >/dev/null || echo "Missing: $tool. yawp uses xclip and xdotool to paste on X11."
+	done
+elif [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+	desktop=${XDG_CURRENT_DESKTOP:-}
+	if [[ $desktop != *GNOME* && $desktop != *gnome* && $desktop != *KDE* && $desktop != *kde* && $desktop != *Plasma* && $desktop != *plasma* ]]; then
+		for tool in wtype wl-copy; do
+			command -v "$tool" >/dev/null || echo "Missing: $tool. yawp uses wtype and wl-clipboard on wlroots desktops."
+		done
+	fi
+fi
 case ":$PATH:" in
 *":$bin:"*) ;;
 *) echo "Note: $bin is not in your PATH, so shortcuts need the full path: $bin/yawp-ctl" ;;

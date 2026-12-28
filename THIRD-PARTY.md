@@ -35,8 +35,9 @@ library (seven publish none; the file names them and their licence), and the And
 
 Rust libraries, each at the exact version in `Cargo.lock`; `cargo deny list` prints every licence, all
 of them permissive. The app uses the system's GTK 4 and libadwaita (LGPL-2.1-or-later), gtk4-layer-shell
-(MIT) and PipeWire (MIT), and runs `wtype` (MIT) and `wl-clipboard` (GPL-3.0-or-later) as separate
-programs.
+(MIT, [text](licenses/gtk4-layer-shell.txt); bundled as a fallback in the Linux archive for distributions
+that do not package it) and PipeWire (MIT), and runs `wtype` (MIT), `wl-clipboard` (GPL-3.0-or-later),
+`xclip` (GPL-2.0-or-later) or `xdotool` (BSD-3-Clause) as separate programs when available.
 
 ## Android app
 

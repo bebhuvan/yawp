@@ -148,6 +148,7 @@ class YawpAccessibilityService :
 
     private var clearNoticeRunnable: Runnable? = null
     private var clipboardRestoreRunnable: Runnable? = null
+    private var pendingPreviousClip: ClipData? = null
 
     @Volatile
     private var tapStartedThisGesture = false
@@ -204,6 +205,8 @@ class YawpAccessibilityService :
     override fun onDestroy() {
         clearNoticeRunnable?.let { mainHandler.removeCallbacks(it) }
         clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+        clipboardRestoreRunnable = null
+        pendingPreviousClip = null
         stopOwnDictation()
         stopMicForeground()
         removeOverlay()
@@ -681,15 +684,25 @@ class YawpAccessibilityService :
         }
 
         // Attempt 2: Clipboard + ACTION_PASTE with EXTRA_IS_SENSITIVE and delayed restore.
+        // Cancel any in-flight restore first so rapid back-to-back pastes preserve the
+        // user's original clipboard and a COPIED_ONLY fallback is never overwritten.
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val previousClip = runCatching { cm?.primaryClip }.getOrNull()
+        val previousClip = if (clipboardRestoreRunnable != null) {
+            clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+            clipboardRestoreRunnable = null
+            pendingPreviousClip
+        } else {
+            runCatching { cm?.primaryClip }.getOrNull()
+        }
+        pendingPreviousClip = null
         copyToClipboard(text, sensitive = true)
         val pasted = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)
         if (pasted) {
             if (previousClip != null && cm != null) {
-                clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingPreviousClip = previousClip
                 val restore = Runnable {
                     clipboardRestoreRunnable = null
+                    pendingPreviousClip = null
                     runCatching { cm.setPrimaryClip(previousClip) }
                 }
                 clipboardRestoreRunnable = restore

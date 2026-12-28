@@ -23,7 +23,7 @@ use yawp_ctl::Command;
 
 use crate::{
     history::History,
-    models, paths, save,
+    models, paths, portal, save,
     service::{AutoCleanOptions, Config, Event, Outcome, Service, WordRules},
     settings::{Appearance, Settings},
     sounds::{self, Cue},
@@ -32,18 +32,36 @@ use crate::{
 
 pub const APP_ID: &str = "io.github.bebhuvan.Yawp";
 
-/// The window's record button. It goes through the control socket like a
-/// hotkey, so the one thread that owns the microphone decides; waiting for the
-/// text happens off the main thread. Failures the user must see arrive as events.
-fn record_note() {
-    let sent = std::thread::Builder::new().name("note".into()).spawn(|| {
-        if let Err(e) = yawp_ctl::send(Command::Note) {
-            eprintln!("yawp: note: {e}");
+/// Sends a control command through the socket in strict FIFO order on one
+/// persistent worker thread, so a rapid hold-to-talk press/release (`Start` then
+/// `Stop`) can never overtake each other while keeping the UI thread unblocked.
+fn send_command(command: Command) {
+    static SENDER: std::sync::OnceLock<std::sync::mpsc::Sender<Command>> =
+        std::sync::OnceLock::new();
+    let tx = SENDER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Command>();
+        if let Err(e) = std::thread::Builder::new()
+            .name("ctl-cmd".into())
+            .spawn(move || {
+                while let Ok(cmd) = rx.recv() {
+                    if let Err(err) = yawp_ctl::send(cmd) {
+                        eprintln!("yawp: {cmd:?}: {err}");
+                    }
+                }
+            })
+        {
+            eprintln!("yawp: could not start command worker: {e}");
         }
+        tx
     });
-    if let Err(e) = sent {
-        eprintln!("yawp: note: {e}");
+    if let Err(e) = tx.send(command) {
+        eprintln!("yawp: {command:?}: {e}");
     }
+}
+
+/// The window's record button.
+fn record_note() {
+    send_command(Command::Note);
 }
 
 /// What the speech engine is doing, as the window shows it.
@@ -109,6 +127,8 @@ pub struct App {
     writing: Cell<u32>,
     /// A failed dictation's kept audio, offered for a retry with its failure.
     kept: RefCell<Option<PathBuf>>,
+    /// Native XDG `GlobalShortcuts` portal session, where the desktop offers one.
+    shortcuts: RefCell<Option<portal::GlobalShortcuts>>,
     _hold: gio::ApplicationHoldGuard,
 }
 
@@ -199,6 +219,8 @@ pub fn run(show: bool) -> io::Result<()> {
     service.set_auto_clean(auto_clean_options(&settings));
     service.set_microphone(settings.microphone.clone());
 
+    ui::ensure_bundled_font();
+    portal::register_host_app_early();
     let gtk = adw::Application::builder()
         .application_id(APP_ID)
         // Uniqueness is the control socket's job; running `yawp` again sends `show` to it.
@@ -371,7 +393,24 @@ impl App {
             hearing: Cell::new(false),
             writing: Cell::new(0),
             kept: RefCell::new(None),
+            shortcuts: RefCell::new(None),
             _hold: gtk.hold(),
+        });
+        let weak_shortcuts = Rc::downgrade(&app);
+        // Connect to GlobalShortcuts after startup finishes so a slow portal
+        // cannot block window creation or re-enter a half-initialized App.
+        glib::idle_add_local_once(move || {
+            let Some(app) = weak_shortcuts.upgrade() else {
+                return;
+            };
+            let weak_refresh = Rc::downgrade(&app);
+            let shortcuts = portal::GlobalShortcuts::connect(send_command, move |_| {
+                if let Some(app) = weak_refresh.upgrade() {
+                    app.refresh_preferences();
+                }
+            });
+            *app.shortcuts.borrow_mut() = shortcuts;
+            app.refresh_preferences();
         });
         let weak = Rc::downgrade(&app);
         glib::spawn_future_local(async move {
@@ -445,6 +484,52 @@ impl App {
             .set_accels_for_action("win.search", &["<Control>f"]);
         self.gtk
             .set_accels_for_action("app.new-page", &["<Control>n"]);
+    }
+
+    pub fn has_global_shortcuts(&self) -> bool {
+        self.shortcuts.borrow().is_some()
+    }
+
+    pub fn bound_shortcuts(&self) -> Vec<portal::BoundShortcut> {
+        self.shortcuts
+            .borrow()
+            .as_ref()
+            .map_or_default(portal::GlobalShortcuts::shortcuts)
+    }
+
+    pub fn configure_shortcuts(&self) {
+        let result = self
+            .shortcuts
+            .borrow()
+            .as_ref()
+            .ok_or_else(|| io::Error::other("this desktop does not offer global shortcut setup"))
+            .and_then(|s| s.configure(""));
+        if let Err(e) = result {
+            self.toast(&format!("Could not open desktop shortcut settings. {e}"));
+        }
+    }
+
+    pub fn authorize_portal_paste(self: &Rc<Self>) {
+        let (tx, rx) = async_channel::bounded(1);
+        let spawned = thread::Builder::new()
+            .name("portal-auth".into())
+            .spawn(move || {
+                let _ = tx.send_blocking(portal::authorize_remote_paste());
+            });
+        if let Err(e) = spawned {
+            self.toast(&format!("Could not ask for pasting permission. {e}"));
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let Ok(result) = rx.recv().await else { return };
+            let Some(app) = weak.upgrade() else { return };
+            match result {
+                Ok(()) => app.toast("Automatic pasting is ready"),
+                Err(e) => app.toast(&format!("Automatic pasting was not enabled. {e}")),
+            }
+            app.refresh_preferences();
+        });
     }
 
     pub fn show_window(self: &Rc<Self>) {

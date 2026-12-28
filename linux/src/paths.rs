@@ -14,11 +14,31 @@ pub fn lock() -> io::Result<PathBuf> {
     Ok(yawp_ctl::runtime_dir()?.join("yawp.lock"))
 }
 
-fn data() -> io::Result<PathBuf> {
-    let data = absolute("XDG_DATA_HOME")
+fn data_home() -> io::Result<PathBuf> {
+    absolute("XDG_DATA_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-        .ok_or_else(|| io::Error::other("neither XDG_DATA_HOME nor HOME is an absolute path"))?;
-    Ok(data.join("yawp"))
+        .ok_or_else(|| io::Error::other("neither XDG_DATA_HOME nor HOME is an absolute path"))
+}
+
+fn data() -> io::Result<PathBuf> {
+    Ok(data_home()?.join("yawp"))
+}
+
+/// Where Fontconfig looks for user-installed fonts (used for the bundled typeface).
+pub fn user_fonts() -> io::Result<PathBuf> {
+    Ok(data_home()?.join("fonts/yawp"))
+}
+
+fn state() -> io::Result<PathBuf> {
+    let state = absolute("XDG_STATE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
+        .ok_or_else(|| io::Error::other("neither XDG_STATE_HOME nor HOME is an absolute path"))?;
+    Ok(state.join("yawp"))
+}
+
+/// Rolling single-use restore token for the XDG `RemoteDesktop` portal (`0600`).
+pub fn portal_token() -> io::Result<PathBuf> {
+    Ok(state()?.join("portal-token"))
 }
 
 /// Installed models, one directory each; `scripts/bench` reads the same place.
@@ -56,4 +76,9 @@ pub fn settings() -> io::Result<PathBuf> {
 /// Where systemd looks for the user's own services.
 pub fn user_services() -> io::Result<PathBuf> {
     Ok(config()?.join("systemd/user"))
+}
+
+/// Where desktops following the XDG Autostart spec look for login entries.
+pub fn autostart() -> io::Result<PathBuf> {
+    Ok(config()?.join("autostart"))
 }

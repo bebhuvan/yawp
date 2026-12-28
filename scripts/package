@@ -1,17 +1,35 @@
 #!/usr/bin/env bash
-# Builds the Linux release: one archive with both programs, their desktop files and an
-# installer, and its checksum, in target/package/.
+# Builds the Linux release: one archive with both programs, their desktop files,
+# bundled typeface, optional fallback libgtk4-layer-shell.so.0, and installer,
+# plus its checksum, in target/package/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 name="yawp-$version-linux-x86_64"
 out=target/package
+
+layer_shell_lib=""
+if [[ ${BUNDLE_LAYER_SHELL:-0} == 1 ]] || ! pkg-config --exists gtk4-layer-shell-0; then
+	prefix=$(scripts/build-layer-shell)
+	export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+	export LIBRARY_PATH="$prefix/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+	layer_shell_lib="$prefix/lib/libgtk4-layer-shell.so.0"
+fi
+
+# Allow yawp to find ~/.local/lib/yawp/libgtk4-layer-shell.so.0 on distros that
+# do not package gtk4-layer-shell (e.g. Ubuntu 24.04 LTS, Linux Mint 22).
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-Wl,--enable-new-dtags -C link-arg=-Wl,-rpath,\$ORIGIN/../lib/yawp"
 cargo build --release --locked
+
 rm -rf "$out"
 install -Dm755 -t "$out/$name" target/release/yawp target/release/yawp-ctl scripts/install
 install -Dm644 -t "$out/$name" dist/*.{desktop,svg,service} LICENSE THIRD-PARTY.md README.md
-install -Dm644 -t "$out/$name" linux/src/ui/fonts/OFL.txt
+install -Dm644 -t "$out/$name" linux/src/ui/fonts/AlbertSans.ttf linux/src/ui/fonts/OFL.txt
+if [[ -n $layer_shell_lib && -f $layer_shell_lib ]]; then
+	# Follow symlinks so the archive carries the concrete shared object under its SONAME.
+	install -Dm644 "$layer_shell_lib" "$out/$name/lib/libgtk4-layer-shell.so.0"
+fi
 scripts/notices >"$out/$name/THIRD-PARTY-LICENSES.txt"
 tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 rm -r "${out:?}/$name"

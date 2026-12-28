@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.0 (2026-12-28)
+
+- Linux: one portable x86-64 release archive now runs across Ubuntu 24.04 & 26.04 LTS, Linux Mint 22, Pop!_OS 24.04,
+  Debian 13, Fedora, Arch and openSUSE — dropped the Pango 1.56 requirement (installing `AlbertSans.ttf` via Fontconfig),
+  built on Ubuntu 24.04 (`glibc 2.39`) with an automated CI ABI ceiling gate (`scripts/check-abi`), and conditionally
+  bundled a SHA-256-pinned `libgtk4-layer-shell.so.0` fallback only where the system lacks it.
+- Linux: added automatic pasting on **Ubuntu / GNOME Wayland** and **KDE Plasma 6 Wayland** via the built-in XDG
+  `RemoteDesktop` + `Clipboard` D-Bus portals (`gio::DBusConnection`, zero new crates, zero root daemon, rolling `0600`
+  `restore_token`, zero idle wakeups) and on **X11** (Linux Mint Cinnamon, Xfce, MATE, i3, Ubuntu X11) via `xclip` +
+  `xdotool`.
+- Linux: added native **XDG `GlobalShortcuts`** portal support (GNOME 48+ / Ubuntu 26.04, KDE Plasma 6, Hyprland) for
+  both **hold-to-talk** and **press-to-start, press-to-stop** shortcuts directly inside Preferences › Shortcut, with
+  desktop-aware setup guides and automatic full `yawp-ctl` path resolution when `~/.local/bin` is not in `PATH`.
+- Linux: "Start at login" now supports both `systemd --user` (where `graphical-session.target` is active) and XDG
+  autostart (`~/.config/autostart/io.github.bebhuvan.Yawp.desktop` on Cinnamon, Xfce, MATE, and plain X11); avoided
+  calling `gtk4-layer-shell` on X11 displays.
+- Android: fixed delayed clipboard restoration in the floating mic (`YawpAccessibilityService`) so rapid back-to-back
+  pastes preserve the user's original clipboard and a copied-only fallback is never overwritten; validated API keys
+  against control characters and hardened custom model name/language checks.
+
 ## 1.2.2 (2026-12-27)
 
 - Android: split microphone loudness out of `YawpUiState` so 31 Hz voice-meter updates no longer recompose app screens or

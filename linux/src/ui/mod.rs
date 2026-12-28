@@ -12,7 +12,6 @@ pub mod window;
 pub mod words;
 
 use gtk::{gdk, gio, glib, prelude::*};
-use pango::prelude::FontMapExt;
 
 /// Runs `act` when `row` is clicked, or chosen with the keyboard.
 ///
@@ -32,22 +31,22 @@ fn when_chosen(row: &gtk::ListBoxRow, act: impl Fn() + 'static) {
 /// Devanagari, come from the system's fonts.
 const FONT: &[u8] = include_bytes!("fonts/AlbertSans.ttf");
 
-/// Makes the bundled typeface available to this process only. Pango loads
-/// fonts from files, so it is written to the private runtime folder first.
-/// Without it, text falls back to the system's own.
-fn load_fonts() {
-    let folder = glib::user_runtime_dir().join("yawp");
-    let path = folder.join("AlbertSans.ttf");
-    let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, FONT));
-    let font_map = gtk::Label::new(None).pango_context().font_map();
-    let added = written
-        .map_err(|e| e.to_string())
-        .and_then(|()| match font_map {
-            Some(map) => map.add_font_file(&path).map_err(|e| e.to_string()),
-            None => Err("no font map".into()),
-        });
-    if let Err(e) = added {
-        eprintln!("yawp: the typeface could not be loaded, so the system one is used: {e}");
+/// Ensures the bundled typeface is present in `$XDG_DATA_HOME/fonts/yawp/` so
+/// Fontconfig discovers it without needing Pango 1.56's `add_font_file` (works
+/// on Ubuntu 24.04 / Pango 1.52 and older). Called before GTK initializes.
+pub fn ensure_bundled_font() {
+    let result = crate::paths::user_fonts().and_then(|folder| {
+        let path = folder.join("AlbertSans.ttf");
+        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() == FONT.len() as u64) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&folder)?;
+        let temp = folder.join(format!(".AlbertSans.ttf.{}", std::process::id()));
+        std::fs::write(&temp, FONT)?;
+        std::fs::rename(&temp, &path)
+    });
+    if let Err(e) = result {
+        eprintln!("yawp: the typeface could not be installed, so the system one is used: {e}");
     }
 }
 
@@ -84,7 +83,6 @@ pub fn load_style() {
     let Some(display) = gdk::Display::default() else {
         return;
     };
-    load_fonts();
     load_icons(&display);
     let light = gtk::CssProvider::new();
     light.load_from_string(include_str!("style.css"));

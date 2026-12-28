@@ -10,6 +10,7 @@ mod login;
 mod models;
 mod pages;
 mod paths;
+mod portal;
 mod save;
 mod service;
 mod settings;

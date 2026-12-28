@@ -47,11 +47,21 @@ numbers, so [measure your own voice](#measure-it-yourself). How each choice was 
 
 ## Install on Linux
 
-**Which desktops.** yawp needs Wayland and a desktop that lets programs press keys through the
-virtual-keyboard protocol: Hyprland (where it is used daily), Sway and others built on wlroots. GNOME
-does not offer that protocol; there, and on KDE, which has not been tried, expect yawp to leave the text on the
-clipboard for you to paste with Ctrl+V. It also needs an x86-64 processor, PipeWire, and Debian 13, Arch or
-something as recent (Pango 1.56).
+**Which distributions and desktops.** One x86-64 release archive runs on **Ubuntu 24.04 LTS & 26.04 LTS,
+Linux Mint 22, Pop!_OS 24.04, Debian 13, Fedora 40+, Arch, and openSUSE** (anything with `glibc 2.39+`,
+GTK 4.14+, libadwaita 1.5+, and PipeWire):
+
+- **Hyprland, Sway, Niri, River, COSMIC (Wayland with virtual keyboard):** pastes with `wl-clipboard` +
+  `wtype` and shows the floating recording pill.
+- **Ubuntu / GNOME Wayland and KDE Plasma 6 Wayland:** pastes through the desktop's built-in XDG
+  `RemoteDesktop` (+ `Clipboard`) portal after a one-time permission prompt (no root daemon or
+  extensions). KDE shows the floating pill and sets both clipboard and primary selection; GNOME skips the
+  pill and uses `org.freedesktop.portal.Clipboard` (sets `CLIPBOARD` without stealing focus — works in
+  browsers, editors, GNOME Terminal and Ptyxis; terminals that strictly bind `Shift+Insert` to `PRIMARY`
+  on GNOME, such as Alacritty, Kitty or Foot, paste with `Ctrl+Shift+V`).
+- **X11 (Linux Mint Cinnamon, Xfce, MATE, i3, Ubuntu X11):** pastes with `xclip` + `xdotool`.
+- Anywhere automatic pasting is declined or unavailable, yawp still saves to history and leaves the text
+  on the clipboard for `Ctrl+V`.
 
 ### From a release
 
@@ -59,10 +69,17 @@ Install what it runs on, then download `yawp-…-linux-x86_64.tar.gz` from
 [Releases](https://github.com/bebhuvan/yawp/releases):
 
 ```bash
+# Ubuntu 24.04 LTS / Linux Mint 22 / Pop!_OS 24.04 (GNOME Wayland: add xclip xdotool for X11, or wtype wl-clipboard for Sway/Hyprland)
+sudo apt install pipewire libgtk-4-1 libadwaita-1-0 librsvg2-common adwaita-icon-theme fontconfig curl bzip2 wl-clipboard xclip xdotool
+
+# Ubuntu 26.04 LTS / Debian 13
+sudo apt install pipewire libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme fontconfig curl bzip2 wl-clipboard wtype
+
+# Fedora
+sudo dnf install pipewire gtk4 libadwaita gtk4-layer-shell librsvg2 adwaita-icon-theme fontconfig curl bzip2 wl-clipboard wtype
+
 # Arch
-sudo pacman -S --needed pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell curl
-# Debian 13
-sudo apt install pipewire wtype wl-clipboard libgtk-4-1 libadwaita-1-0 libgtk4-layer-shell0 librsvg2-common adwaita-icon-theme curl bzip2
+sudo pacman -S --needed pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell fontconfig curl
 ```
 
 ```bash
@@ -70,14 +87,22 @@ tar -xzf yawp-*-linux-x86_64.tar.gz
 yawp-*-linux-x86_64/install
 ```
 
+The installer uses the system's `gtk4-layer-shell` when present and installs the bundled fallback copy on
+distributions (such as Ubuntu 24.04 and Linux Mint 22) that do not package it. After upgrading your
+distribution to a newer release that packages `libgtk4-layer-shell0`, re-run `install` so the system library
+replaces the bundled fallback.
+
 ### From source
 
 ```bash
 # Arch
-sudo pacman -S --needed base-devel git curl rustup clang pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell
-# Debian 13
+sudo pacman -S --needed base-devel git curl rustup clang pipewire alsa-lib wtype wl-clipboard gtk4 libadwaita gtk4-layer-shell fontconfig
+# Debian 13 / Ubuntu 26.04
 sudo apt install build-essential git curl bzip2 ca-certificates pkg-config rustup clang libclang-dev \
-  libpipewire-0.3-dev libasound2-dev libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev wtype wl-clipboard
+  libpipewire-0.3-dev libasound2-dev libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev fontconfig wtype wl-clipboard
+# Ubuntu 24.04 (does not package gtk4-layer-shell; build via scripts/package below)
+sudo apt install build-essential git curl bzip2 ca-certificates pkg-config clang libclang-dev meson ninja-build jq \
+  libwayland-dev wayland-protocols libpipewire-0.3-dev libasound2-dev libgtk-4-dev libadwaita-1-dev fontconfig xclip xdotool wl-clipboard
 ```
 
 ```bash
@@ -87,6 +112,16 @@ cargo build --release --locked
 scripts/install                   # copies it into ~/.local, for you only
 ```
 
+On Ubuntu 24.04 (where `gtk4-layer-shell` is not in `apt`), build and install with `scripts/package` instead, which
+fetches and builds the pinned `gtk4-layer-shell` automatically:
+
+```bash
+scripts/fetch sherpa-onnx-lib gtk4-layer-shell
+BUNDLE_LAYER_SHELL=1 scripts/package
+tar -xzf target/package/yawp-*-linux-x86_64.tar.gz -C /tmp
+/tmp/yawp-*-linux-x86_64/install
+```
+
 ### First run
 
 Open **yawp** from your app launcher. It offers to download a speech model: **Parakeet Accurate** (661 MB,
@@ -94,34 +129,53 @@ uses about 1.5 GB of memory) or **Parakeet Fast** (108 MB, about 0.5 GB). A down
 moment goes on where it stopped. While yawp runs, the model itself stays in memory (about 1.1 GB for Accurate,
 0.3 GB for Fast), so the first dictation after a long break is as quick as the rest. Then, in Preferences:
 
-- **General › Start at login** keeps yawp ready in the background.
-- **Shortcut** lists the commands to bind, with copy buttons.
+- **General › Start at login** keeps yawp ready in the background (uses `systemd --user` on GNOME, KDE,
+  and systemd-managed sessions, or `~/.config/autostart/` on Cinnamon, Xfce, MATE, and plain X11).
+- **General › Automatic pasting** (on GNOME / KDE Wayland) lets you grant the one-time desktop pasting
+  permission up front.
+- **Shortcut** lets you configure both **hold-to-talk** and **press-to-start, press-to-stop**.
 
 ### Bind a key
 
-Hold to talk, on Hyprland:
+yawp supports **both** styles of voice typing — with either a single key or a key combination:
+
+- **Hold to talk:** hold the key while speaking, release to type (`yawp-ctl start` on press, `yawp-ctl stop` on release).
+- **Press to start, press to stop:** press once to talk, press again to stop and type (`yawp-ctl toggle`).
+
+**Ubuntu 26.04 (GNOME 48+), KDE Plasma 6, and Hyprland:** open **Preferences › Shortcut › Desktop shortcuts › Choose…**
+to bind both *Hold to talk* and *Press to start, press to stop* directly through the desktop's native shortcut dialog.
+
+**Ubuntu 24.04 (GNOME 46), Linux Mint (Cinnamon), and Xfce:** open your desktop's *Settings › Keyboard › Custom Shortcuts*
+and bind any key or combination to `~/.local/bin/yawp-ctl toggle`.
+
+**Hyprland (`hyprland.conf`):**
 
 ```ini
+# Hold to talk (single key or combo like SUPER, H)
 bind  = , F9, exec, yawp-ctl start
 bindr = , F9, exec, yawp-ctl stop
+# Press to start, press to stop
+bind  = SHIFT, F9, exec, yawp-ctl toggle
 ```
 
-On Sway:
+**Sway / i3:**
 
 ```text
+# Hold to talk
 bindsym --no-repeat F9 exec yawp-ctl start
 bindsym --release F9 exec yawp-ctl stop
+# Press to start, press to stop
+bindsym Shift+F9 exec yawp-ctl toggle
 ```
 
-Or one key that starts and stops: `yawp-ctl toggle`. `yawp-ctl` is a tiny program that starts at once;
-`yawp start` does the same but loads the whole app first. Prefer a key without modifiers: text typed while
-Ctrl or Super is held can trigger shortcuts. A recording stops by itself after 10 minutes. You can start the
-next one while the last is still being written.
+`yawp-ctl` is a tiny program that starts at once; `yawp start` does the same but loads the whole app first.
+Prefer a key without modifiers when holding to talk: text typed while Ctrl or Super is still held can trigger
+shortcuts. A recording stops by itself after 10 minutes. You can start the next one while the last is still being written.
 
 **If shortcuts do nothing**, `~/.local/bin` is probably not in your desktop's `PATH`: use the full path,
-`~/.local/bin/yawp-ctl`. **If yawp does not start at login, or starts but cannot type**, your desktop did not tell systemd about its
-Wayland session, as plain Hyprland and Sway often do not: add `exec-once = yawp daemon` (Hyprland) or `exec yawp daemon` (Sway) to its settings instead of
-using Start at login. `journalctl --user -u yawp` shows what happened, never your words.
+`~/.local/bin/yawp-ctl` (Preferences › Shortcut copies the full path automatically when needed). **If yawp does
+not start at login on plain Hyprland or Sway**, add `exec-once = yawp daemon` (Hyprland) or `exec yawp daemon`
+(Sway) to its config. `journalctl --user -u yawp` shows what happened, never your words.
 
 ## Install on Android
 
@@ -197,13 +251,16 @@ Preferences:
 | File | Holds |
 | --- | --- |
 | `~/.config/yawp/settings.json` | Your choices: model, history length, pause, threads, pill, Pages & Polish |
+| `~/.config/autostart/io.github.bebhuvan.Yawp.desktop` | Login autostart on desktops without `graphical-session.target` |
+| `~/.local/state/yawp/portal-token` | Single-use XDG `RemoteDesktop` restore token (`0600`, GNOME / KDE Wayland) |
 | `~/.local/share/yawp/history.jsonl` | Dictations, one per line, readable only by you |
 | `~/.local/share/yawp/models/` | Downloaded and custom models |
 | `~/.local/share/yawp/unfinished/` | Audio of failed or interrupted dictations, until tried again or deleted |
 | `~/Documents/yawp/` | Plain-Markdown long-form Pages (configurable, Obsidian/Syncthing-ready) |
 
 Models: `parakeet-110m` (Parakeet Fast, the default), `parakeet-v2` (Parakeet Accurate, English),
-`parakeet-v3` (Parakeet Multilingual, 25 European languages). You can also place any compatible
+`parakeet-v3` (Parakeet Multilingual, 25 European languages), and `nemotron-3.5` (Nemotron Streaming,
+40 languages including Hindi, live words as you speak). You can also place any compatible
 `sherpa-onnx` model directory (with a `kind` file naming `parakeet`, `nemo_ctc`, `canary`,
 `cohere_transcribe`, `whisper`, `moonshine`, `sense_voice`, or `qwen3_asr`) under
 `~/.local/share/yawp/models/<name>/` and select it in Preferences › Models.
@@ -254,8 +311,9 @@ needs.
 
 1. Set the same version in `Cargo.toml` and `android/app/build.gradle.kts` (raise `versionCode` too), and
    date the entry in `CHANGELOG.md`.
-2. Push to a branch named `try-download`. CI builds the Linux archive, installs it on a fresh Debian and a
-   fresh Arch, transcribes a recording and opens the window. Look at the pictures it leaves.
+2. Push to a branch named `try-download`. CI builds the portable Linux archive on Ubuntu 24.04, checks its ELF
+   ABI floor, and installs it on fresh Ubuntu 24.04, Ubuntu 26.04, Debian 13, Arch, and Fedora containers,
+   transcribing a recording and opening the window. Look at the pictures it leaves.
 3. Push a tag such as `v1.0.0`. CI does the same again and puts the archive in a draft release.
 4. Build and sign the Android app on your own computer ([android/README.md](android/README.md)), add it to
    the draft as `yawp-<version>-android-arm64.apk` with its `.sha256`, and publish.
